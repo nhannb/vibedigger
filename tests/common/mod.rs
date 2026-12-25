@@ -17,7 +17,7 @@ use vibedigger::contracts::{
 };
 use vibedigger::db::Db;
 use vibedigger::jobs::{
-    DiscographyJob, DiscoveryJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob,
+    DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, NoticeJob, Patience, ScanJob, TidyJob,
 };
 use vibedigger::library::moves::Folders;
 use vibedigger::providers::Providers;
@@ -306,6 +306,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
     let folders = Folders {
         music: root.join("music"),
         downloads: root.join("downloads"),
+        import: root.join("import"),
     };
     let notices = NoticeJob::new(db.clone(), None);
     let patience = Patience::default();
@@ -317,6 +318,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         patience,
     );
     let discovery = DiscoveryJob::new(db.clone(), providers.clone());
+    let imports = ImportJob::new(db.clone(), providers.clone(), Arc::clone(&downloads));
     let discography = DiscographyJob::new(db.clone(), providers);
     App {
         db: db.clone(),
@@ -326,6 +328,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         password: None,
         discovery,
         downloads,
+        imports,
     }
 }
 

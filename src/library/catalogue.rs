@@ -221,7 +221,31 @@ fn insert(tx: &Transaction<'_>, artist: i64, release: &Release) -> rusqlite::Res
 /// providers list later.
 pub fn add_release(tx: &Transaction<'_>, artist: i64, release: &Release) -> rusqlite::Result<i64> {
     let rows = albums(tx, artist)?;
-    let id = match find_in(&rows, release) {
+    add(tx, artist, release, find_in(&rows, release))
+}
+
+/// The same, but another provider's edition does not count as this release.
+pub fn add_exactly(tx: &Transaction<'_>, artist: i64, release: &Release) -> rusqlite::Result<i64> {
+    let rows = albums(tx, artist)?;
+    let id = (&release.source, &release.id);
+    let here = rows
+        .iter()
+        .find(|row| (&row.release.source, &row.release.id) == id);
+    add(
+        tx,
+        artist,
+        release,
+        here.or_else(|| in_folder(&rows, release)),
+    )
+}
+
+fn add(
+    tx: &Transaction<'_>,
+    artist: i64,
+    release: &Release,
+    here: Option<&Row>,
+) -> rusqlite::Result<i64> {
+    let id = match here {
         Some(row) if row.is_listed() => row.id,
         Some(row) => {
             update(tx, row.id, release)?;
@@ -244,19 +268,22 @@ pub fn find_release(
 }
 
 fn find_in<'a>(rows: &'a [Row], release: &Release) -> Option<&'a Row> {
-    let id = |release: &Release| (release.source.clone(), release.id.clone());
+    let id = (&release.source, &release.id);
     let same = |row: &&Row| {
         row.is_listed()
             && row.release.kind == release.kind
             && same_release(&row.release, release)
             && !clearly_other_size(&row.release, release)
     };
-    let in_folder = |row: &&Row| !row.is_listed() && row.has_files && can_be(&row.release, release);
-    let is_it = |row: &&Row| id(&row.release) == id(release);
-    let first = |test: &dyn Fn(&&Row) -> bool| rows.iter().find(test);
-    first(&is_it)
-        .or_else(|| first(&same))
-        .or_else(|| first(&in_folder))
+    rows.iter()
+        .find(|row| (&row.release.source, &row.release.id) == id)
+        .or_else(|| rows.iter().find(same))
+        .or_else(|| in_folder(rows, release))
+}
+
+/// An album that no provider was found for yet, and that can be this release.
+fn in_folder<'a>(rows: &'a [Row], release: &Release) -> Option<&'a Row> {
+    { rows.iter() }.find(|row| !row.is_listed() && row.has_files && can_be(&row.release, release))
 }
 
 /// Groups the artist's editions into albums, and chooses the edition of each

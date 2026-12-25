@@ -18,6 +18,7 @@ mod backup;
 mod discography;
 mod discovery;
 mod downloads;
+mod imports;
 mod notices;
 mod tidy;
 
@@ -25,6 +26,7 @@ pub use backup::back_up_daily;
 pub use discography::DiscographyJob;
 pub use discovery::{Discovery, DiscoveryJob};
 pub use downloads::{DownloadJob, Patience, Refused};
+pub use imports::{ImportJob, Tick};
 pub use notices::NoticeJob;
 pub use tidy::TidyJob;
 

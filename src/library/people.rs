@@ -67,6 +67,18 @@ pub fn same_name(c: &Connection, there: &There) -> rusqlite::Result<Vec<SameName
     .collect()
 }
 
+/// The same about an artist who is known by an id, whatever the name.
+pub fn one(c: &Connection, id: i64, there: &There) -> rusqlite::Result<SameName> {
+    let sql = "SELECT name FROM artist WHERE id = ?1";
+    let name: String = c.query_row(sql, [id], |row| row.get(0))?;
+    let there = There {
+        name,
+        ..there.clone()
+    };
+    let mut all = same_name(c, &there)?.into_iter();
+    { all.find(|one| one.id == id) }.ok_or(rusqlite::Error::QueryReturnedNoRows)
+}
+
 /// Adds the artist, even next to another one of that name.
 pub fn add(tx: &Transaction<'_>, there: &There) -> rusqlite::Result<i64> {
     let mbid = there.is_mbid.then_some(&there.id);

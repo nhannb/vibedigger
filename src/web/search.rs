@@ -34,7 +34,7 @@ pub struct Found {
 }
 
 #[derive(Serialize)]
-struct Named {
+pub(super) struct Named {
     id: &'static str,
     name: &'static str,
 }
@@ -101,7 +101,7 @@ pub async fn search(
     Ok(Json(found))
 }
 
-fn named(provider: &dyn Discography) -> Named {
+pub(super) fn named(provider: &dyn Discography) -> Named {
     Named {
         id: provider.id(),
         name: provider.name(),

@@ -63,14 +63,16 @@ pub struct Download {
     /// Who shares the file that is being tried.
     user: Option<String>,
     file: Option<String>,
+    is_import: bool,
     error: Option<String>,
     updated_at: i64,
 }
 
 const DOWNLOAD: &str = "SELECT download.id, track_id, album_id, download.title, artist, reason,
         state, size, done_bytes, queue_place,
-        candidates ->> ('$[' || place || '].user'), candidates ->> ('$[' || place || '].path'),
-        error, updated_at
+        candidates ->> ('$[' || place || '].user'),
+        coalesce(import_path, candidates ->> ('$[' || place || '].path')), error, updated_at,
+        import_path IS NOT NULL
     FROM download LEFT JOIN track ON track.id = track_id";
 
 fn download_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Download> {
@@ -89,6 +91,7 @@ fn download_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Download> {
         file: row.get(11)?,
         error: row.get(12)?,
         updated_at: row.get(13)?,
+        is_import: row.get(14)?,
     })
 }
 

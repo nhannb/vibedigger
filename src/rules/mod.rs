@@ -7,6 +7,7 @@ mod credit;
 pub mod discography;
 pub mod editions;
 pub mod lossless;
+pub mod matching;
 pub mod naming;
 pub mod quality;
 pub mod recommend;

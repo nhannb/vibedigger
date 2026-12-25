@@ -134,6 +134,7 @@ fn folders(root: &Path) -> Folders {
     Folders {
         music: root.join("music"),
         downloads: root.join("downloads"),
+        import: root.join("import"),
     }
 }
 

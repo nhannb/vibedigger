@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::contracts::{ArtistRef, Outcome, Period, ProviderError};
 use crate::db::Db;
 use crate::library::measure;
+use crate::library::moves::Folders;
 use crate::providers::Providers;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +48,17 @@ pub fn run(config: &Config) -> Vec<Finding> {
         folder("music folder", music),
         folder("downloads folder", downloads),
     ];
+    let folders = Folders {
+        music: music.clone(),
+        downloads: downloads.clone(),
+        import: config.library.import_dir.clone(),
+    };
+    findings.push(match folders.import_problem() {
+        None => folder("import folder", &folders.import),
+        // Only the Import page needs it.
+        Some(problem) if !folders.import.exists() => good(format!("{problem}. It is optional")),
+        Some(problem) => warning(problem),
+    });
     if config.is_open_to_others() {
         findings.push(warning(format!(
             "there is no password, so anyone who can reach {} can use the app",

@@ -110,9 +110,14 @@ pub fn song_key(title: &str) -> String {
 }
 
 fn main_artist(credit: &str) -> String {
+    name_key(&without_guests(credit))
+}
+
+/// "Air feat. Beck" is Air.
+pub fn without_guests(credit: &str) -> String {
     static GUESTS: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"(?i)\s*[(\[]?\b(?:feat|ft|featuring)\b.*$"));
-    name_key(&GUESTS.replace(credit, ""))
+    GUESTS.replace(credit, "").into_owned()
 }
 
 #[cfg(test)]

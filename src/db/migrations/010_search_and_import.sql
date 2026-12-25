@@ -11,6 +11,10 @@ CREATE INDEX download_import ON download (import_path) WHERE import_path IS NOT 
 ALTER TABLE quarantine ADD COLUMN import_path TEXT;
 ALTER TABLE quarantine ADD COLUMN import_size INTEGER;
 ALTER TABLE quarantine ADD COLUMN import_mtime_ns INTEGER;
+-- The library file that the user agreed to replace with it.
+ALTER TABLE quarantine ADD COLUMN import_replaces INTEGER REFERENCES file (id) ON DELETE SET NULL;
+CREATE INDEX quarantine_replaces ON quarantine (import_replaces)
+    WHERE import_replaces IS NOT NULL;
 
 -- What lies in the import folder, one row for what seems to be one album.
 CREATE TABLE import_album (
@@ -26,6 +30,9 @@ CREATE TABLE import_album (
     match        TEXT,
     -- Other releases that it could be, as JSON.
     others       TEXT,
+    -- Who the user said the artist is: this one here, or somebody new.
+    artist_id    INTEGER REFERENCES artist (id) ON DELETE SET NULL,
+    is_new_artist INTEGER NOT NULL DEFAULT 0 CHECK (is_new_artist IN (0, 1)),
     -- The user picked the release or a song, so no new proposal replaces it.
     is_corrected INTEGER NOT NULL DEFAULT 0 CHECK (is_corrected IN (0, 1)),
     -- Empty until a match was looked for.
@@ -52,4 +59,5 @@ CREATE TABLE import_file (
     -- Which song of the match it is, from 0.
     song            INTEGER
 ) STRICT;
+CREATE INDEX import_album_artist ON import_album (artist_id) WHERE artist_id IS NOT NULL;
 CREATE INDEX import_file_album ON import_file (import_album_id);
