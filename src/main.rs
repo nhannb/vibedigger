@@ -18,6 +18,7 @@ use vibedigger::jobs::{
 use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{self, Progress};
 use vibedigger::providers::Providers;
+use vibedigger::web::Covers;
 use vibedigger::web::{self, App};
 use vibedigger::{APP_NAME, APP_VERSION};
 
@@ -141,6 +142,7 @@ fn serve() -> anyhow::Result<ExitCode> {
         let providers = Providers::new(&config)?;
         let connections = Arc::new(Connections::new(&config, db.clone(), &providers));
         connections.start().await?;
+        let covers = Covers::new(config.data_dir.join("covers"), providers.pictures.clone());
         let folders = Folders {
             music: config.library.music_dir.clone(),
             downloads: config.library.downloads_dir.clone(),
@@ -190,6 +192,7 @@ fn serve() -> anyhow::Result<ExitCode> {
             imports,
             tidy,
             connections,
+            covers,
         };
         axum::serve(listener, web::router(app))
             .with_graceful_shutdown(stop)

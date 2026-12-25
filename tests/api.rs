@@ -359,3 +359,24 @@ async fn a_check_lists_the_damaged_files() {
     });
     assert_eq!(bad.await.unwrap(), "bad.flac");
 }
+
+#[tokio::test]
+async fn covers_from_a_slow_host_are_kept() {
+    let (folder, _db, router) = app("").await;
+    let ask = "/api/cover?url=https%3A%2F%2Fslow.test%2Fa";
+    let request = Request::get(ask).body(Body::empty()).unwrap();
+    let answer = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.headers()["content-type"], "image/png");
+    assert_eq!(
+        answer.headers()["cache-control"],
+        "private, max-age=2592000"
+    );
+    assert_eq!(
+        fs::read_dir(folder.path().join("covers")).unwrap().count(),
+        1
+    );
+    // Any other address is not fetched.
+    let other = "/api/cover?url=http%3A%2F%2F127.0.0.1%2F";
+    assert_eq!(get(&router, other).await.0, StatusCode::NOT_FOUND);
+}

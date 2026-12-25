@@ -27,7 +27,7 @@ use vibedigger::rules::discography::ReleaseKind;
 use vibedigger::rules::quality::Quality;
 use vibedigger::rules::search::Offer;
 use vibedigger::rules::verify::Recording;
-use vibedigger::web::App;
+use vibedigger::web::{App, Covers};
 
 /// Knows artists by id, and lists what they released.
 #[derive(Default)]
@@ -286,6 +286,10 @@ impl Pictures for Painter {
     fn picture<'a>(&'a self, _url: &'a str) -> Answer<'a, Outcome<Vec<u8>>> {
         Box::pin(async { Outcome::Results(PICTURE.to_vec()) })
     }
+
+    fn is_slow(&self, url: &str) -> bool {
+        url.starts_with("https://slow.test/")
+    }
 }
 
 /// Has a clip of every song but "One".
@@ -327,6 +331,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         downloads: root.join("downloads"),
         import: root.join("import"),
     };
+    let covers = Covers::new(root.join("covers"), Arc::clone(&providers.pictures));
     let notices = NoticeJob::new(db.clone(), None);
     let patience = Patience::default();
     let downloads = DownloadJob::new(
@@ -350,6 +355,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         downloads,
         imports,
         connections,
+        covers,
     }
 }
 

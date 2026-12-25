@@ -23,6 +23,7 @@ use crate::{APP_NAME, APP_VERSION};
 mod album;
 mod artist;
 mod connections;
+mod covers;
 mod discovery;
 mod downloads;
 mod imports;
@@ -31,6 +32,8 @@ mod login;
 mod preferences;
 mod search;
 mod tidy;
+
+pub use covers::Covers;
 
 #[derive(RustEmbed)]
 #[folder = "web/dist/"]
@@ -48,6 +51,7 @@ pub struct App {
     pub imports: Arc<ImportJob>,
     pub tidy: Arc<TidyJob>,
     pub connections: Arc<Connections>,
+    pub covers: Arc<Covers>,
     /// Without one, everybody may use the app.
     pub password: Option<Secret>,
 }
@@ -111,6 +115,7 @@ pub fn router(app: App) -> Router {
         .route("/api/connections", get(connections::read))
         .route("/api/connections/{service}", put(connections::save))
         .route("/api/connections/{service}", delete(connections::reset))
+        .route("/api/cover", get(covers::cover))
         .route("/api/discovery", get(discovery::page))
         .route("/api/discovery/refresh", post(discovery::refresh))
         .route("/api/tidy", get(tidy::plans))
