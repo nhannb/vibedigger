@@ -9,6 +9,7 @@
     type Opened,
   } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
+  import { thumbnail } from "../lib/thumbnail.ts";
   import { count, kind, year } from "../lib/format.ts";
   import { address, route } from "../lib/route.svelte.ts";
   import SameName from "../lib/SameName.svelte";
@@ -145,7 +146,7 @@
     {#each found.artists as one (one.id)}
       <li>
         {#if one.image_url}
-          <img src={one.image_url} alt="" loading="lazy" referrerpolicy="no-referrer" />
+          <img src={thumbnail(one.image_url)} alt="" loading="lazy" referrerpolicy="no-referrer" />
         {:else}
           <span class="blank" aria-hidden="true">{one.name.slice(0, 1)}</span>
         {/if}

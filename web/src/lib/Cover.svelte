@@ -1,5 +1,7 @@
 <!-- A cover that is grey where songs are missing. Colour rises with each song. -->
 <script lang="ts">
+  import { thumbnail } from "./thumbnail.ts";
+
   interface Props {
     url: string | null;
     title: string;
@@ -9,12 +11,7 @@
   let { url, title, share }: Props = $props();
 
   let failed = $state<string>();
-  /** The server keeps a copy of pictures from this slow host. */
-  const src = $derived(
-    url?.startsWith("https://coverartarchive.org/")
-      ? `/api/cover?url=${encodeURIComponent(url)}`
-      : url,
-  );
+  const src = $derived(url ? thumbnail(url) : null);
 </script>
 
 <span class={["cover", share === undefined && "plain"]} style:--share={share ?? 0}>

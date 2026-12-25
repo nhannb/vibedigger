@@ -1,5 +1,7 @@
 <!-- An artist's picture, or their initials on a grooved disc where there is none. -->
 <script lang="ts">
+  import { thumbnail } from "./thumbnail.ts";
+
   interface Props {
     url: string | null | undefined;
     name: string;
@@ -22,7 +24,7 @@
 <span class="portrait" aria-hidden="true">
   {#if url && url !== failed}
     <img
-      src={url}
+      src={thumbnail(url)}
       alt=""
       loading="lazy"
       referrerpolicy="no-referrer"
