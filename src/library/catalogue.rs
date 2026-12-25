@@ -7,7 +7,7 @@ use rusqlite::{Connection, Transaction, params};
 use super::scan::unix_now;
 use crate::contracts::{Release, ReleaseSong};
 use crate::rules::discography::{ReleaseKind, name_key, same_release};
-use crate::rules::editions::{edition_to_complete, families};
+use crate::rules::editions::{edition_to_complete, families, family_key, is_reissue};
 use crate::rules::songs::{Track, group_songs, song_key};
 
 /// An album with the release it is, if a provider lists it.
@@ -219,7 +219,7 @@ pub fn choose_targets(tx: &Transaction<'_>, artist: i64) -> rusqlite::Result<()>
         .execute([artist])?;
     let mut change =
         tx.prepare_cached("UPDATE album SET family_id = ?2, is_target = ?3 WHERE id = ?1")?;
-    for family in families(&releases) {
+    for family in join_reissues(tx, &rows, families(&releases))? {
         let target = target(&rows, &family);
         let family_id = family.iter().map(|&i| rows[i].id).min();
         for i in family {
@@ -227,6 +227,54 @@ pub fn choose_targets(tx: &Transaction<'_>, artist: i64) -> rusqlite::Result<()>
         }
     }
     Ok(())
+}
+
+/// Joins albums of one title that hold the same songs. Call [`link_songs`]
+/// first, which finds these.
+fn join_reissues(
+    c: &Connection,
+    rows: &[Row],
+    groups: Vec<Vec<usize>>,
+) -> rusqlite::Result<Vec<Vec<usize>>> {
+    // Only titles that are there twice need a look at their songs.
+    let mut titles: HashMap<String, usize> = HashMap::new();
+    for group in &groups {
+        let keys: HashSet<String> = { group.iter() }
+            .map(|&i| name_key(&family_key(&rows[i].release.title)))
+            .collect();
+        for key in keys {
+            *titles.entry(key).or_default() += 1;
+        }
+    }
+    let mut songs: HashMap<usize, HashSet<i64>> = HashMap::new();
+    for &i in groups.iter().flatten() {
+        let key = name_key(&family_key(&rows[i].release.title));
+        if titles[&key] > 1 && rows[i].songs_checked {
+            let found = c
+                .prepare_cached("SELECT coalesce(song_id, id) FROM track WHERE album_id = ?1")?
+                .query_map([rows[i].id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            songs.insert(i, found);
+        }
+    }
+    let is_one = |a: usize, b: usize| {
+        let (Some(one), Some(other)) = (songs.get(&a), songs.get(&b)) else {
+            return false;
+        };
+        let shared = one.intersection(other).count();
+        let smaller = one.len().min(other.len());
+        is_reissue(&rows[a].release, &rows[b].release, shared, smaller)
+    };
+    let mut albums: Vec<Vec<usize>> = Vec::new();
+    for group in groups {
+        let known = { albums.iter_mut() }
+            .find(|album| album.iter().any(|&a| group.iter().any(|&b| is_one(a, b))));
+        match known {
+            Some(album) => album.extend(group),
+            None => albums.push(group),
+        }
+    }
+    Ok(albums)
 }
 
 fn target(rows: &[Row], family: &[usize]) -> Option<usize> {

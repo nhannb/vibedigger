@@ -14,12 +14,14 @@ use crate::db::{Db, DbError};
 use crate::library::scan::{self, Progress, unix_now};
 
 mod about;
+mod backup;
 mod discography;
 mod discovery;
 mod downloads;
 mod notices;
 mod tidy;
 
+pub use backup::back_up_daily;
 pub use discography::DiscographyJob;
 pub use discovery::{Discovery, DiscoveryJob};
 pub use downloads::{DownloadJob, Patience, Refused};

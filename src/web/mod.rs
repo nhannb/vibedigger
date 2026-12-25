@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Serialize;
 
+use crate::config::Secret;
 use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
 use crate::jobs::{DiscographyJob, DiscoveryJob, DownloadJob, Refused, ScanJob, TidyJob};
@@ -21,6 +22,7 @@ mod artist;
 mod discovery;
 mod downloads;
 mod library;
+mod login;
 mod preferences;
 mod tidy;
 
@@ -38,6 +40,8 @@ pub struct App {
     pub discovery: Arc<DiscoveryJob>,
     pub downloads: Arc<DownloadJob>,
     pub tidy: Arc<TidyJob>,
+    /// Without one, everybody may use the app.
+    pub password: Option<Secret>,
 }
 
 pub fn router(app: App) -> Router {
@@ -96,6 +100,10 @@ pub fn router(app: App) -> Router {
         .route("/api/scan", post(library::start_scan))
         .fallback(page_file)
         .layer(middleware::from_fn(refuse_other_sites))
+        .layer(middleware::from_fn_with_state(
+            app.password.clone(),
+            login::ask,
+        ))
         .with_state(app)
 }
 
@@ -137,8 +145,8 @@ impl IntoResponse for Failure {
     }
 }
 
-/// There is no login yet, so a page on another site must not be able to make
-/// the user's browser change anything here.
+/// The browser sends the login by itself, or there is none. So a page on another
+/// site must not be able to make the user's browser change anything here.
 async fn refuse_other_sites(request: Request, next: Next) -> Response {
     let site = request.headers().get("sec-fetch-site");
     let from_here = site.is_none_or(|site| site == "same-origin" || site == "none");

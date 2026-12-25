@@ -293,6 +293,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         scan: ScanJob::new(db.clone(), root.join("music")),
         tidy: TidyJob::new(db.clone(), folders, Arc::clone(&discography), notices),
         discography,
+        password: None,
         discovery,
         downloads,
     }

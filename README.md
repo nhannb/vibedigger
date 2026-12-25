@@ -4,7 +4,7 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** milestone 7 of 8. It indexes a music folder, shows what each artist released next to what
+**Status:** all milestones are built. It has not run on a large real library for long yet. It indexes a music folder, shows what each artist released next to what
 you have, gets the missing songs and tidies the files. It changes a file you have only when you say so
 on the page, or switch that task on in the settings.
 
@@ -21,8 +21,19 @@ cargo run -- check     # are the folders, database and services in order?
 cargo run -- scan      # index the music folder once, without the web page
 ```
 
-With Docker, mount one parent folder that holds both music and downloads. Two separate mounts turn
-every import into a slow copy.
+## Install it with Docker
+
+1. Put music and downloads below one folder on one disk, such as `/srv/data/music` and
+   `/srv/data/downloads`. Two separate mounts turn every import into a slow copy.
+2. Copy [compose.example.yaml](compose.example.yaml) to `compose.yaml`. It has slskd, vibedigger and
+   Plex. Change the folder, and take out what you already run.
+3. Write the passwords and keys into `.env`, as the first lines of that file say.
+4. Run `docker compose up -d`.
+5. Run `docker compose exec vibedigger vibedigger check`. It tries the folders, ffmpeg and every
+   service, and says what is wrong.
+6. Open port 8077. The browser asks for the password. Any user name will do.
+
+To only look at a library, this is enough:
 
 ```sh
 docker run -p 127.0.0.1:8077:8077 -v ./config:/config -v /path/to/data:/data \
@@ -32,8 +43,14 @@ docker run -p 127.0.0.1:8077:8077 -v ./config:/config -v /path/to/data:/data \
 `latest` is the newest commit on `main`, for x86-64. Use `docker build -t vibedigger .` to build it
 yourself.
 
-The container runs as user 1000, who must be able to write to both folders. There is no login yet,
-so do not open the port to a network you do not trust.
+The container runs as user 1000, who must be able to write to both folders.
+
+Set `VIBEDIGGER_PASSWORD` if anybody else can reach the port. The app warns if it is missing. The
+password is sent as it is, so outside your own network put a proxy with HTTPS in front.
+
+The database is copied to `backups` in the data folder once a day, and the last seven copies are
+kept. To go back to one, stop the app, delete `vibedigger.db-wal` and `vibedigger.db-shm`, and put the
+copy in the place of `vibedigger.db`.
 
 ## Scanning
 
@@ -54,7 +71,8 @@ artist gives the main list, and the others fill its gaps. If a service does not 
 says so and keeps what it had.
 
 Editions of one album share a card. Its song count is that of the most complete edition, and a song
-you have on any edition counts. On the album's page you can pick another edition.
+you have on any edition counts. Albums of one title that hold the same songs share a card too, however
+many years are between them. On the album's page you can pick another edition.
 
 If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
 the right artist.
@@ -118,6 +136,19 @@ ngplus1.com, in light or dark.
 For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
 change.
 
+## Memory
+
+`python3 tools/memory/measure.py` measures the release build on a made-up library of 100,000 songs:
+
+| State | Measured | Limit |
+| --- | --- | --- |
+| Idle after the first scan | 25 MB | 30 MB |
+| 24 clients on lists | 26 MB | 50 MB |
+| Scan, search, import and a preview of 100,000 changes | 41 MB | 100 MB |
+
+It keeps about 39 MB after such work. ffmpeg is a program of its own and is not counted. The Docker
+image makes glibc give memory back sooner. Without its `MALLOC_` settings the peak is 64 MB.
+
 ## Settings
 
 Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The environment wins.
@@ -125,11 +156,11 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | Section and key | Environment variable | Default |
 | --- | --- | --- |
 | `listen` | `VIBEDIGGER_LISTEN` | `127.0.0.1:8077` |
+| `password`, for the login | `VIBEDIGGER_PASSWORD` | none |
 | `data_dir` | `VIBEDIGGER_DATA_DIR` | `data` |
 | `library.music_dir` | `VIBEDIGGER_MUSIC_DIR` | `/data/music` |
-| `library.downloads_dir` | `VIBEDIGGER_DOWNLOADS_DIR` | `/data/downloads` |
+| `library.downloads_dir`, where slskd's finished files appear | `VIBEDIGGER_DOWNLOADS_DIR` | `/data/downloads` |
 | `slskd.url`, `.api_key` | `VIBEDIGGER_SLSKD_URL`, `_API_KEY` | |
-| `slskd.downloads_path`, as slskd sees it | `VIBEDIGGER_SLSKD_DOWNLOADS_PATH` | same as here |
 | `media_server.provider`: `plex` | `VIBEDIGGER_MEDIA_SERVER` | none |
 | `media_server.url`, `.token` | `VIBEDIGGER_MEDIA_SERVER_URL`, `_TOKEN` | |
 | `media_server.music_path`, as it sees it | `VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH` | same as here |

@@ -11,7 +11,7 @@ use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
 use vibedigger::jobs::{
-    DiscographyJob, DiscoveryJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob,
+    DiscographyJob, DiscoveryJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob, back_up_daily,
 };
 use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{self, Progress};
@@ -123,9 +123,9 @@ fn serve() -> anyhow::Result<ExitCode> {
             "listening on http://{}",
             listener.local_addr()?
         );
-        if !config.listen.ip().is_loopback() {
+        if config.is_open_to_others() {
             tracing::warn!(
-                "there is no login yet: anyone who can reach this address can use the app"
+                "there is no password: anyone who can reach this address can use the app"
             );
         }
         let mut terminate = signal(SignalKind::terminate())?;
@@ -166,7 +166,9 @@ fn serve() -> anyhow::Result<ExitCode> {
         tidy.recover().await?;
         tokio::spawn(Arc::clone(&tidy).run_after(Arc::clone(&scan)));
         tokio::spawn(Arc::clone(&tidy).clean_daily());
+        tokio::spawn(back_up_daily(db.clone(), config.data_dir.clone()));
         let app = App {
+            password: config.password.clone(),
             db,
             scan,
             discography,

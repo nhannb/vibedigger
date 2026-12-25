@@ -47,16 +47,21 @@ pub fn run(config: &Config) -> Vec<Finding> {
         folder("music folder", music),
         folder("downloads folder", downloads),
     ];
+    if config.is_open_to_others() {
+        findings.push(warning(format!(
+            "there is no password, so anyone who can reach {} can use the app",
+            config.listen
+        )));
+    }
     if let (Ok(a), Ok(b)) = (fs::metadata(music), fs::metadata(downloads)) {
         findings.push(if a.dev() == b.dev() {
             good("music and downloads share one volume, so moves are instant".into())
         } else {
-            Finding {
-                verdict: Verdict::Warning,
-                text: "music and downloads are on different volumes, so each import is a slow \
+            warning(
+                "music and downloads are on different volumes, so each import is a slow \
                        copy. Mount their common parent folder once instead"
                     .into(),
-            }
+            )
         });
     }
     findings
@@ -105,12 +110,11 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
     findings.push(optional(providers.similar.name(), similar));
     findings.extend(own_services(&providers).await);
     if config.metadata.contact.is_none() {
-        findings.push(Finding {
-            verdict: Verdict::Warning,
-            text: "no [metadata] contact is set. MusicBrainz asks for a web address or email, \
+        findings.push(warning(
+            "no [metadata] contact is set. MusicBrainz asks for a web address or email, \
                    and may block an app without one"
                 .into(),
-        });
+        ));
     }
     findings
 }
@@ -121,10 +125,7 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
         Ok(()) => good(format!("{name} answers")),
         Err(error) => bad(format!("{name}: {error}")),
     };
-    let without = |section: &str, loss: &str| Finding {
-        verdict: Verdict::Warning,
-        text: format!("[{section}] is not set, so {loss}"),
-    };
+    let without = |section: &str, loss: &str| warning(format!("[{section}] is not set, so {loss}"));
     vec![
         match &providers.sharing {
             Some(service) => say(service.name(), service.check().await),
@@ -144,10 +145,9 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
         match &providers.history {
             Some(service) => match service.top_artists(Period::AllTime, 1).await {
                 Outcome::Results(_) => good(format!("{} has your plays", service.name())),
-                Outcome::Empty => Finding {
-                    verdict: Verdict::Warning,
-                    text: format!("{} has not counted your plays yet", service.name()),
-                },
+                Outcome::Empty => {
+                    warning(format!("{} has not counted your plays yet", service.name()))
+                }
                 Outcome::AccessError(error) => bad(format!("{}: {error}", service.name())),
             },
             None => good("suggestions start from the songs in your library".into()),
@@ -162,16 +162,33 @@ fn optional<T>(name: &str, answer: Outcome<T>) -> Finding {
         Outcome::Empty => format!("{name} answers, but has nothing about Radiohead"),
         Outcome::AccessError(error) => format!("{name}: {error}"),
     };
-    Finding {
-        verdict: Verdict::Warning,
-        text,
-    }
+    warning(text)
 }
 
 fn folder(name: &str, path: &Path) -> Finding {
     match fs::read_dir(path) {
-        Ok(_) => good(format!("{name} {}", path.display())),
+        Ok(_) => match can_write(path) {
+            Ok(()) => good(format!("{name} {}", path.display())),
+            Err(error) => warning(format!(
+                "{name} {}: the app cannot write there, so it can neither import nor tidy: {error}",
+                path.display()
+            )),
+        },
         Err(error) => bad(format!("{name} {}: {error}", path.display())),
+    }
+}
+
+/// Writes a hidden file and removes it.
+fn can_write(folder: &Path) -> std::io::Result<()> {
+    let file = folder.join(format!(".vibedigger-check-{}", std::process::id()));
+    fs::File::create_new(&file)?;
+    fs::remove_file(&file)
+}
+
+fn warning(text: String) -> Finding {
+    Finding {
+        verdict: Verdict::Warning,
+        text,
     }
 }
 

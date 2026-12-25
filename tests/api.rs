@@ -178,3 +178,26 @@ async fn a_scan_that_cannot_run_says_why_and_other_sites_cannot_start_one() {
     }
     panic!("the scan never finished");
 }
+
+#[tokio::test]
+async fn a_password_closes_everything_but_the_health_check() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = Db::open(&folder.path().join("test.db")).unwrap();
+    let mut app = common::app(&db, folder.path(), common::no_providers());
+    // "me:pass:word"
+    let config: vibedigger::config::Config = toml::from_str("password = 'pass:word'").unwrap();
+    app.password = config.password;
+    let router = router(app);
+    let with = |login: &str| {
+        let request = Request::get("/api/library").header("authorization", login);
+        request.body(Body::empty()).unwrap()
+    };
+    assert_eq!(get(&router, "/api/health").await.0, StatusCode::OK);
+    assert_eq!(get(&router, "/").await.0, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(&router, with("Basic bWU6cGFzczp3b3Jk")).await;
+    assert_eq!(status, StatusCode::OK);
+    for wrong in ["Basic bWU6cGFzcw==", "Basic bWU6", "Bearer pass:word"] {
+        let (status, _) = send(&router, with(wrong)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{wrong}");
+    }
+}
