@@ -10,7 +10,9 @@ use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
-use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob};
+use vibedigger::jobs::{
+    DiscographyJob, DiscoveryJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob,
+};
 use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{self, Progress};
 use vibedigger::providers::Providers;
@@ -156,6 +158,8 @@ fn serve() -> anyhow::Result<ExitCode> {
         tokio::spawn(Arc::clone(&downloads).watch_wanted());
         let scan = ScanJob::new(db.clone(), config.library.music_dir.clone());
         tokio::spawn(Arc::clone(&scan).run_hourly());
+        let discovery = DiscoveryJob::new(db.clone(), providers.clone());
+        tokio::spawn(Arc::clone(&discovery).run_daily());
         let discography = DiscographyJob::new(db.clone(), providers);
         tokio::spawn(Arc::clone(&discography).watch_followed());
         let tidy = TidyJob::new(db.clone(), folders, Arc::clone(&discography), notices);
@@ -166,6 +170,7 @@ fn serve() -> anyhow::Result<ExitCode> {
             db,
             scan,
             discography,
+            discovery,
             downloads,
             tidy,
         };

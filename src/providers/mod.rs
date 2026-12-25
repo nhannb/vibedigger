@@ -6,10 +6,12 @@
 
 use std::sync::Arc;
 
-use crate::config::{Config, MediaServerKind};
+use anyhow::Context;
+
+use crate::config::{Config, ListeningKind, MediaServerKind, Secret};
 use crate::contracts::{
-    ArtistRegistry, Biographer, Discography, FileSharing, MediaServer, Pictures, RecordingRegistry,
-    SimilarArtists, SoundRegistry,
+    ArtistRegistry, Biographer, Discography, FileSharing, ListeningHistory, MediaServer, Pictures,
+    RecordingRegistry, SimilarArtists, SoundRegistry,
 };
 
 pub mod acoustid;
@@ -28,7 +30,7 @@ use acoustid::AcoustId;
 use audiodb::AudioDb;
 use deezer::Deezer;
 use itunes::Itunes;
-use listenbrainz::ListenBrainz;
+use listenbrainz::{ListenBrainz, Plays};
 use musicbrainz::MusicBrainz;
 use pictures::WebPictures;
 use plex::Plex;
@@ -51,6 +53,8 @@ pub struct Providers {
     pub sharing: Option<Arc<dyn FileSharing>>,
     pub sounds: Option<Arc<dyn SoundRegistry>>,
     pub media_server: Option<Arc<dyn MediaServer>>,
+    /// Without one, the songs in the library say what the user likes.
+    pub history: Option<Arc<dyn ListeningHistory>>,
 }
 
 impl Providers {
@@ -64,7 +68,19 @@ impl Providers {
         let audiodb = Arc::new(AudioDb::new(client.clone(), audiodb::URL));
         let (articles, items) = (wikipedia::URL, wikipedia::WIKIDATA_URL);
         let wikipedia = Arc::new(Wikipedia::new(client.clone(), articles, items));
-        let listenbrainz = Arc::new(ListenBrainz::new(client.clone(), listenbrainz::LABS_URL));
+        let labs = listenbrainz::LABS_URL;
+        let listenbrainz = Arc::new(ListenBrainz::new(client.clone(), labs));
+        let listening = &config.listening;
+        let history = match listening.provider {
+            ListeningKind::Owned => None,
+            ListeningKind::ListenBrainz => {
+                let user = listening.user.as_deref();
+                let user = user.context("listening.user is missing: whose plays should count?")?;
+                let token = listening.token.as_ref().map(Secret::expose);
+                let plays = Plays::new(client.clone(), listenbrainz::URL, user, token);
+                Some(Arc::new(plays) as Arc<dyn ListeningHistory>)
+            }
+        };
         let sharing = config.slskd.as_ref().map(|settings| {
             let key = settings.api_key.expose();
             Arc::new(Slskd::new(client.clone(), &settings.url, key)) as Arc<dyn FileSharing>
@@ -93,6 +109,7 @@ impl Providers {
             sharing,
             sounds,
             media_server,
+            history,
         })
     }
 }
