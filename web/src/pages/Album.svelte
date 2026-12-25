@@ -164,12 +164,6 @@
 {#if error}<p role="alert">{error}</p>{/if}
 
 <style>
-  .top {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.5rem;
-    margin: 1.5rem 0;
-  }
   .top > div:last-child {
     flex: 1 1 15rem;
   }
@@ -180,11 +174,11 @@
     width: 11rem;
   }
   h1 {
-    margin-top: 0;
+    margin: 0;
   }
   h2 {
-    font-size: 1.15rem;
-    margin: 2rem 0 0.25rem;
+    font-size: 1.1rem;
+    margin: 2.25rem 0 0.75rem;
   }
   .absent {
     color: var(--quiet);

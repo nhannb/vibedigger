@@ -107,10 +107,15 @@
     {/if}
     <div>
       <h1>{artist.name}</h1>
-      {#if artist.genres.length > 0}<p>{artist.genres.join(", ")}</p>{/if}
+      {#if artist.genres.length > 0}
+        <ul class="genres">
+          {#each artist.genres as genre (genre)}<li>{genre}</li>{/each}
+        </ul>
+      {/if}
       <p>
         <button
           type="button"
+          class="follow"
           aria-pressed={artist.followed}
           onclick={() => act("PUT", "followed", { followed: !artist?.followed })}
         >
@@ -183,7 +188,9 @@
             <Cover url={card.cover_url} title={card.title} share={share(card)} />
             <span class="title">{card.title}</span>
           </a>
-          <p>{[year(card.release_date), songs(card)].filter(Boolean).join(", ")}</p>
+          <p class={["meta", isComplete(card) && "complete"]}>
+            {[year(card.release_date), songs(card)].filter(Boolean).join(", ")}
+          </p>
           {#if card.elsewhere > 0 && !(isCovered(card) && card.owned === 0)}
             <p class="quiet">{count(card.elsewhere, "song")} on other albums</p>
           {/if}
@@ -229,23 +236,17 @@
 {#if error}<p role="alert">{error}</p>{/if}
 
 <style>
-  .top {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.5rem;
-    margin-top: 1.5rem;
-  }
   .top img {
     width: 11rem;
     height: 11rem;
     object-fit: cover;
-    border-radius: 50%;
+    border-radius: var(--radius);
   }
   .top > div {
     flex: 1 1 18rem;
   }
   .top p {
-    margin: 0.4rem 0;
+    margin: 0.5rem 0 0;
   }
   h1 {
     font-size: 2.4rem;
@@ -253,15 +254,43 @@
     margin: 0;
   }
   h2 {
-    font-size: 1.15rem;
-    margin: 2rem 0 0.75rem;
+    font-size: 1.1rem;
+    margin: 2.25rem 0 0.9rem;
   }
   h2 span {
     font-weight: 400;
+    margin-left: 0.35rem;
+  }
+  .genres {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+  }
+  .genres li {
+    padding: 0.05rem 0.6rem;
+    font-size: 0.8rem;
+    color: var(--quiet);
+    background: var(--raised);
+    border-radius: var(--radius);
+  }
+  .follow {
+    color: var(--on-accent);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+  }
+  .follow:hover:not(:disabled) {
+    background: var(--accent-fill-hover);
+  }
+  .follow[aria-pressed="true"] {
+    color: var(--accent-text);
+    background: transparent;
   }
   .about {
     max-width: 44rem;
-    margin-top: 1rem;
+    margin-top: 1.25rem;
   }
   .about p {
     white-space: pre-line;
@@ -274,6 +303,10 @@
     line-clamp: 3;
     overflow: hidden;
   }
+  .about button {
+    margin-right: 0.5rem;
+    font-size: 0.85rem;
+  }
   .similar {
     display: flex;
     flex-wrap: wrap;
@@ -284,44 +317,57 @@
   .filters {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.5rem 1.5rem;
     margin-top: 1.5rem;
-  }
-  select {
-    font: inherit;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--line);
   }
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-    gap: 1.5rem 1.25rem;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: 1.5rem 1.1rem;
     list-style: none;
     padding: 0;
   }
   .cards li {
     content-visibility: auto;
     contain-intrinsic-size: auto 17rem;
-    font-size: 0.9rem;
+    font-size: 0.85rem;
+    /* content-visibility clips at the edge, so leave room for the focus ring */
+    padding: 4px;
+    margin: -4px;
   }
   .cards a {
     color: inherit;
     text-decoration: none;
   }
   .cards a:hover .title {
-    text-decoration: underline;
+    color: var(--accent-text);
   }
   .title {
     display: block;
-    margin-top: 0.5rem;
-    font-size: 1rem;
+    margin-top: 0.6rem;
+    font-size: 0.95rem;
     font-weight: 600;
     line-height: 1.3;
     overflow-wrap: anywhere;
   }
   .cards p {
-    margin: 0;
+    margin: 0.1rem 0 0;
+  }
+  .meta {
+    color: var(--quiet);
+  }
+  .meta.complete {
+    color: var(--ok);
   }
   details {
     margin-top: 2.5rem;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--quiet);
   }
   .sources {
     list-style: none;

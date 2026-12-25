@@ -2,6 +2,7 @@
   import { get, startScan, type Library, type Problem } from "./lib/api.ts";
   import { follow, route } from "./lib/route.svelte.ts";
   import Status from "./lib/Status.svelte";
+  import { savedTheme, useTheme } from "./lib/theme.ts";
   import Album from "./pages/Album.svelte";
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
@@ -10,6 +11,7 @@
 
   let library = $state.raw<Library>();
   let unreachable = $state(false);
+  let theme = $state(savedTheme());
   /** Goes up when a scan ends, so that open lists are read again. */
   let version = $state(0);
   let timer: ReturnType<typeof setTimeout>;
@@ -44,38 +46,51 @@
 
 <svelte:window onhashchange={follow} />
 
-<header>
-  <a class="name" href="#/artists">vibedigger</a>
-  <nav>
-    {#each Object.entries(links) as [page, text] (page)}
-      <a href="#/{page}" aria-current={route.page === page ? "page" : undefined}>{text}</a>
-    {/each}
-  </nav>
-  <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
-</header>
+<div class="shell">
+  <header>
+    <a class="name" href="#/artists">vibedigger</a>
+    <nav>
+      {#each Object.entries(links) as [page, text] (page)}
+        <a href="#/{page}" aria-current={page.startsWith(route.page) ? "page" : undefined}>
+          {text}
+        </a>
+      {/each}
+    </nav>
+    <label class="theme">
+      Theme
+      <select bind:value={theme} onchange={() => useTheme(theme)}>
+        <option value="green">Green</option>
+        <option value="ng">NG+</option>
+      </select>
+    </label>
+    <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
+  </header>
 
-{#if unreachable}
-  <p class="status" role="status">The app is not answering.</p>
-{:else}
-  <Status {library} {refresh} />
-{/if}
+  <div class="content">
+    {#if unreachable}
+      <p class="status" role="status">The app is not answering.</p>
+    {:else}
+      <Status {library} {refresh} />
+    {/if}
 
-<main>
-  {#if route.page === "artists"}
-    <Artists {version} />
-  {:else if route.page === "albums"}
-    <Albums {version} />
-  {:else if route.page === "artist"}
-    {#key route.argument}
-      <Artist id={Number(route.argument)} {version} />
-    {/key}
-  {:else if route.page === "album"}
-    {#key route.argument}
-      <Album id={Number(route.argument)} {version} />
-    {/key}
-  {:else if route.page === "files" && isProblem(route.argument)}
-    <Files problem={route.argument} {version} />
-  {:else}
-    <p>This page does not exist.</p>
-  {/if}
-</main>
+    <main>
+      {#if route.page === "artists"}
+        <Artists {version} />
+      {:else if route.page === "albums"}
+        <Albums {version} />
+      {:else if route.page === "artist"}
+        {#key route.argument}
+          <Artist id={Number(route.argument)} {version} />
+        {/key}
+      {:else if route.page === "album"}
+        {#key route.argument}
+          <Album id={Number(route.argument)} {version} />
+        {/key}
+      {:else if route.page === "files" && isProblem(route.argument)}
+        <Files problem={route.argument} {version} />
+      {:else}
+        <p>This page does not exist.</p>
+      {/if}
+    </main>
+  </div>
+</div>
