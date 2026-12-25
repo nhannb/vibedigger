@@ -1,0 +1,181 @@
+//! The web API over a small library.
+#![allow(clippy::unwrap_used)]
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use vibedigger::db::Db;
+use vibedigger::jobs::ScanJob;
+use vibedigger::web::{App, router};
+
+async fn app(sql: &'static str) -> (tempfile::TempDir, Db, Router) {
+    let folder = tempfile::tempdir().unwrap();
+    let db = Db::open(&folder.path().join("test.db")).unwrap();
+    db.write(move |t| t.execute_batch(sql)).await.unwrap();
+    let scan = ScanJob::new(db.clone(), folder.path().join("music"));
+    (folder, db.clone(), router(App { db, scan }))
+}
+
+async fn send(router: &Router, request: Request<Body>) -> (StatusCode, String) {
+    let answer = router.clone().oneshot(request).await.unwrap();
+    let status = answer.status();
+    let body = to_bytes(answer.into_body(), 1_000_000).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+async fn get(router: &Router, path: &str) -> (StatusCode, String) {
+    send(router, Request::get(path).body(Body::empty()).unwrap()).await
+}
+
+async fn json(router: &Router, path: &str) -> Value {
+    let (status, body) = get(router, path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+const LIBRARY: &str = "
+    INSERT INTO artist (id, name, name_key) VALUES (1, 'AC/DC', 'ac dc'), (2, 'Air', 'air');
+    INSERT INTO album (id, artist_id, title, title_key, kind, release_date) VALUES
+        (1, 1, 'Powerage', 'powerage', 'album', '1978'),
+        (2, 2, 'Moon Safari', 'moon safari', 'album', '1998-01-16'),
+        (3, 2, 'Talkie Walkie', 'talkie walkie', 'album', '2004');
+    INSERT INTO track (id, album_id, artist_credit, title, number) VALUES
+        (1, 2, 'Air', 'Sexy Boy', 2), (2, 2, 'Air', 'La femme d''argent', 1);
+    INSERT INTO file (track_id, path, size, mtime_ns, format, bitrate, added_at, missing_since, read_error)
+    VALUES (1, 'a.mp3', 1, 1, 'mp3', 320, 1, NULL, NULL), (1, 'a.flac', 1, 1, 'flac', 900, 1, 5, NULL),
+        (NULL, 'bad.flac', 1, 1, NULL, NULL, 1, NULL, 'broken'), (NULL, 'x.mp3', 1, 1, 'mp3', 128, 1, NULL, NULL);";
+
+#[tokio::test]
+async fn health_and_page_files() {
+    let (_folder, db, router) = app("").await;
+    assert_eq!(json(&router, "/api/health").await["database"], "ok");
+    assert!(get(&router, "/").await.1.contains("<!doctype html>"));
+    assert_eq!(get(&router, "/nothing").await.0, StatusCode::NOT_FOUND);
+    db.write(|t| t.execute("DROP TABLE job_run", []))
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&router, "/api/health").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn lists_search_and_filter() {
+    let (_folder, _db, router) = app(LIBRARY).await;
+    let names = |page: &Value, key: &str| -> Vec<Value> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item[key].clone())
+            .collect()
+    };
+    let artists = json(&router, "/api/artists").await;
+    assert_eq!(
+        (&artists["total"], names(&artists, "name")),
+        (&json!(2), vec![json!("AC/DC"), json!("Air")])
+    );
+    assert_eq!(
+        (
+            &artists["items"][1]["albums"],
+            &artists["items"][1]["tracks"]
+        ),
+        (&json!(2), &json!(2))
+    );
+
+    assert_eq!(
+        names(&json(&router, "/api/artists?search=AC%2FDC").await, "id"),
+        [json!(1)]
+    );
+    // A wildcard in a search is only a character.
+    assert_eq!(json(&router, "/api/artists?search=_").await["total"], 0);
+    let past_the_end = json(&router, "/api/artists?page=1").await;
+    assert_eq!(
+        (&past_the_end["total"], names(&past_the_end, "id").len()),
+        (&json!(2), 0)
+    );
+
+    assert_eq!(names(&json(&router, "/api/albums").await, "id"), [2, 1, 3]);
+    assert_eq!(
+        names(&json(&router, "/api/albums?artist=2").await, "id"),
+        [3, 2]
+    );
+}
+
+#[tokio::test]
+async fn an_album_shows_every_copy_of_a_song() {
+    let (_folder, _db, router) = app(LIBRARY).await;
+    let album = json(&router, "/api/albums/2").await;
+    assert_eq!(
+        (&album["title"], &album["artist"]),
+        (&json!("Moon Safari"), &json!("Air"))
+    );
+    let songs = album["songs"].as_array().unwrap();
+    let rows: Vec<_> = songs
+        .iter()
+        .map(|s| (s["title"].as_str(), s["format"].as_str(), &s["missing"]))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some("La femme d'argent"), None, &json!(false)),
+            (Some("Sexy Boy"), Some("flac"), &json!(true)),
+            (Some("Sexy Boy"), Some("mp3"), &json!(false)),
+        ]
+    );
+    assert_eq!(
+        get(&router, "/api/albums/99").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn files_that_need_attention_are_counted_and_listed() {
+    let (_folder, _db, router) = app(LIBRARY).await;
+    let library = json(&router, "/api/library").await;
+    let counts = ["files", "missing", "unreadable", "untagged"].map(|key| library[key].clone());
+    assert_eq!(counts, [3, 1, 1, 1]);
+    for (problem, path) in [
+        ("missing", "a.flac"),
+        ("unreadable", "bad.flac"),
+        ("untagged", "x.mp3"),
+    ] {
+        let page = json(&router, &format!("/api/files?problem={problem}")).await;
+        assert_eq!(
+            (&page["total"], &page["items"][0]["path"]),
+            (&json!(1), &json!(path))
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_that_cannot_run_says_why_and_other_sites_cannot_start_one() {
+    let (_folder, _db, router) = app("").await;
+    let post = |site: &str| {
+        Request::post("/api/scan")
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        send(&router, post("cross-site")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&router, post("same-origin")).await.0,
+        StatusCode::ACCEPTED
+    );
+    for _ in 0..500 {
+        let scan = json(&router, "/api/library").await["scan"].clone();
+        if scan["running"] == false {
+            let error = scan["last"]["error"].as_str().unwrap();
+            assert!(error.starts_with("cannot open the music folder"), "{error}");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the scan never finished");
+}

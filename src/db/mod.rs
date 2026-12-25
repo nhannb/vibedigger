@@ -12,7 +12,10 @@ use tokio::sync::Semaphore;
 const CONNECTIONS: usize = 4;
 
 /// Applied in order. Never edit one that has been released: add another.
-const MIGRATIONS: &[M<'_>] = &[M::up(include_str!("migrations/001_library.sql"))];
+const MIGRATIONS: &[M<'_>] = &[
+    M::up(include_str!("migrations/001_library.sql")),
+    M::up(include_str!("migrations/002_scan.sql")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

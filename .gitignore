@@ -6,3 +6,5 @@
 vibedigger.toml
 .env
 __pycache__/
+/web/dist
+node_modules
