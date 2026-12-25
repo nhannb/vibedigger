@@ -214,7 +214,13 @@ async fn a_picked_song_arrives_tagged_and_in_its_place() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn completing_an_album_asks_for_each_song_once() {
-    let world = World::new().await;
+    let mut world = World::new().await;
+    // Nothing is searched for until all three have asked. After a search that
+    // found nothing, asking again would rightly start another one.
+    world.running.abort();
+    while !world.running.is_finished() {
+        tokio::task::yield_now().await;
+    }
     // From the smaller edition, and then from the others.
     assert_eq!(world.job.complete_album(1).await.unwrap(), 3);
     world.job.complete_album(2).await.unwrap();
@@ -223,13 +229,9 @@ async fn completing_an_album_asks_for_each_song_once() {
         .ask("SELECT group_concat(track_id) FROM (SELECT track_id FROM wanted ORDER BY 1)")
         .await;
     assert_eq!(wanted, "21,22,23");
+    world.restart().await;
     world.until_over().await;
-    assert_eq!(
-        world
-            .ask::<i64>("SELECT count(DISTINCT track_id) FROM download")
-            .await,
-        3
-    );
+    assert_eq!(world.ask::<i64>("SELECT count(*) FROM download").await, 3);
     // Nobody shares them, so they are searched for again tomorrow.
     let waits = "SELECT min(next_try_at) > unixepoch() + 80000 AND max(tries) = 1 FROM wanted";
     world.until(waits).await;
