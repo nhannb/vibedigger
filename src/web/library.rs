@@ -76,16 +76,64 @@ pub struct Overview {
     /// Songs being searched for or fetched.
     downloading: i64,
     quarantined: i64,
+    /// Songs that are looked for until they are found.
+    wanted: i64,
+    /// The albums that got a file last, the newest first.
+    latest: Vec<Latest>,
     /// Whether songs can be fetched, and recognised by their sound.
     can_download: bool,
     can_identify: bool,
     scan: ScanStatus,
 }
 
+#[derive(Serialize)]
+pub struct Latest {
+    id: i64,
+    title: String,
+    artist: String,
+    cover_url: Option<String>,
+    added_at: i64,
+}
+
+const LATEST: usize = 6;
+/// The page asks for this often, so a large album is not read to its end.
+const LATEST_FILES: usize = 500;
+
+fn latest(c: &Connection) -> rusqlite::Result<Vec<Latest>> {
+    let mut files = c.prepare_cached(&format!(
+        "SELECT album.id, album.title, artist.name, cover_url, file.added_at
+         FROM (SELECT track_id, added_at, id FROM file WHERE track_id IS NOT NULL
+               ORDER BY added_at DESC, id DESC LIMIT {LATEST_FILES}) AS file
+         JOIN track ON track.id = track_id JOIN album ON album.id = album_id
+         JOIN artist ON artist.id = artist_id
+         ORDER BY file.added_at DESC, file.id DESC"
+    ))?;
+    let mut files = files.query([])?;
+    let mut albums: Vec<Latest> = Vec::with_capacity(LATEST);
+    while let Some(row) = files.next()? {
+        let id = row.get(0)?;
+        if albums.iter().any(|album| album.id == id) {
+            continue;
+        }
+        albums.push(Latest {
+            id,
+            title: row.get(1)?,
+            artist: row.get(2)?,
+            cover_url: row.get(3)?,
+            added_at: row.get(4)?,
+        });
+        if albums.len() == LATEST {
+            break;
+        }
+    }
+    Ok(albums)
+}
+
 pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure> {
     let scan = app.scan.status().await?;
     let (can_download, can_identify) = app.downloads.abilities();
     let overview = app.db.read(move |c| {
+        let latest = latest(c)?;
         c.query_row(
             "SELECT (SELECT count(*) FROM artist
                      WHERE id IN (SELECT artist_id FROM album JOIN track ON album_id = album.id
@@ -99,7 +147,8 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
                     (SELECT count(*) FROM file WHERE track_id IS NULL AND read_error IS NULL),
                     (SELECT count(*) FROM download WHERE state IN
                          ('queued', 'searching', 'transferring', 'checking', 'importing')),
-                    (SELECT count(*) FROM quarantine)",
+                    (SELECT count(*) FROM quarantine),
+                    (SELECT count(*) FROM wanted)",
             [],
             |row| {
                 Ok(Overview {
@@ -112,6 +161,8 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
                     untagged: row.get(6)?,
                     downloading: row.get(7)?,
                     quarantined: row.get(8)?,
+                    wanted: row.get(9)?,
+                    latest,
                     can_download,
                     can_identify,
                     scan,

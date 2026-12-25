@@ -26,6 +26,7 @@ const MIGRATIONS: &[M<'_>] = &[
     M::up(include_str!("migrations/010_search_and_import.sql")),
     M::up(include_str!("migrations/011_lyrics.sql")).foreign_key_check(),
     M::up(include_str!("migrations/012_torrents.sql")),
+    M::up(include_str!("migrations/013_latest.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -235,6 +235,14 @@ export interface Library extends Record<Problem, number> {
   files: number;
   downloading: number;
   quarantined: number;
+  wanted: number;
+  latest: {
+    id: number;
+    title: string;
+    artist: string;
+    cover_url: string | null;
+    added_at: number;
+  }[];
   can_download: boolean;
   can_identify: boolean;
   scan: {
