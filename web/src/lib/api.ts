@@ -173,6 +173,7 @@ export interface ImportCard {
   matched: number;
   looked: boolean;
   error: string | null;
+  score: number | null;
 }
 
 export interface ImportList extends Page<ImportCard> {

@@ -152,7 +152,8 @@ Put albums or songs into the import folder, `/data/import` unless you set anothe
 copied.
 
 1. Each album gets a proposed match, by its tags or else by its folder and file names. If none fits,
-   it says so and proposes nothing.
+   it says so and proposes nothing. The list says how sure it is, and marks a match under 85% as
+   doubtful.
 2. You can pick another release, search for one, and change the song of any file or leave it out.
 3. The page shows where each file would go, and which file you have already. Nothing has moved yet.
 4. The files that you tick get the same checks as downloads, then their tags, cover and name.
