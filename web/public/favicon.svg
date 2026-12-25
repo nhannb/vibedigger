@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The record mark beside the name, with wider rings so it reads at 16 px. -->
+  <circle cx="16" cy="16" r="16" fill="#121212"/>
+  <circle cx="16" cy="16" r="13" fill="#fff"/>
+  <circle cx="16" cy="16" r="10" fill="#1ed760"/>
+  <circle cx="16" cy="16" r="3" fill="#121212"/>
+</svg>

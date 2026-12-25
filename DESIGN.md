@@ -25,7 +25,9 @@ and each browser remembers its choice.
 | NG+ | Cream or warm charcoal with ember orange, following the system | `ng` |
 
 The colors are CSS variables in `web/src/app.css`. Use the variables. Do not write a color into a
-page. The artist disc is the one exception, because it looks the same in every theme.
+page. The artist disc and the tab icon (`web/public/favicon.svg`) are the exceptions, because they
+look the same in every theme. The tab icon is the record mark from the menu with wider rings, so it
+reads at 16 px on light and dark tabs.
 
 | Variable | Use |
 | --- | --- |
