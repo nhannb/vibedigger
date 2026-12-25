@@ -352,6 +352,8 @@ export interface Discovery {
   shelves: { seed: string; artists: Suggestion[] }[];
   running: boolean;
   follows: boolean;
+  /** Stored pictures of suggested artists, by MusicBrainz id. */
+  portraits: Record<string, string>;
   releases: (Album & { cover_url: string | null; songs: number | null })[];
 }
 
