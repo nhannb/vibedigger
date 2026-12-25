@@ -17,6 +17,13 @@ pub mod listenbrainz;
 pub mod musicbrainz;
 pub mod wikipedia;
 
+use audiodb::AudioDb;
+use deezer::Deezer;
+use itunes::Itunes;
+use listenbrainz::ListenBrainz;
+use musicbrainz::MusicBrainz;
+use wikipedia::Wikipedia;
+
 /// The providers in use.
 #[derive(Clone)]
 pub struct Providers {
@@ -32,33 +39,19 @@ pub struct Providers {
 impl Providers {
     pub fn new(settings: &Metadata) -> anyhow::Result<Self> {
         let client = http::client(settings.contact.as_deref())?;
-        let musicbrainz = Arc::new(musicbrainz::MusicBrainz::new(
-            client.clone(),
-            musicbrainz::URL,
-        ));
+        let deezer = Arc::new(Deezer::new(client.clone(), deezer::URL));
+        let itunes = Arc::new(Itunes::new(client.clone(), itunes::URL, &settings.country));
+        // One for both uses, so that together they keep to its one request a second.
+        let musicbrainz = Arc::new(MusicBrainz::new(client.clone(), musicbrainz::URL));
+        let audiodb = Arc::new(AudioDb::new(client.clone(), audiodb::URL));
+        let (articles, items) = (wikipedia::URL, wikipedia::WIKIDATA_URL);
+        let wikipedia = Arc::new(Wikipedia::new(client.clone(), articles, items));
+        let listenbrainz = Arc::new(ListenBrainz::new(client, listenbrainz::LABS_URL));
         Ok(Self {
-            discographies: vec![
-                Arc::new(deezer::Deezer::new(client.clone(), deezer::URL)),
-                Arc::new(itunes::Itunes::new(
-                    client.clone(),
-                    itunes::URL,
-                    &settings.country,
-                )),
-                musicbrainz.clone(),
-            ],
+            discographies: vec![deezer, itunes, musicbrainz.clone()],
             registry: musicbrainz,
-            biographers: vec![
-                Arc::new(audiodb::AudioDb::new(client.clone(), audiodb::URL)),
-                Arc::new(wikipedia::Wikipedia::new(
-                    client.clone(),
-                    wikipedia::URL,
-                    wikipedia::WIKIDATA_URL,
-                )),
-            ],
-            similar: Arc::new(listenbrainz::ListenBrainz::new(
-                client,
-                listenbrainz::LABS_URL,
-            )),
+            biographers: vec![audiodb, wikipedia],
+            similar: listenbrainz,
         })
     }
 }
