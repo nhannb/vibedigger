@@ -136,8 +136,71 @@ impl Change {
     }
 }
 
+/// An applied plan with files that can still go back.
+#[derive(Serialize)]
+pub struct Run {
+    pub id: i64,
+    pub task: String,
+    pub applied_at: i64,
+    /// Moves that have not been taken back.
+    pub files: i64,
+    /// The folder of the first of them, and how many folders there are.
+    pub album: String,
+    pub albums: usize,
+}
+
+/// The runs that can be undone, the one that moved files last first. They are
+/// undone in this order, since a later run can have moved an earlier one's files.
+pub fn runs(c: &Connection) -> rusqlite::Result<Vec<Run>> {
+    let mut runs: Vec<Run> = c
+        .prepare_cached(
+            "SELECT plan.id, task, coalesce(applied_at, plan.created_at), count(*)
+             FROM plan JOIN file_op ON batch = plan.id AND file_op.state = 'done'
+             WHERE plan.state = 'done'
+             GROUP BY plan.id ORDER BY max(file_op.id) DESC",
+        )?
+        .query_map([], |row| {
+            Ok(Run {
+                id: row.get(0)?,
+                task: row.get(1)?,
+                applied_at: row.get(2)?,
+                files: row.get(3)?,
+                album: String::new(),
+                albums: 0,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    // Where the files went, or where the recycled ones were.
+    let mut paths = c.prepare_cached(
+        "SELECT iif(kind = 'recycle', from_path, to_path) FROM file_op
+         WHERE batch = ?1 AND state = 'done' ORDER BY id",
+    )?;
+    for run in &mut runs {
+        let mut folders = HashSet::new();
+        let mut rows = paths.query([run.id])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            // The first part says which of the app's folders it is in.
+            let path = path.split_once('/').map_or("", |(_, path)| path);
+            let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            if folders.is_empty() {
+                run.album = folder.rsplit('/').next().unwrap_or_default().to_owned();
+            }
+            folders.insert(folder.to_owned());
+        }
+        run.albums = folders.len();
+    }
+    Ok(runs)
+}
+
 /// Starts a plan in place of the task's last one that was not used.
 pub fn begin(tx: &Transaction<'_>, task: Task) -> rusqlite::Result<i64> {
+    // A later plan can get the same number, so its moves must not be taken for these.
+    tx.execute(
+        "UPDATE file_op SET batch = NULL WHERE batch IN
+             (SELECT id FROM plan WHERE task = ?1 AND state IN ('making', 'ready'))",
+        [task.as_str()],
+    )?;
     tx.execute(
         "DELETE FROM plan WHERE task = ?1 AND state IN ('making', 'ready')",
         [task.as_str()],
@@ -855,8 +918,13 @@ pub fn undo(db: &Db, folders: &Folders, plan: i64) -> Result<usize, DbError> {
         }
         waiting = taken;
     }
+    // A run with files that could not go back stays, so that it can be tried again.
     db.write_blocking(move |tx| {
-        tx.execute("UPDATE plan SET state = 'undone' WHERE id = ?1", [plan])
+        tx.execute(
+            "UPDATE plan SET state = 'undone' WHERE id = ?1 AND NOT EXISTS
+                 (SELECT 1 FROM file_op WHERE batch = ?1 AND state = 'done')",
+            [plan],
+        )
     })?;
     Ok(failed)
 }
@@ -907,8 +975,15 @@ fn take_back(db: &Db, folders: &Folders, op: i64) -> Result<(), Problem> {
         && let Some(sheet) = db.read_blocking(move |c| Sheet::of_track(c, track))?
     {
         let full = folders.full(&Spot::music(&path)?);
-        write_tags(&full, &sheet, None).map_err(Problem::Skip)?;
+        let written = write_tags(&full, &sheet, None);
         note_new_tags(db, folders, file, &path)?;
+        if let Err(error) = written {
+            // The file is back, so there is nothing to try again.
+            db.write_blocking(move |tx| {
+                tx.execute("UPDATE file_op SET state = 'undone' WHERE id = ?1", [op])
+            })?;
+            return Err(Problem::Skip(error));
+        }
     }
     Ok(())
 }
@@ -924,6 +999,9 @@ pub fn recover(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 
 /// Forgets plans that were made or used before this time.
 pub fn forget_older(tx: &Transaction<'_>, before: i64) -> rusqlite::Result<()> {
+    let sql = "UPDATE file_op SET batch = NULL WHERE batch IN
+                   (SELECT id FROM plan WHERE coalesce(applied_at, created_at) < ?1)";
+    tx.execute(sql, [before])?;
     let sql = "DELETE FROM plan WHERE coalesce(applied_at, created_at) < ?1";
     tx.execute(sql, [before])?;
     Ok(())

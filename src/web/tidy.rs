@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::downloads::PageQuery;
 use super::library::{Page, page};
 use super::{App, Failure};
-use crate::library::tidy::{TagChange, Task};
+use crate::library::tidy::{self, Run, TagChange, Task};
 
 #[derive(Serialize)]
 pub struct Plan {
@@ -25,7 +25,7 @@ pub struct Plan {
     skipped: i64,
 }
 
-/// The latest plan of each task, and the ones that can be undone.
+/// The latest plans, of all tasks.
 pub async fn plans(State(app): State<App>) -> Result<Json<Vec<Plan>>, Failure> {
     let plans = app.db.read(|c| {
         c.prepare_cached(
@@ -53,6 +53,11 @@ pub async fn plans(State(app): State<App>) -> Result<Json<Vec<Plan>>, Failure> {
         .collect()
     });
     Ok(Json(plans.await?))
+}
+
+/// The runs that can be undone, in the order that they would be.
+pub async fn history(State(app): State<App>) -> Result<Json<Vec<Run>>, Failure> {
+    Ok(Json(app.db.read(tidy::runs).await?))
 }
 
 /// How many songs are at each point of the search for lyrics.
@@ -197,7 +202,7 @@ pub async fn undo(State(app): State<App>, Path(plan): Path<i64>) -> Result<Statu
     match app.tidy.undo(plan).await? {
         Some(0) => Ok(StatusCode::NO_CONTENT),
         Some(failed) => Err(Failure::Refused(format!(
-            "{failed} of the files could not go back, since something changed there. The others did"
+            "{failed} of the files could not go back, since something changed there. The others did, and these stay in History"
         ))),
         None => Err(Failure::Refused("This cannot be undone".into())),
     }

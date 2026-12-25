@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use tokio::sync::Mutex;
 
 use super::{DiscographyJob, NoticeJob, ScanJob};
@@ -127,20 +127,22 @@ impl TidyJob {
         self.notices.tell();
     }
 
-    /// Moves files back. Answers how many could not go, or nothing if the
-    /// plan was not applied.
+    /// Takes back every run from the newest down to this one. Answers how many
+    /// files could not go, or nothing if this plan has none to take back.
     pub async fn undo(&self, plan: i64) -> Result<Option<usize>, DbError> {
         let _busy = self.busy.lock().await;
-        let is_done = self.db.read(move |c| {
-            let sql =
-                "SELECT state = 'done' AND task NOT IN ('retag', 'lyrics') FROM plan WHERE id = ?1";
-            c.query_row(sql, [plan], |row| row.get(0)).optional()
-        });
-        if is_done.await? != Some(true) {
+        let runs = self.db.read(tidy::runs).await?;
+        let Some(last) = runs.iter().position(|run| run.id == plan) else {
             return Ok(None);
-        }
+        };
+        let plans: Vec<i64> = runs[..=last].iter().map(|run| run.id).collect();
         let (db, folders) = (self.db.clone(), self.folders.clone());
-        let failed = blocking(move || tidy::undo(&db, &folders, plan)).await?;
+        let failed = blocking(move || {
+            plans.into_iter().try_fold(0, |failed, plan| {
+                Ok(failed + tidy::undo(&db, &folders, plan)?)
+            })
+        })
+        .await?;
         self.notices.tell();
         Ok(Some(failed))
     }
