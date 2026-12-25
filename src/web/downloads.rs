@@ -26,6 +26,28 @@ pub async fn search(
     Ok(Json(Started { id }))
 }
 
+pub async fn replace(
+    State(app): State<App>,
+    Path(file): Path<i64>,
+) -> Result<Json<Started>, Failure> {
+    let id = app.downloads.replace(file).await?;
+    Ok(Json(Started { id }))
+}
+
+#[derive(Serialize)]
+pub struct Deleted {
+    /// The entry in the recycle bin, to undo with. None if the file was gone.
+    recycled: Option<i64>,
+}
+
+pub async fn delete_file(
+    State(app): State<App>,
+    Path(file): Path<i64>,
+) -> Result<Json<Deleted>, Failure> {
+    let recycled = app.downloads.delete_file(file).await?;
+    Ok(Json(Deleted { recycled }))
+}
+
 pub async fn want(State(app): State<App>, Path(track): Path<i64>) -> Result<StatusCode, Failure> {
     app.downloads.want(track).await?;
     Ok(StatusCode::NO_CONTENT)

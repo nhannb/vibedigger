@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::scan::{look_at, unix_now};
-use super::{index, lyrics};
+use super::{home, index, lyrics};
 use crate::contracts::LibraryPath;
 use crate::db::{Db, DbError};
 
@@ -309,6 +309,9 @@ fn finish(db: &Db, folders: &Folders, id: i64, step: Move) -> Result<(), MoveErr
             Kind::Import | Kind::Restore => {
                 let Some(file) = &arrived else { return Ok(()) };
                 index::store_file_as(tx, file, step.track, now)?;
+                if let Some(track) = step.track {
+                    home::forget_deleted(tx, track)?;
+                }
                 let path = file.path.as_str();
                 if let Some(download) = step.download {
                     tx.execute(

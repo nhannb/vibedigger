@@ -122,6 +122,8 @@ pub fn router(app: App) -> Router {
         .route("/api/plans/{id}/apply", post(tidy::apply))
         .route("/api/plans/{id}/undo", post(tidy::undo))
         .route("/api/files/{id}/audio", get(album::audio))
+        .route("/api/files/{id}/replace", post(downloads::replace))
+        .route("/api/files/{id}", delete(downloads::delete_file))
         .route("/api/files", get(library::problem_files))
         .route("/api/scan", post(library::start_scan))
         .route("/api/check", get(library::check_status))

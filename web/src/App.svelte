@@ -213,7 +213,7 @@
           />
         {/key}
       {:else if route.page === "files" && isProblem(route.argument)}
-        <Files problem={route.argument} {version} />
+        <Files problem={route.argument} {version} canDownload={library?.can_download ?? false} />
       {:else if route.page === "discover"}
         <Discover />
       {:else if route.page === "search"}

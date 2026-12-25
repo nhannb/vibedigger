@@ -494,3 +494,53 @@ async fn a_new_song_gets_the_extra_tags_that_were_asked_for() {
     assert!(has(b"REPLAYGAIN_TRACK_GAIN=") && has(b"REPLAYGAIN_TRACK_PEAK="));
     assert!(has(b"GENRE=downtempo") && has(b"GENRE=electronic"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacement_takes_the_place_only_once_it_is_there() {
+    let world = World::new().await;
+    own_an_mp3(&world).await;
+    world.peers.share("ann", SEXY_BOY, &world.flac());
+    let id = world.job.replace(5).await.unwrap();
+    world.until("SELECT state = 'choosing' FROM download").await;
+    // Searching has touched nothing.
+    assert_eq!(world.music(), HashSet::from(["Air/old.mp3".to_owned()]));
+    // Asking again shows the same search.
+    assert_eq!(world.job.replace(5).await.unwrap(), id);
+
+    world.job.pick(id, 0).await.unwrap();
+    world.until_over().await;
+    assert_eq!(world.music(), HashSet::from([IMPORTED.to_owned()]));
+    let old: String = world.ask("SELECT original_path FROM recycled").await;
+    assert_eq!(old, "Air/old.mp3");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_song_is_not_fetched_again_until_it_is_back() {
+    let world = World::new().await;
+    own_an_mp3(&world).await;
+    // A replacement that is being picked stops with the delete.
+    world.job.replace(5).await.unwrap();
+    world.until("SELECT state = 'choosing' FROM download").await;
+
+    let entry = world.job.delete_file(5).await.unwrap().unwrap();
+    assert!(world.music().is_empty());
+    assert_eq!(
+        world.ask::<String>("SELECT state FROM download").await,
+        "cancelled"
+    );
+    // The other two songs are asked for, on this edition and on the other.
+    assert_eq!(world.job.complete_album(2).await.unwrap(), 2);
+    // The single holds only the deleted song.
+    assert_eq!(world.job.complete_album(3).await.unwrap(), 0);
+    let wanted = "SELECT count(*) FROM wanted WHERE track_id IN (12, 22, 31)";
+    assert_eq!(world.ask::<i64>(wanted).await, 0);
+
+    let (db, folders) = (world.db.clone(), folders(world.root.path()));
+    tokio::task::spawn_blocking(move || moves::restore(&db, &folders, entry))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(world.music(), HashSet::from(["Air/old.mp3".to_owned()]));
+    let marked = "SELECT count(*) FROM track WHERE deleted_at IS NOT NULL";
+    assert_eq!(world.ask::<i64>(marked).await, 0);
+}

@@ -39,6 +39,8 @@ export interface Song {
   bit_depth: number | null;
   duration_ms: number | null;
   missing: boolean;
+  /** You deleted it, and nothing fetches it by itself. */
+  deleted: boolean;
   /** For a song without a file: an album that has it, or may have it. */
   elsewhere: { album_id: number; album: string; file_id: number; unsure: boolean } | null;
 }
@@ -230,6 +232,9 @@ export interface ImportDetail extends ImportCard {
 export type Problem = "missing" | "unreadable" | "untagged";
 
 export interface ProblemFile {
+  id: number;
+  track_id: number | null;
+  title: string | null;
   path: string;
   reason: string | null;
 }
@@ -466,7 +471,11 @@ export async function send(method: "POST" | "PUT" | "DELETE", path: string, body
 }
 
 /** The same for a request that answers something. */
-export async function call<T>(method: "POST" | "PUT", path: string, body?: unknown): Promise<T> {
+export async function call<T>(
+  method: "POST" | "PUT" | "DELETE" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const answer = await ask(path, {
     method,
     headers: body === undefined ? {} : { "content-type": "application/json" },

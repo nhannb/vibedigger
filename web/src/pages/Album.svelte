@@ -1,6 +1,7 @@
 <script lang="ts">
   import { call, get, send, type AlbumDetail, type Song } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
+  import Deleted from "../lib/Deleted.svelte";
   import Find from "../lib/Find.svelte";
   import { count, kind, length, number, quality, year } from "../lib/format.ts";
   import Icon from "../lib/Icon.svelte";
@@ -23,6 +24,27 @@
   let started = $state("");
   /** The album whose torrents are shown. */
   let browsing = $state<number>();
+  /** The path of the file that another copy is being looked for. */
+  let replacing = $state<string>();
+  let deleted = $state.raw<{ title: string; recycled: number | null }>();
+
+  async function remove(song: Song) {
+    if (song.file_id === null) return;
+    deleted = undefined;
+    started = "";
+    if (playing?.key === keyOf(song)) playing = undefined;
+    try {
+      const { recycled } = await call<{ recycled: number | null }>(
+        "DELETE",
+        `files/${song.file_id}`,
+      );
+      deleted = { title: song.title, recycled };
+      error = "";
+      await load();
+    } catch (reason) {
+      error = (reason as Error).message;
+    }
+  }
 
   let playing = $state.raw<{ key: string | number; title: string; url: string; isOwn: boolean }>();
   let silent = $state("");
@@ -62,7 +84,12 @@
   $effect(() => {
     // Not when only the version changes.
     void id;
-    return () => (playing = undefined);
+    return () => {
+      playing = undefined;
+      finding = undefined;
+      replacing = undefined;
+      deleted = undefined;
+    };
   });
 
   async function load() {
@@ -138,6 +165,10 @@
       .length,
   );
   const elsewhere = $derived(owned - here.size - gone);
+  /** Missing songs that "Get missing songs" would fetch. */
+  const toGet = $derived(
+    ids(album?.songs.filter((song) => isAbsent(song) && !song.deleted) ?? []).size,
+  );
 
   const coverage = $derived.by(() => {
     if (here.size === total) return `All ${count(total, "song")} here`;
@@ -176,7 +207,7 @@
         {#if started}
           <p role="status">{started} <a href="#/downloads">Show downloads</a></p>
         {/if}
-        {#if canDownload && owned < total}
+        {#if canDownload && toGet > 0}
           <p class="get">
             {#if !started}
               <button type="button" class="primary" onclick={complete}>
@@ -244,6 +275,16 @@
   <h2>
     Songs {#if total > 0}<span class="quiet">{number(total)}</span>{/if}
   </h2>
+  {#if deleted}
+    <Deleted
+      title={deleted.title}
+      recycled={deleted.recycled}
+      restored={() => {
+        deleted = undefined;
+        void load();
+      }}
+    />
+  {/if}
   {#if silent}<p class="status" role="status">{silent}</p>{/if}
   {#if reading}<p class="status" role="status">Reading the songs of this release…</p>{/if}
   {#if album.songs.length > 0}
@@ -255,6 +296,7 @@
           <th class="number">Time</th>
           <th>Quality</th>
           <th class="state">Status</th>
+          <th><span class="hidden">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -291,7 +333,7 @@
                 {song.elsewhere.unsure ? "Maybe on" : "On"}
                 <a href="#/album/{song.elsewhere.album_id}">{song.elsewhere.album}</a>
               {:else if song.path === null}
-                <span class="gap">Missing</span>
+                <span class="gap">{song.deleted ? "Deleted" : "Missing"}</span>
               {:else}
                 {quality(song)}
               {/if}
@@ -308,7 +350,10 @@
                   type="button"
                   aria-label="Find {song.title}"
                   disabled={finding === song.track_id}
-                  onclick={() => (finding = song.track_id)}
+                  onclick={() => {
+                    replacing = undefined;
+                    finding = song.track_id;
+                  }}
                 >
                   Find
                 </button>
@@ -316,10 +361,46 @@
                 <span class="gap">Not here</span>
               {/if}
             </td>
+            <td class="actions">
+              {#if song.path !== null}
+                {#if canDownload && !song.missing}
+                  <button
+                    type="button"
+                    aria-label="Replace {song.title}"
+                    disabled={replacing === song.path}
+                    onclick={() => {
+                      finding = undefined;
+                      replacing = song.path ?? undefined;
+                    }}
+                  >
+                    Replace
+                  </button>
+                {/if}
+                <button type="button" aria-label="Delete {song.title}" onclick={() => remove(song)}>
+                  Delete
+                </button>
+              {/if}
+            </td>
           </tr>
+          {#if replacing !== undefined && replacing === song.path && song.file_id !== null}
+            <tr class="find">
+              <td colspan="6">
+                <Find
+                  track={song.track_id}
+                  title={song.title}
+                  file={song.file_id}
+                  arrived={() => {
+                    replacing = undefined;
+                    void load();
+                  }}
+                  close={() => (replacing = undefined)}
+                />
+              </td>
+            </tr>
+          {/if}
           {#if finding === song.track_id && song.path === null}
             <tr class="find">
-              <td colspan="5">
+              <td colspan="6">
                 <Find
                   track={song.track_id}
                   title={song.title}
@@ -430,6 +511,15 @@
     text-align: right;
     white-space: nowrap;
   }
+  td.actions {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .actions button {
+    min-height: 0;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.8rem;
+  }
   .quality a {
     font-weight: 400;
     text-decoration: underline;
@@ -528,6 +618,15 @@
     }
     .songs .state {
       grid-area: 1 / 3 / 3 / 4;
+    }
+    .songs .actions {
+      grid-area: 3 / 2 / 4 / 4;
+    }
+    .songs .actions:empty {
+      display: none;
+    }
+    .actions button {
+      min-height: 2.75rem;
     }
     .songs .find td {
       grid-column: 1 / -1;
