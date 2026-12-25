@@ -250,6 +250,7 @@ export interface Library extends Record<Problem, number> {
     added_at: number;
   }[];
   can_download: boolean;
+  has_torrents: boolean;
   can_identify: boolean;
   scan: {
     running: boolean;
@@ -484,4 +485,16 @@ export interface Health {
   done: number;
   total: number;
   damaged: number;
+}
+
+/** One torrent that a search for an album found. */
+export interface TorrentOffer {
+  id: string;
+  title: string;
+  indexer: string;
+  size: number;
+  seeders: number | null;
+  /** The format that the title states. */
+  quality: string | null;
+  refusal: string | null;
 }

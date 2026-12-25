@@ -83,6 +83,7 @@ pub struct Overview {
     /// Whether songs can be fetched, and recognised by their sound.
     can_download: bool,
     can_identify: bool,
+    has_torrents: bool,
     scan: ScanStatus,
 }
 
@@ -132,6 +133,7 @@ fn latest(c: &Connection) -> rusqlite::Result<Vec<Latest>> {
 pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure> {
     let scan = app.scan.status().await?;
     let (can_download, can_identify) = app.downloads.abilities();
+    let has_torrents = app.downloads.has_torrents();
     let overview = app.db.read(move |c| {
         let latest = latest(c)?;
         c.query_row(
@@ -165,6 +167,7 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
                     latest,
                     can_download,
                     can_identify,
+                    has_torrents,
                     scan,
                 })
             },
