@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::params;
+use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 use tokio::runtime::Handle;
 
@@ -89,6 +89,40 @@ struct Unseen {
     was_missing: bool,
 }
 
+/// What a scan is going to change.
+struct Plan {
+    moves: Vec<(i64, LibraryPath)>,
+    returned: Vec<i64>,
+    lost: Vec<i64>,
+    /// New and changed files.
+    to_read: Vec<Found>,
+}
+
+/// The database, for this thread that may wait for it. The rest of the app
+/// asks the database from async code, which must not wait.
+struct Index<'a> {
+    db: &'a Db,
+    runtime: Handle,
+}
+
+impl Index<'_> {
+    fn read<T, F>(&self, query: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        self.runtime.block_on(self.db.read(query))
+    }
+
+    fn write<T, F>(&self, changes: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
+    {
+        self.runtime.block_on(self.db.write(changes))
+    }
+}
+
 /// Brings the index up to date. Call it from a blocking thread of a runtime.
 ///
 /// `accept_missing` is the user's word that many files are really gone.
@@ -98,25 +132,33 @@ pub fn scan(
     accept_missing: bool,
     progress: &Progress,
 ) -> Result<Report, ScanError> {
-    let runtime = Handle::current();
-    let mut walk = walk(db, music_dir, &runtime)?;
-    let known: i64 = runtime.block_on(db.read(|c| {
-        c.query_row(
-            "SELECT count(*) FROM file WHERE missing_since IS NULL",
-            [],
-            |row| row.get(0),
-        )
-    }))?;
+    let index = Index {
+        db,
+        runtime: Handle::current(),
+    };
+    let walk = walk(&index, music_dir)?;
+    let (plan, mut report) = plan(&index, walk, accept_missing)?;
+    let now = unix_now();
+    update_known_files(&index, plan.moves, plan.returned, plan.lost, now)?;
+    report.unreadable = read_files(&index, music_dir, plan.to_read, now, progress)?;
+    Ok(report)
+}
+
+/// Decides what to change. Stops if so much is gone that a drive is probably
+/// offline.
+fn plan(index: &Index<'_>, walk: Walk, accept_missing: bool) -> Result<(Plan, Report), ScanError> {
+    let known: i64 = index.read(|c| {
+        let sql = "SELECT count(*) FROM file WHERE missing_since IS NULL";
+        c.query_row(sql, [], |row| row.get(0))
+    })?;
     let known = usize::try_from(known).unwrap_or(0);
     if walk.files == 0 && known > 0 {
         return Err(ScanError::Empty(known));
     }
 
-    let seen = std::mem::take(&mut walk.seen);
-    let unknown = std::mem::take(&mut walk.unknown);
-    let unseen = runtime.block_on(db.read(move |c| unseen_files(c, &seen, &unknown)))?;
-    let new = std::mem::take(&mut walk.new);
-    let (moves, new) = match_moves(new, &unseen);
+    let (seen, unknown) = (walk.seen, walk.unknown);
+    let unseen = index.read(move |c| unseen_files(c, &seen, &unknown))?;
+    let (moves, new) = match_moves(walk.new, &unseen);
     let moved_ids: HashSet<i64> = moves.iter().map(|(id, _)| *id).collect();
     let lost: Vec<i64> = unseen
         .iter()
@@ -130,7 +172,7 @@ pub fn scan(
         });
     }
 
-    let mut report = Report {
+    let report = Report {
         files: walk.files,
         added: new.len(),
         changed: walk.changed.len(),
@@ -140,9 +182,26 @@ pub fn scan(
         unreadable: 0,
         skipped: walk.skipped,
     };
-    let returned = walk.returned;
-    let now = unix_now();
-    runtime.block_on(db.write(move |tx| {
+    let mut to_read = walk.changed;
+    to_read.extend(new);
+    let plan = Plan {
+        moves,
+        returned: walk.returned,
+        lost,
+        to_read,
+    };
+    Ok((plan, report))
+}
+
+/// Records files that moved, came back or vanished. None needs to be read.
+fn update_known_files(
+    index: &Index<'_>,
+    moves: Vec<(i64, LibraryPath)>,
+    returned: Vec<i64>,
+    lost: Vec<i64>,
+    now: i64,
+) -> Result<(), DbError> {
+    index.write(move |tx| {
         for (id, path) in &moves {
             tx.prepare_cached("UPDATE file SET path = ?2, missing_since = NULL WHERE id = ?1")?
                 .execute(params![id, path.as_str()])?;
@@ -156,123 +215,154 @@ pub fn scan(
                 .execute([*id, now])?;
         }
         Ok(())
-    }))?;
+    })
+}
 
-    let mut to_read = walk.changed;
-    to_read.extend(new);
+/// Reads the tags of files and stores them, a batch at a time. Returns how
+/// many files could not be read.
+fn read_files(
+    index: &Index<'_>,
+    music_dir: &Path,
+    mut files: Vec<Found>,
+    now: i64,
+    progress: &Progress,
+) -> Result<usize, DbError> {
+    if files.is_empty() {
+        return Ok(0);
+    }
     // Neighbours together, so an album is filed as one.
-    to_read.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    progress.total.store(to_read.len(), Ordering::Relaxed);
-    let any_read = !to_read.is_empty();
+    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    progress.total.store(files.len(), Ordering::Relaxed);
+    let mut unreadable = 0;
     let mut artists: HashSet<i64> = HashSet::new();
-    let mut to_read = to_read.into_iter().peekable();
-    while to_read.peek().is_some() {
-        let batch: Vec<ReadFile> = to_read
-            .by_ref()
-            .take(BATCH)
-            .map(|found| {
-                let content = tags::read(&music_dir.join(found.path.as_str()));
-                if let Err(error) = &content {
-                    tracing::warn!(path = %found.path, error, "unreadable file");
-                    report.unreadable += 1;
-                }
-                progress.done.fetch_add(1, Ordering::Relaxed);
-                ReadFile {
-                    path: found.path,
-                    size: found.size,
-                    mtime_ns: found.mtime_ns,
-                    content,
-                }
-            })
-            .collect();
-        let touched = runtime.block_on(db.write(move |tx| {
+    let mut files = files.into_iter().peekable();
+    while files.peek().is_some() {
+        let mut batch = Vec::with_capacity(BATCH);
+        for found in files.by_ref().take(BATCH) {
+            let file = read_file(music_dir, found);
+            unreadable += usize::from(file.content.is_err());
+            batch.push(file);
+            progress.done.fetch_add(1, Ordering::Relaxed);
+        }
+        let touched = index.write(move |tx| {
             batch
                 .iter()
                 .map(|file| index::store_file(tx, file, now))
                 .collect::<rusqlite::Result<Vec<_>>>()
-        }))?;
+        })?;
         artists.extend(touched.into_iter().flatten());
     }
-    if any_read {
-        runtime.block_on(db.write(index::remove_empty))?;
-    }
+    index.write(index::remove_empty)?;
+    link_albums(index, artists)?;
+    Ok(unreadable)
+}
+
+/// Finds the editions and shared songs among the albums of these artists.
+fn link_albums(index: &Index<'_>, artists: HashSet<i64>) -> Result<(), DbError> {
     let artists: Vec<i64> = artists.into_iter().collect();
     for few in artists.chunks(BATCH) {
         let few = few.to_vec();
-        runtime.block_on(db.write(move |tx| {
+        index.write(move |tx| {
             few.iter().try_for_each(|&artist| {
                 catalogue::choose_targets(tx, artist)?;
                 catalogue::link_songs(tx, artist)
             })
-        }))?;
+        })?;
     }
-    Ok(report)
+    Ok(())
 }
 
-fn walk(db: &Db, music_dir: &Path, runtime: &Handle) -> Result<Walk, ScanError> {
+fn read_file(music_dir: &Path, found: Found) -> ReadFile {
+    let content = tags::read(&music_dir.join(found.path.as_str()));
+    if let Err(error) = &content {
+        tracing::warn!(path = %found.path, error, "unreadable file");
+    }
+    ReadFile {
+        path: found.path,
+        size: found.size,
+        mtime_ns: found.mtime_ns,
+        content,
+    }
+}
+
+/// Goes through every folder and compares its audio files with the index.
+///
+/// This only looks. No file is opened and nothing is stored, so a scan can
+/// still stop after it.
+fn walk(index: &Index<'_>, music_dir: &Path) -> Result<Walk, ScanError> {
     let mut walk = Walk::default();
     // Folders still to open, relative to the music folder.
     let mut folders = vec![String::new()];
     while let Some(folder) = folders.pop() {
-        let entries = match fs::read_dir(music_dir.join(&folder)) {
-            Ok(entries) => entries,
+        match fs::read_dir(music_dir.join(&folder)) {
+            Ok(entries) => {
+                let files = list_folder(&folder, entries, &mut folders, &mut walk);
+                compare_folder(index, files, &mut walk)?;
+            }
             Err(error) if folder.is_empty() => {
                 return Err(ScanError::Folder(music_dir.to_owned(), error));
             }
             Err(error) => {
                 tracing::warn!(folder, %error, "cannot open folder");
                 walk.skipped += 1;
-                walk.unknown.push(format!("{folder}/"));
-                continue;
+                walk.unknown.push(prefix(&folder));
             }
-        };
-        let mut here = Vec::new();
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    // The rest of this folder is unknown too.
-                    tracing::warn!(folder, %error, "cannot read the whole folder");
-                    walk.skipped += 1;
-                    walk.unknown.push(prefix(&folder));
-                    break;
-                }
-            };
-            let Ok(name) = entry.file_name().into_string() else {
-                tracing::warn!(path = %entry.path().display(), "the name is not valid text");
-                walk.skipped += 1;
-                continue;
-            };
-            // Hidden files, and the thumbnails Synology puts in each folder.
-            if name.starts_with('.') || name == "@eaDir" {
-                continue;
-            }
-            let path = format!("{}{name}", prefix(&folder));
-            let is_audio = tags::is_audio(&name);
-            // Follows links to files. A linked folder could lead back here.
-            let details = entry
-                .file_type()
-                .and_then(|kind| Ok((kind, fs::metadata(entry.path())?)));
-            match details {
-                Ok((kind, _)) if kind.is_dir() => folders.push(path),
-                Ok((_, details)) if details.is_dir() => {
-                    tracing::warn!(path, "linked folders are not scanned");
-                    walk.skipped += 1;
-                }
-                Ok((_, details)) if is_audio && details.is_file() => here.push((path, details)),
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(path, %error, "cannot look at this");
-                    walk.skipped += 1;
-                    walk.unknown.push(path);
-                }
-            }
-        }
-        if !here.is_empty() {
-            compare_folder(db, here, &mut walk, runtime)?;
         }
     }
     Ok(walk)
+}
+
+/// Returns the audio files of one folder, and adds its folders to `folders`.
+fn list_folder(
+    folder: &str,
+    entries: fs::ReadDir,
+    folders: &mut Vec<String>,
+    walk: &mut Walk,
+) -> Vec<(String, fs::Metadata)> {
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // The rest of this folder is unknown too.
+                tracing::warn!(folder, %error, "cannot read the whole folder");
+                walk.skipped += 1;
+                walk.unknown.push(prefix(folder));
+                break;
+            }
+        };
+        let Ok(name) = entry.file_name().into_string() else {
+            tracing::warn!(path = %entry.path().display(), "the name is not valid text");
+            walk.skipped += 1;
+            continue;
+        };
+        // Hidden files, and the thumbnails Synology puts in each folder.
+        if name.starts_with('.') || name == "@eaDir" {
+            continue;
+        }
+        let path = format!("{}{name}", prefix(folder));
+        // Follows links to files. A linked folder could lead back here.
+        let details = entry
+            .file_type()
+            .and_then(|kind| Ok((kind, fs::metadata(entry.path())?)));
+        match details {
+            Ok((kind, _)) if kind.is_dir() => folders.push(path),
+            Ok((_, details)) if details.is_dir() => {
+                tracing::warn!(path, "linked folders are not scanned");
+                walk.skipped += 1;
+            }
+            Ok((_, details)) if details.is_file() && tags::is_audio(&name) => {
+                files.push((path, details));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(path, %error, "cannot look at this");
+                walk.skipped += 1;
+                walk.unknown.push(path);
+            }
+        }
+    }
+    files
 }
 
 fn prefix(folder: &str) -> String {
@@ -285,12 +375,14 @@ fn prefix(folder: &str) -> String {
 
 /// Sorts a folder's audio files into unchanged, changed and new.
 fn compare_folder(
-    db: &Db,
+    index: &Index<'_>,
     files: Vec<(String, fs::Metadata)>,
     walk: &mut Walk,
-    runtime: &Handle,
-) -> Result<(), ScanError> {
-    let indexed = runtime.block_on(db.read(move |c| {
+) -> Result<(), DbError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let indexed = index.read(move |c| {
         let mut statement = c.prepare_cached(
             "SELECT id, size, mtime_ns, missing_since IS NOT NULL FROM file WHERE path = ?1",
         )?;
@@ -310,7 +402,7 @@ fn compare_folder(
                 Ok((path, details, known))
             })
             .collect::<rusqlite::Result<Vec<_>>>()
-    }))?;
+    })?;
     for (path, details, known) in indexed {
         let Ok(path) = LibraryPath::new(&path) else {
             continue;
@@ -343,7 +435,7 @@ fn compare_folder(
 }
 
 fn unseen_files(
-    connection: &rusqlite::Connection,
+    connection: &Connection,
     seen: &HashSet<i64>,
     unknown: &[String],
 ) -> rusqlite::Result<Vec<Unseen>> {
