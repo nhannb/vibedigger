@@ -1,8 +1,11 @@
 //! The page with what is new.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 
 use super::library::{ALBUM, AlbumRow, album_row};
@@ -18,6 +21,9 @@ pub struct Page {
     releases: Vec<NewRelease>,
     /// Whether anybody is followed.
     follows: bool,
+    /// Pictures of suggested artists that are already stored, by MusicBrainz
+    /// id. A name alone could be somebody else.
+    portraits: BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -55,9 +61,26 @@ pub async fn page(State(app): State<App>) -> Result<Json<Page>, Failure> {
                 songs,
             });
         }
+        let discovery = DiscoveryJob::load(c)?;
+        let mut portraits = BTreeMap::new();
+        let mut portrait = c.prepare_cached(
+            "SELECT image_url FROM artist WHERE mbid = ?1 AND image_url IS NOT NULL",
+        )?;
+        let shelved = discovery.shelves.iter().flat_map(|shelf| &shelf.artists);
+        for mbid in discovery
+            .artists
+            .iter()
+            .chain(shelved)
+            .filter_map(|one| one.mbid.as_ref())
+        {
+            if let Some(url) = portrait.query_row([mbid], |row| row.get(0)).optional()? {
+                portraits.insert(mbid.clone(), url);
+            }
+        }
         let sql = "SELECT EXISTS (SELECT 1 FROM artist WHERE followed = 1)";
         Ok(Page {
-            discovery: DiscoveryJob::load(c)?,
+            discovery,
+            portraits,
             running,
             releases,
             follows: c.query_row(sql, [], |row| row.get(0))?,

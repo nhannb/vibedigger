@@ -130,6 +130,24 @@ async fn lists_carry_the_artwork_that_is_stored() {
 }
 
 #[tokio::test]
+async fn suggestions_get_a_stored_picture_only_by_id() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    db.write(|t| {
+        t.execute_batch(
+            r#"UPDATE artist SET mbid = 'abc', image_url = 'https://a.test/air.jpg' WHERE id = 2;
+               INSERT INTO setting (key, value) VALUES ('discovery', '{"checked_at":1,
+                   "history":"x","error":null,"shelves":[],"artists":[
+                   {"name":"New","mbid":"abc","because":[]},
+                   {"name":"Air","mbid":"other","because":[]}]}');"#,
+        )
+    })
+    .await
+    .unwrap();
+    let found = json(&router, "/api/discovery").await;
+    assert_eq!(found["portraits"], json!({"abc": "https://a.test/air.jpg"}));
+}
+
+#[tokio::test]
 async fn an_album_shows_every_copy_of_a_song() {
     let (_folder, _db, router) = app(LIBRARY).await;
     let album = json(&router, "/api/albums/2").await;
