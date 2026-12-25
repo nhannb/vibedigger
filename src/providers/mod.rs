@@ -14,6 +14,10 @@ mod http;
 pub mod itunes;
 pub mod musicbrainz;
 
+use deezer::Deezer;
+use itunes::Itunes;
+use musicbrainz::MusicBrainz;
+
 /// The providers in use.
 #[derive(Clone)]
 pub struct Providers {
@@ -26,16 +30,12 @@ pub struct Providers {
 impl Providers {
     pub fn new(settings: &Metadata) -> anyhow::Result<Self> {
         let client = http::client(settings.contact.as_deref())?;
-        let musicbrainz = Arc::new(musicbrainz::MusicBrainz::new(
-            client.clone(),
-            musicbrainz::URL,
-        ));
+        let deezer = Arc::new(Deezer::new(client.clone(), deezer::URL));
+        let itunes = Arc::new(Itunes::new(client.clone(), itunes::URL, &settings.country));
+        // One for both uses, so that together they keep to its one request a second.
+        let musicbrainz = Arc::new(MusicBrainz::new(client, musicbrainz::URL));
         Ok(Self {
-            discographies: vec![
-                Arc::new(deezer::Deezer::new(client.clone(), deezer::URL)),
-                Arc::new(itunes::Itunes::new(client, itunes::URL, &settings.country)),
-                musicbrainz.clone(),
-            ],
+            discographies: vec![deezer, itunes, musicbrainz.clone()],
             registry: musicbrainz,
         })
     }
