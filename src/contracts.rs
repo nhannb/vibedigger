@@ -76,8 +76,6 @@ pub struct FoundArtist {
     pub id: String,
     pub name: String,
     pub image_url: Option<String>,
-    /// Where a person can look at the artist.
-    pub page_url: String,
     /// Tells artists of one name apart: a genre, a country, a remark.
     pub note: Option<String>,
     /// How much this provider has of the artist. Among artists of one name,
@@ -93,10 +91,17 @@ pub trait Discography: Send + Sync {
     /// A short id that is stored with each release.
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
+    /// Whether its artist ids are MusicBrainz ids, which an [`ArtistRegistry`]
+    /// can look up.
+    fn uses_mbids(&self) -> bool {
+        false
+    }
     fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>>;
     fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>>;
     fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>>;
     fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>>;
+    /// Where a person can look at the artist.
+    fn artist_page(&self, artist_id: &str) -> String;
     /// The artist's id, if the address is of an artist at this provider.
     fn artist_id_in(&self, url: &str) -> Option<String>;
 }

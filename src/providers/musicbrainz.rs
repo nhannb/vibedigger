@@ -296,7 +296,6 @@ fn release(group: Group) -> Release {
 
 fn found(artist: Artist) -> FoundArtist {
     FoundArtist {
-        page_url: format!("https://musicbrainz.org/artist/{}", artist.id),
         id: artist.id,
         name: artist.name,
         image_url: None,
@@ -316,6 +315,10 @@ impl Discography for MusicBrainz {
 
     fn name(&self) -> &'static str {
         "MusicBrainz"
+    }
+
+    fn uses_mbids(&self) -> bool {
+        true
     }
 
     fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
@@ -358,6 +361,10 @@ impl Discography for MusicBrainz {
         })
     }
 
+    fn artist_page(&self, artist_id: &str) -> String {
+        format!("https://musicbrainz.org/artist/{artist_id}")
+    }
+
     fn artist_id_in(&self, url: &str) -> Option<String> {
         let id = url.strip_prefix("https://musicbrainz.org/artist/")?;
         is_id(id).then(|| id.to_owned())
@@ -376,7 +383,7 @@ impl ArtistRegistry for MusicBrainz {
             let read = |mut artist: Artist| {
                 artist.genres.sort_by_key(|genre| -genre.count);
                 let links = artist.relations.into_iter().filter(|link| !link.ended);
-                let own_page = format!("https://musicbrainz.org/artist/{}", artist.id);
+                let own_page = self.artist_page(&artist.id);
                 ArtistRecord {
                     genres: artist
                         .genres

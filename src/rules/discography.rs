@@ -243,6 +243,14 @@ pub fn collapse_variants(releases: Vec<Release>) -> Vec<Release> {
     kept.into_iter().map(|(_, release)| release).collect()
 }
 
+/// The position of the release whose title and cover stand for all of them.
+pub fn best_card(releases: &[Release]) -> Option<usize> {
+    // Of equals the first, as in `collapse_variants`.
+    (0..releases.len())
+        .rev()
+        .max_by(|&a, &b| variant_score(&releases[a]).cmp(&variant_score(&releases[b])))
+}
+
 fn without_variant_endings(title: &str) -> String {
     static BRACKETS: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(

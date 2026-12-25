@@ -14,6 +14,7 @@ use rusqlite::params;
 use serde::Serialize;
 use tokio::runtime::Handle;
 
+use super::catalogue;
 use super::index::{self, ReadFile};
 use super::tags;
 use crate::contracts::LibraryPath;
@@ -163,6 +164,7 @@ pub fn scan(
     to_read.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     progress.total.store(to_read.len(), Ordering::Relaxed);
     let any_read = !to_read.is_empty();
+    let mut artists: HashSet<i64> = HashSet::new();
     let mut to_read = to_read.into_iter().peekable();
     while to_read.peek().is_some() {
         let batch: Vec<ReadFile> = to_read
@@ -183,14 +185,26 @@ pub fn scan(
                 }
             })
             .collect();
-        runtime.block_on(db.write(move |tx| {
+        let touched = runtime.block_on(db.write(move |tx| {
             batch
                 .iter()
-                .try_for_each(|file| index::store_file(tx, file, now))
+                .map(|file| index::store_file(tx, file, now))
+                .collect::<rusqlite::Result<Vec<_>>>()
         }))?;
+        artists.extend(touched.into_iter().flatten());
     }
     if any_read {
         runtime.block_on(db.write(index::remove_empty))?;
+    }
+    let artists: Vec<i64> = artists.into_iter().collect();
+    for few in artists.chunks(BATCH) {
+        let few = few.to_vec();
+        runtime.block_on(db.write(move |tx| {
+            few.iter().try_for_each(|&artist| {
+                catalogue::choose_targets(tx, artist)?;
+                catalogue::link_songs(tx, artist)
+            })
+        }))?;
     }
     Ok(report)
 }

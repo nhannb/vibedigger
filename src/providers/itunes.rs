@@ -45,7 +45,6 @@ struct Item {
     kind: Option<String>,
     artist_id: Option<u64>,
     artist_name: Option<String>,
-    artist_link_url: Option<String>,
     primary_genre_name: Option<String>,
     collection_id: Option<u64>,
     collection_name: Option<String>,
@@ -96,14 +95,10 @@ fn artist(item: Item) -> Option<FoundArtist> {
     if item.wrapper_type.as_deref() != Some("artist") {
         return None;
     }
-    let id = item.artist_id?;
     Some(FoundArtist {
-        id: id.to_string(),
+        id: item.artist_id?.to_string(),
         name: item.artist_name?,
         image_url: None,
-        page_url: item
-            .artist_link_url
-            .unwrap_or_else(|| format!("https://music.apple.com/artist/{id}")),
         note: item.primary_genre_name,
         weight: 0,
     })
@@ -206,6 +201,11 @@ impl Discography for Itunes {
             }
             Outcome::list(songs)
         })
+    }
+
+    fn artist_page(&self, artist_id: &str) -> String {
+        let country = self.country.to_lowercase();
+        format!("https://music.apple.com/{country}/artist/{artist_id}")
     }
 
     fn artist_id_in(&self, url: &str) -> Option<String> {

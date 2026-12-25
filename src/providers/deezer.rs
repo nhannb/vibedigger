@@ -48,7 +48,6 @@ struct List<T> {
 struct Artist {
     id: u64,
     name: String,
-    link: Option<String>,
     picture_big: Option<String>,
     nb_album: Option<u64>,
 }
@@ -120,16 +119,12 @@ fn is_id(id: &str) -> bool {
 }
 
 fn found(artist: Artist) -> FoundArtist {
-    let id = artist.id.to_string();
     FoundArtist {
+        id: artist.id.to_string(),
         name: artist.name,
         image_url: artist.picture_big,
-        page_url: artist
-            .link
-            .unwrap_or_else(|| format!("https://www.deezer.com/artist/{id}")),
         note: artist.nb_album.map(|n| format!("{n} releases")),
         weight: artist.nb_album.unwrap_or(0),
-        id,
     }
 }
 
@@ -211,6 +206,10 @@ impl Discography for Deezer {
             };
             Outcome::list(songs.await.map(|all| all.map(read)))
         })
+    }
+
+    fn artist_page(&self, artist_id: &str) -> String {
+        format!("https://www.deezer.com/artist/{artist_id}")
     }
 
     fn artist_id_in(&self, url: &str) -> Option<String> {
