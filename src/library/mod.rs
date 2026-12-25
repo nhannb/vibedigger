@@ -5,6 +5,7 @@ pub mod home;
 pub mod index;
 pub mod measure;
 pub mod moves;
+pub mod people;
 pub mod plays;
 pub mod scan;
 pub mod sheet;

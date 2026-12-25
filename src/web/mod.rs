@@ -24,6 +24,7 @@ mod downloads;
 mod library;
 mod login;
 mod preferences;
+mod search;
 mod tidy;
 
 #[derive(RustEmbed)]
@@ -62,6 +63,8 @@ pub fn router(app: App) -> Router {
             "/api/artists/{id}/matches/{source}",
             delete(artist::undo_match),
         )
+        .route("/api/search", get(search::search))
+        .route("/api/search/open", post(search::open))
         .route("/api/albums", get(library::albums))
         .route("/api/albums/{id}", get(album::page))
         .route("/api/albums/{id}/songs", post(album::read_songs))

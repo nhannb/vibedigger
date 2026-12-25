@@ -387,7 +387,7 @@ pub async fn candidates(
     Ok(Json(candidates.collect()))
 }
 
-fn provider(app: &App, id: &str) -> Result<Arc<dyn Discography>, Failure> {
+pub(super) fn provider(app: &App, id: &str) -> Result<Arc<dyn Discography>, Failure> {
     let mut providers = app.discography.providers().discographies.iter();
     let provider = providers.find(|provider| provider.id() == id);
     provider.cloned().ok_or(Failure::NotFound)
@@ -436,7 +436,7 @@ pub async fn undo_match(
 }
 
 /// One wrong match makes the others doubtful, except those the user picked.
-async fn forget_matches(app: &App, id: i64) -> Result<(), DbError> {
+pub(super) async fn forget_matches(app: &App, id: i64) -> Result<(), DbError> {
     app.db
         .write(move |tx| {
             tx.execute(

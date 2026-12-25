@@ -630,3 +630,50 @@ async fn listenbrainz_counts_plays() {
         Outcome::AccessError(ProviderError::BadResponse(_))
     ));
 }
+
+#[tokio::test]
+async fn albums_are_found_by_any_words() {
+    let server = MockServer::start().await;
+    let found = json!({"id": 7, "title": "Moon Safari", "nb_tracks": 10, "record_type": "album",
+                       "artist": {"id": 27, "name": "Air"}});
+    let search = Mock::given(path("/search/album")).and(query_param("q", "moon safari"));
+    let body = json!({"data": [found]});
+    search.respond_with(ok(body)).mount(&server).await;
+    let mut whole = found.clone();
+    whole["release_date"] = json!("1998-01-16");
+    answer(&server, "/album/7", whole).await;
+    let deezer = Deezer::new(client(), &server.uri());
+    let albums = results(deezer.search_albums("moon safari", None).await);
+    assert_eq!(
+        (albums[0].artist_id.as_str(), albums[0].artist.as_str()),
+        ("27", "Air")
+    );
+    let album = results(deezer.release("7").await);
+    assert_eq!(album.release.date.as_deref(), Some("1998-01-16"));
+
+    let item = json!({"wrapperType": "collection", "collectionType": "Album", "artistId": 5,
+                      "artistName": "Air", "collectionId": 70, "collectionName": "Moon Safari",
+                      "trackCount": 10, "releaseDate": "1998-01-16T08:00:00Z"});
+    let list = json!({"resultCount": 1, "results": [item]});
+    let search = Mock::given(path("/search")).and(query_param("term", "Air Moon Safari"));
+    let search = search.and(query_param("entity", "album"));
+    search.respond_with(ok(list.clone())).mount(&server).await;
+    answer(&server, "/lookup", list).await;
+    let itunes = Itunes::new(client(), &server.uri(), "US");
+    let albums = results(itunes.search_albums("Moon Safari", Some("Air")).await);
+    assert_eq!(albums[0].artist_id, "5");
+    assert_eq!(results(itunes.release("70").await), albums[0]);
+
+    let group = json!({"id": AIR, "title": "Moon Safari", "primary-type": "Album",
+                       "first-release-date": "1998-01-16",
+                       "artist-credit": [{"name": "AIR", "artist": {"id": AIR, "name": "Air"}}]});
+    let search = Mock::given(path("/release-group")).and(query_param("query", "moon safari"));
+    let search = search.and(query_param("dismax", "true"));
+    let body = json!({"release-groups": [group]});
+    search.respond_with(ok(body)).mount(&server).await;
+    answer(&server, &format!("/release-group/{AIR}"), group).await;
+    let musicbrainz = MusicBrainz::new(client(), &server.uri());
+    let albums = results(musicbrainz.search_albums("moon safari", None).await);
+    assert_eq!(albums[0].artist, "Air");
+    assert_eq!(results(musicbrainz.release(AIR).await), albums[0]);
+}

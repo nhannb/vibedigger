@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction, params};
 
 use super::scan::unix_now;
 use crate::contracts::{Release, ReleaseSong};
-use crate::rules::discography::{ReleaseKind, name_key, same_release};
+use crate::rules::discography::{ReleaseKind, clearly_other_size, name_key, same_release};
 use crate::rules::editions::{edition_to_complete, families, family_key, is_reissue};
 use crate::rules::songs::{Track, group_songs, song_key};
 
@@ -22,6 +22,8 @@ pub struct Row {
     pub is_locked: bool,
     pub allow_copies: bool,
     pub songs_checked: bool,
+    /// The user opened it from a search, or imported it.
+    pub is_added: bool,
 }
 
 impl Row {
@@ -38,7 +40,8 @@ pub fn albums(c: &Connection, artist: i64) -> rusqlite::Result<Vec<Row>> {
                 explicit, cover_url, also, family_id,
                 EXISTS (SELECT 1 FROM track JOIN file ON file.track_id = track.id
                         WHERE album_id = album.id),
-                is_target, edition_locked, allow_copies, songs_checked_at IS NOT NULL
+                is_target, edition_locked, allow_copies, songs_checked_at IS NOT NULL,
+                is_added
          FROM album WHERE artist_id = ?1 ORDER BY id",
     )?
     .query_map([artist], |row| {
@@ -63,6 +66,7 @@ pub fn albums(c: &Connection, artist: i64) -> rusqlite::Result<Vec<Row>> {
             is_locked: row.get(13)?,
             allow_copies: row.get(14)?,
             songs_checked: row.get(15)?,
+            is_added: row.get(16)?,
         })
     })?
     .collect()
@@ -139,10 +143,12 @@ pub fn store_releases(
                 )?;
                 update(tx, row.id, release)?;
             }
-            None => insert(tx, artist, release)?,
+            None => {
+                insert(tx, artist, release)?;
+            }
         }
     }
-    for row in left.iter().filter(|row| row.is_listed()) {
+    for row in left.iter().filter(|row| row.is_listed() && !row.is_added) {
         if row.has_files || row.is_locked || row.allow_copies {
             tx.execute(
                 "UPDATE album SET source = NULL, source_id = NULL, track_count = NULL
@@ -187,26 +193,70 @@ fn update(tx: &Transaction<'_>, id: i64, release: &Release) -> rusqlite::Result<
     Ok(())
 }
 
-fn insert(tx: &Transaction<'_>, artist: i64, release: &Release) -> rusqlite::Result<()> {
+fn insert(tx: &Transaction<'_>, artist: i64, release: &Release) -> rusqlite::Result<i64> {
     tx.prepare_cached(
         "INSERT INTO album (artist_id, source, source_id, title, title_key, kind, release_date,
                             track_count, explicit, cover_url, also)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id",
     )?
-    .execute(params![
-        artist,
-        release.source,
-        release.id,
-        release.title,
-        name_key(&release.title),
-        release.kind.as_str(),
-        release.date,
-        release.tracks,
-        release.explicit,
-        release.cover_url,
-        list_text(&release.also),
-    ])?;
-    Ok(())
+    .query_row(
+        params![
+            artist,
+            release.source,
+            release.id,
+            release.title,
+            name_key(&release.title),
+            release.kind.as_str(),
+            release.date,
+            release.tracks,
+            release.explicit,
+            release.cover_url,
+            list_text(&release.also),
+        ],
+        |row| row.get(0),
+    )
+}
+
+/// Adds one release that the user chose, or finds it. It stays, whatever the
+/// providers list later.
+pub fn add_release(tx: &Transaction<'_>, artist: i64, release: &Release) -> rusqlite::Result<i64> {
+    let rows = albums(tx, artist)?;
+    let id = match find_in(&rows, release) {
+        Some(row) if row.is_listed() => row.id,
+        Some(row) => {
+            update(tx, row.id, release)?;
+            row.id
+        }
+        None => insert(tx, artist, release)?,
+    };
+    tx.execute("UPDATE album SET is_added = 1 WHERE id = ?1", [id])?;
+    choose_targets(tx, artist)?;
+    Ok(id)
+}
+
+/// An album of the artist that is this release, perhaps from another provider.
+pub fn find_release(
+    c: &Connection,
+    artist: i64,
+    release: &Release,
+) -> rusqlite::Result<Option<i64>> {
+    Ok(find_in(&albums(c, artist)?, release).map(|row| row.id))
+}
+
+fn find_in<'a>(rows: &'a [Row], release: &Release) -> Option<&'a Row> {
+    let id = |release: &Release| (release.source.clone(), release.id.clone());
+    let same = |row: &&Row| {
+        row.is_listed()
+            && row.release.kind == release.kind
+            && same_release(&row.release, release)
+            && !clearly_other_size(&row.release, release)
+    };
+    let in_folder = |row: &&Row| !row.is_listed() && row.has_files && can_be(&row.release, release);
+    let is_it = |row: &&Row| id(&row.release) == id(release);
+    let first = |test: &dyn Fn(&&Row) -> bool| rows.iter().find(test);
+    first(&is_it)
+        .or_else(|| first(&same))
+        .or_else(|| first(&in_folder))
 }
 
 /// Groups the artist's editions into albums, and chooses the edition of each

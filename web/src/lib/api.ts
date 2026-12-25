@@ -106,6 +106,59 @@ export interface Candidate {
   page_url: string;
 }
 
+interface Service {
+  id: string;
+  name: string;
+}
+
+export interface FoundArtist extends Omit<Candidate, "weight"> {
+  /** The artist here, if it is surely the same. */
+  known: number | null;
+}
+
+/** An album at a service. */
+export interface Release {
+  source: string;
+  id: string;
+  title: string;
+  kind: Album["kind"];
+  date: string | null;
+  tracks: number | null;
+  explicit: boolean | null;
+  cover_url: string | null;
+}
+
+export interface FoundAlbum {
+  artist_id: string;
+  artist: string;
+  release: Release;
+  known: number | null;
+}
+
+export interface Found {
+  /** Who answered, if anybody found something. */
+  source: Service | null;
+  others: Service[];
+  artists: FoundArtist[];
+  albums: FoundAlbum[];
+  trouble: string[];
+}
+
+export interface SameName {
+  id: number;
+  name: string;
+  albums: number;
+  followed: boolean;
+  is_matched: boolean;
+}
+
+/** A new page's id, or a question about artists with the same name. */
+export interface Opened {
+  artist?: number;
+  album?: number;
+  ask?: { name: string; artists: SameName[] };
+}
+
 export type Problem = "missing" | "unreadable" | "untagged";
 
 export interface ProblemFile {

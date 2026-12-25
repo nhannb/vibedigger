@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Discography, FoundArtist, Outcome, Provider, ProviderError, Release, ReleaseSong,
+    Answer, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
+    ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 
@@ -62,6 +63,14 @@ struct Album {
     nb_tracks: Option<u32>,
     explicit_lyrics: Option<bool>,
     cover_big: Option<String>,
+    /// Missing from an artist's list of albums.
+    artist: Option<AlbumArtist>,
+}
+
+#[derive(Deserialize)]
+struct AlbumArtist {
+    id: u64,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +137,15 @@ fn found(artist: Artist) -> FoundArtist {
     }
 }
 
+fn found_album(mut album: Album) -> Option<FoundAlbum> {
+    let artist = album.artist.take()?;
+    Some(FoundAlbum {
+        artist_id: artist.id.to_string(),
+        artist: artist.name,
+        release: release(album),
+    })
+}
+
 fn release(album: Album) -> Release {
     Release {
         source: ID.into(),
@@ -164,6 +182,31 @@ impl Discography for Deezer {
             let list = self.service.get::<List<Artist>>("/search/artist", &query);
             let found = |list: List<Artist>| list.data.into_iter().map(found).collect();
             Outcome::list(list.await.map(|list| list.map(found)))
+        })
+    }
+
+    fn search_albums<'a>(
+        &'a self,
+        title: &'a str,
+        artist: Option<&'a str>,
+    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
+        Box::pin(async move {
+            let text = format!("{} {title}", artist.unwrap_or_default());
+            let query = [("q", text.trim()), ("limit", "20")];
+            let list = self.service.get::<List<Album>>("/search/album", &query);
+            let found = |list: List<Album>| list.data.into_iter().filter_map(found_album).collect();
+            Outcome::list(list.await.map(|list| list.map(found)))
+        })
+    }
+
+    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
+        Box::pin(async move {
+            if !is_id(release_id) {
+                return Outcome::Empty;
+            }
+            let path = format!("/album/{release_id}");
+            let album = self.service.get::<Album>(&path, &[]).await;
+            album.map(|album| album.and_then(found_album)).into()
         })
     }
 

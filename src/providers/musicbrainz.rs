@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, Provider,
+    Answer, ArtistRecord, ArtistRegistry, Discography, FoundAlbum, FoundArtist, Outcome, Provider,
     ProviderError, RecordingRegistry, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
@@ -126,6 +126,25 @@ struct Group {
     #[serde(default)]
     secondary_types: Vec<String>,
     first_release_date: Option<String>,
+    #[serde(default)]
+    artist_credit: Vec<CreditedArtist>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct FoundGroups {
+    release_groups: Vec<Group>,
+}
+
+#[derive(Deserialize)]
+struct CreditedArtist {
+    artist: ArtistName,
+}
+
+#[derive(Deserialize)]
+struct ArtistName {
+    id: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -306,6 +325,21 @@ fn songs(edition: Edition) -> Vec<ReleaseSong> {
         .collect()
 }
 
+/// Under the first artist, as the app files an album that two made together.
+fn found_album(mut group: Group) -> Option<FoundAlbum> {
+    let credits = std::mem::take(&mut group.artist_credit);
+    let artist = credits.into_iter().next()?.artist;
+    Some(FoundAlbum {
+        artist_id: artist.id,
+        artist: artist.name,
+        release: release(group),
+    })
+}
+
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 fn release(group: Group) -> Release {
     let kind = ReleaseKind::from_types(
         group.primary_type.as_deref().unwrap_or_default(),
@@ -359,12 +393,51 @@ impl Discography for MusicBrainz {
 
     fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
         Box::pin(async move {
-            let quoted = name.replace('\\', "\\\\").replace('"', "\\\"");
-            let search = format!("artist:\"{quoted}\" OR alias:\"{quoted}\"");
+            let name = quoted(name);
+            let search = format!("artist:{name} OR alias:{name}");
             let query = [JSON, ("query", search.as_str()), ("limit", "10")];
             let list = self.service.get::<Artists>("/artist", &query).await;
             let read = |list: Artists| list.artists.into_iter().map(found).collect();
             Outcome::list(list.map(|list| list.map(read)))
+        })
+    }
+
+    fn search_albums<'a>(
+        &'a self,
+        title: &'a str,
+        artist: Option<&'a str>,
+    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
+        Box::pin(async move {
+            let search = match artist {
+                Some(artist) => {
+                    let (title, artist) = (quoted(title), quoted(artist));
+                    format!("releasegroup:{title} AND artist:{artist}")
+                }
+                None => title.to_owned(),
+            };
+            let mut query = vec![JSON, ("query", search.as_str()), ("limit", "20")];
+            if artist.is_none() {
+                // Words that a person typed, and not its query language.
+                query.push(("dismax", "true"));
+            }
+            let list = self.service.get("/release-group", &query).await;
+            let read = |list: FoundGroups| {
+                let groups = list.release_groups.into_iter();
+                groups.filter_map(found_album).collect()
+            };
+            Outcome::list(list.map(|list| list.map(read)))
+        })
+    }
+
+    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
+        Box::pin(async move {
+            if !is_id(release_id) {
+                return Outcome::Empty;
+            }
+            let path = format!("/release-group/{release_id}");
+            let query = [JSON, ("inc", "artist-credits")];
+            let group = self.service.get::<Group>(&path, &query).await;
+            group.map(|group| group.and_then(found_album)).into()
         })
     }
 

@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Discography, FoundArtist, Outcome, Provider, ProviderError, Release, ReleaseSong,
+    Answer, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
+    ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 
@@ -104,6 +105,14 @@ fn artist(item: Item) -> Option<FoundArtist> {
     })
 }
 
+fn found_album(item: Item) -> Option<FoundAlbum> {
+    Some(FoundAlbum {
+        artist_id: item.artist_id?.to_string(),
+        artist: item.artist_name.clone()?,
+        release: release(item)?,
+    })
+}
+
 fn release(item: Item) -> Option<Release> {
     if item.wrapper_type.as_deref() != Some("collection") {
         return None;
@@ -179,6 +188,35 @@ impl Discography for Itunes {
             let list = self.service.get::<List>("/search", &query).await;
             let read = |list: List| list.results.into_iter().filter_map(artist).collect();
             Outcome::list(list.map(|list| list.map(read)))
+        })
+    }
+
+    fn search_albums<'a>(
+        &'a self,
+        title: &'a str,
+        artist: Option<&'a str>,
+    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
+        Box::pin(async move {
+            let text = format!("{} {title}", artist.unwrap_or_default());
+            let query = [
+                ("term", text.trim()),
+                ("country", self.country.as_str()),
+                ("media", "music"),
+                ("entity", "album"),
+                ("limit", "20"),
+            ];
+            let list = self.service.get::<List>("/search", &query).await;
+            let read = |list: List| list.results.into_iter().filter_map(found_album).collect();
+            Outcome::list(list.map(|list| list.map(read)))
+        })
+    }
+
+    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
+        Box::pin(async move {
+            let found = self.look_up(release_id, "", found_album).await;
+            found
+                .map(|list| list.and_then(|mut list| list.pop()))
+                .into()
         })
     }
 
