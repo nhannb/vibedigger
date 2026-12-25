@@ -180,6 +180,8 @@ pub struct ArtistRow {
     albums: i64,
     tracks: i64,
     followed: bool,
+    /// As it was read with their releases. Null until then.
+    image_url: Option<String>,
 }
 
 /// Lists show what has files. What only a provider lists is on its artist's page.
@@ -199,7 +201,7 @@ pub async fn artists(
             c,
             &format!("SELECT count(*) FROM artist {filter}"),
             &format!(
-                "SELECT id, name, followed,
+                "SELECT id, name, followed, image_url,
                         (SELECT count(DISTINCT album.id) FROM album
                          JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
                          WHERE artist_id = artist.id),
@@ -215,8 +217,9 @@ pub async fn artists(
                     id: row.get(0)?,
                     name: row.get(1)?,
                     followed: row.get(2)?,
-                    albums: row.get(3)?,
-                    tracks: row.get(4)?,
+                    image_url: row.get(3)?,
+                    albums: row.get(4)?,
+                    tracks: row.get(5)?,
                 })
             },
         )
@@ -234,6 +237,13 @@ pub struct AlbumRow {
     pub artist: String,
     /// The songs that have a file.
     pub tracks: i64,
+}
+
+#[derive(Serialize)]
+pub struct ListedAlbum {
+    #[serde(flatten)]
+    album: AlbumRow,
+    cover_url: Option<String>,
 }
 
 pub const ALBUM: &str = "SELECT album.id, title, kind, release_date, artist_id, artist.name,
@@ -256,17 +266,32 @@ pub fn album_row(row: &Row<'_>) -> rusqlite::Result<AlbumRow> {
 pub async fn albums(
     State(app): State<App>,
     Query(query): Query<ListQuery>,
-) -> Result<Json<Page<AlbumRow>>, Failure> {
+) -> Result<Json<Page<ListedAlbum>>, Failure> {
     let rows = app.db.read(move |c| {
         let filter = format!("WHERE title_key LIKE ?1 ESCAPE '\\' AND {ALBUM_HAS_FILES}");
-        page(
+        let found = page(
             c,
             &format!("SELECT count(*) FROM album {filter}"),
             &format!("{ALBUM} {filter} ORDER BY title_key, album.id"),
             params![query.pattern()],
             query.offset(),
             album_row,
-        )
+        )?;
+        // An edition that only the folder has borrows the cover of another.
+        let mut cover = c.prepare_cached(
+            "SELECT coalesce(cover_url,
+                    (SELECT max(cover_url) FROM album other WHERE other.family_id = album.family_id))
+             FROM album WHERE id = ?1",
+        )?;
+        let items = found.items.into_iter().map(|album| {
+            let cover_url = cover.query_row([album.id], |row| row.get(0))?;
+            Ok(ListedAlbum { album, cover_url })
+        });
+        Ok(Page {
+            total: found.total,
+            page_size: found.page_size,
+            items: items.collect::<rusqlite::Result<_>>()?,
+        })
     });
     Ok(Json(rows.await?))
 }

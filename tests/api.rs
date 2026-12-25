@@ -105,7 +105,28 @@ async fn lists_search_and_filter() {
         (&json!(2), 0)
     );
 
-    assert_eq!(names(&json(&router, "/api/albums").await, "id"), [2]);
+    let albums = json(&router, "/api/albums").await;
+    assert_eq!(names(&albums, "id"), [2]);
+    assert_eq!(names(&albums, "cover_url"), [json!(null)]);
+}
+
+#[tokio::test]
+async fn lists_carry_the_artwork_that_is_stored() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    db.write(|t| {
+        t.execute_batch(
+            "UPDATE artist SET image_url = 'https://a.test/air.jpg' WHERE id = 2;
+             UPDATE album SET family_id = 2 WHERE id IN (2, 3);
+             UPDATE album SET cover_url = 'https://a.test/other.jpg' WHERE id = 3;",
+        )
+    })
+    .await
+    .unwrap();
+    let artists = json(&router, "/api/artists?search=air").await;
+    assert_eq!(artists["items"][0]["image_url"], "https://a.test/air.jpg");
+    // The edition with files has no cover, so it borrows one of its family.
+    let albums = json(&router, "/api/albums").await;
+    assert_eq!(albums["items"][0]["cover_url"], "https://a.test/other.jpg");
 }
 
 #[tokio::test]
