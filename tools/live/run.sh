@@ -6,7 +6,7 @@ echo "##CHECK"; ./target/debug/vibedigger check
 ./target/debug/vibedigger > /tmp/v/log 2>&1 &
 sleep 2
 api=http://127.0.0.1:8077/api
-for name in "Michael Bublé" "Andrea Bocelli"; do
+for name in "Vũ" "Vũ." "Lân Nhã" "Trúc Nhân"; do
   id=$(curl -s -X POST $api/artists -H 'content-type: application/json' -d "{\"name\":\"$name\"}" | jq .id)
   start=$SECONDS
   curl -s -X POST "$api/artists/$id/releases"
