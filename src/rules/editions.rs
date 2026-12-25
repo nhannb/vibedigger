@@ -1,0 +1,284 @@
+//! Which edition of an album to complete, and which edition the files came
+//! from. From SoulSync's `core/edition_grouping.py` and
+//! `core/metadata/canonical_version.py`.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::text::{pattern, ratio, strip};
+use crate::contracts::Release;
+
+/// The words that name an edition, longest first. A year only counts after a
+/// bracket or a dash, so "1999 Remastered" keeps its title.
+const EDITION_WORDS: [&str; 19] = [
+    r"\b\d+(?:st|nd|rd|th)\s+anniversary\s+super\s+deluxe(?:\s+(?:edition|version))?\b",
+    r"\b\d+(?:st|nd|rd|th)\s+anniversary(?:\s+(?:edition|version))?\b",
+    r"\banniversary(?:\s+(?:edition|version))?\b",
+    r"\bsuper\s+deluxe(?:\s+(?:edition|version))?\b",
+    r"\bdeluxe(?:\s+(?:edition|version))?\b",
+    r"\bexpanded(?:\s+(?:edition|version))?\b",
+    r"(?P<keep>[(\[{]|\s[-–—])\s*\d{4}\s+remaster(?:ed)?(?:\s+(?:edition|version))?\b",
+    r"\bremaster(?:ed)?(?:\s+\d{4})?(?:\s+(?:edition|version))?\b",
+    r"\bspecial\s+edition\b",
+    r"\bcollector'?s\s+edition\b",
+    r"\bdefinitive(?:\s+edition)?\b",
+    r"\blimited\s+edition\b",
+    r"\bplatinum\s+edition\b",
+    r"\btour\s+edition\b",
+    r"\bbonus\s+tracks?(?:\s+edition|\s+version)?\b",
+    r"\bbonus\s+(?:edition|version)\b",
+    r"\bextended(?:\s+edition|\s+version)?\b",
+    r"\bre-?issue(?:d)?\b",
+    r"\bclean(?:\s+version)?\b|\bexplicit\b|\bedition\b",
+];
+
+/// What the editions of one album have in common: the title without edition
+/// words. Other subtitles stay, so "Greatest Hits (Live)" is another album.
+pub fn family_key(title: &str) -> String {
+    static WORDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        EDITION_WORDS
+            .iter()
+            .map(|words| pattern(&format!("(?i){words}")))
+            .collect()
+    });
+    static EMPTY_BRACKETS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\(\s*\)|\[\s*\]|\{\s*\}"));
+    static LAST_DASH: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s*[-–—]\s*$"));
+    let mut key = title.to_owned();
+    loop {
+        let mut shorter = key.clone();
+        for words in WORDS.iter() {
+            let with = if words.captures_len() > 1 {
+                "$keep "
+            } else {
+                " "
+            };
+            shorter = words.replace_all(&shorter, with).into_owned();
+        }
+        shorter = EMPTY_BRACKETS.replace_all(&shorter, " ").into_owned();
+        if shorter == key {
+            break;
+        }
+        key = shorter;
+    }
+    let key = single_spaced(&key);
+    let key = strip(&LAST_DASH.replace(&key, "")).to_lowercase();
+    if key.is_empty() {
+        // An album that is really called "Deluxe".
+        single_spaced(title).to_lowercase()
+    } else {
+        key
+    }
+}
+
+fn single_spaced(text: &str) -> String {
+    static SPACES: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s+"));
+    strip(&SPACES.replace_all(text, " ")).to_owned()
+}
+
+/// Whether the title says that this is the censored copy.
+fn is_clean(title: &str) -> bool {
+    static CLEAN: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)[(\[]\s*(?:clean|edited|censored)(?:\s+(?:version|edit|edition))?\s*[)\]]")
+    });
+    CLEAN.is_match(title)
+}
+
+/// Whether the title names a later pressing, such as a remaster.
+fn is_repressing(title: &str) -> bool {
+    static WORDING: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)[(\[]\s*(?:clean|edited|censored|explicit)(?:\s+(?:version|edit|edition))?\s*[)\]]",
+        )
+    });
+    let plain = single_spaced(&WORDING.replace_all(title, " ")).to_lowercase();
+    !plain.is_empty() && family_key(&plain) != plain
+}
+
+/// The positions of the editions that are not a censored copy of another one.
+pub fn without_clean_copies(editions: &[Release]) -> Vec<usize> {
+    let has_unmarked = editions.iter().any(|e| !is_clean(&e.title));
+    let explicit_sizes: Vec<u32> = editions
+        .iter()
+        .filter(|e| e.explicit == Some(true) && !is_clean(&e.title))
+        .filter_map(|e| e.tracks.filter(|tracks| *tracks > 0))
+        .collect();
+    let kept: Vec<usize> = (0..editions.len())
+        .filter(|&i| {
+            let edition = &editions[i];
+            if is_clean(&edition.title) {
+                !has_unmarked
+            } else {
+                edition.explicit != Some(false)
+                    || !explicit_sizes.contains(&edition.tracks.unwrap_or(0))
+            }
+        })
+        .collect();
+    if kept.is_empty() {
+        (0..editions.len()).collect()
+    } else {
+        kept
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditionPreference {
+    All,
+    /// The original release.
+    OneStandard,
+    /// The edition with the most songs that is not a box set.
+    OneComplete,
+}
+
+/// An edition with more than this many times the songs of the smallest one is
+/// a box set. Of Nevermind's 13, 40, 70 and 75 songs, that leaves 40.
+const BOX_SET: f64 = 4.5;
+
+/// The positions of the editions to keep. The first listed wins a tie.
+pub fn choose_editions(
+    editions: &[Release],
+    preference: EditionPreference,
+    prefer_explicit: bool,
+) -> Vec<usize> {
+    let left = if prefer_explicit {
+        without_clean_copies(editions)
+    } else {
+        (0..editions.len()).collect()
+    };
+    if left.len() <= 1 {
+        return left;
+    }
+    let tracks = |i: usize| editions[i].tracks.unwrap_or(0);
+    let is_plain = |i: usize| !(prefer_explicit && editions[i].explicit == Some(true));
+    let chosen = match preference {
+        EditionPreference::All => return left,
+        EditionPreference::OneStandard => left.into_iter().min_by_key(|&i| {
+            let date = editions[i].date.as_deref().filter(|date| !date.is_empty());
+            (
+                tracks(i),
+                is_plain(i),
+                is_repressing(&editions[i].title),
+                date.unwrap_or("9999"),
+            )
+        }),
+        EditionPreference::OneComplete => {
+            let smallest = left.iter().map(|&i| tracks(i)).min().unwrap_or(0);
+            left.into_iter()
+                .filter(|&i| f64::from(tracks(i)) <= BOX_SET * f64::from(smallest))
+                .min_by_key(|&i| (std::cmp::Reverse(tracks(i)), is_plain(i)))
+        }
+    };
+    chosen.into_iter().collect()
+}
+
+/// A song of an edition, or a file on disk, for [`Fit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Song {
+    pub title: String,
+    pub duration_ms: Option<u64>,
+}
+
+/// How well an edition fits the files, each from 0 to 1. `None` means that one
+/// side did not say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub count: f64,
+    pub length: Option<f64>,
+    pub title: Option<f64>,
+}
+
+impl Fit {
+    pub fn new(files: &[Song], edition: &[Song]) -> Self {
+        if files.is_empty() || edition.is_empty() {
+            return Self {
+                count: 0.0,
+                length: None,
+                title: None,
+            };
+        }
+        let larger = files.len().max(edition.len()) as f64;
+        Self {
+            count: 1.0 - (files.len().abs_diff(edition.len()) as f64 / larger).min(1.0),
+            length: matching_lengths(files, edition).map(|n| n as f64 / larger),
+            title: matching_titles(files, edition).map(|n| n as f64 / larger),
+        }
+    }
+
+    pub fn score(&self) -> f64 {
+        let parts = [
+            (Some(self.count), 0.4),
+            (self.length, 0.4),
+            (self.title, 0.2),
+        ];
+        let known = parts
+            .iter()
+            .filter_map(|(fit, weight)| Some((*fit.as_ref()?, weight)));
+        let (sum, weights) = known.fold((0.0, 0.0), |(sum, weights), (fit, weight)| {
+            (sum + fit * weight, weights + weight)
+        });
+        sum / weights
+    }
+}
+
+/// Lengths this close are of one song.
+const LENGTH_TOLERANCE_MS: u64 = 3000;
+
+fn matching_lengths(files: &[Song], edition: &[Song]) -> Option<usize> {
+    let lengths = |songs: &[Song]| -> Vec<u64> {
+        let known = songs.iter().filter_map(|song| song.duration_ms);
+        known.filter(|ms| *ms > 0).collect()
+    };
+    let (files, mut left) = (lengths(files), lengths(edition));
+    if files.is_empty() || left.is_empty() {
+        return None;
+    }
+    let mut matched = 0;
+    for file in files {
+        // Each song of the edition can be used once.
+        let nearest = (0..left.len())
+            .filter(|&i| left[i].abs_diff(file) <= LENGTH_TOLERANCE_MS)
+            .min_by_key(|&i| left[i].abs_diff(file));
+        if let Some(i) = nearest {
+            left.remove(i);
+            matched += 1;
+        }
+    }
+    Some(matched)
+}
+
+fn matching_titles(files: &[Song], edition: &[Song]) -> Option<usize> {
+    static BRACKETS: LazyLock<Regex> = LazyLock::new(|| pattern(r"[(\[].*?[)\]]"));
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| pattern("[^a-z0-9 ]"));
+    let titles = |songs: &[Song]| -> Vec<String> {
+        let plain = songs.iter().map(|song| {
+            let lower = song.title.to_lowercase();
+            let plain = BRACKETS.replace_all(&lower, "");
+            let plain = OTHER.replace_all(&plain, " ");
+            plain.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        plain.filter(|title| !title.is_empty()).collect()
+    };
+    let (files, edition) = (titles(files), titles(edition));
+    if files.is_empty() || edition.is_empty() {
+        return None;
+    }
+    let is_known = |file: &&String| {
+        edition.contains(file) || edition.iter().any(|title| ratio(file, title) >= 0.85)
+    };
+    Some(files.iter().filter(is_known).count())
+}
+
+/// The edition that the files came from, and its score. Pass the editions in
+/// order of source: the first wins a tie.
+pub fn edition_of_files(files: &[Song], editions: &[Vec<Song>]) -> Option<(usize, f64)> {
+    let mut best = None;
+    let mut best_score = 0.0;
+    for (i, edition) in editions.iter().enumerate() {
+        let score = Fit::new(files, edition).score();
+        if score > best_score + 1e-9 {
+            best = Some(i);
+            best_score = score;
+        }
+    }
+    best.filter(|_| best_score >= 0.5).map(|i| (i, best_score))
+}

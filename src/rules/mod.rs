@@ -4,4 +4,6 @@
 //! in `tests/golden/`.
 
 pub mod discography;
+pub mod editions;
+pub mod songs;
 pub mod text;

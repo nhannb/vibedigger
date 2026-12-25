@@ -7,6 +7,10 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
+
+use crate::rules::discography::ReleaseKind;
+
 /// An async answer from a provider that was chosen at run time.
 pub type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -32,6 +36,21 @@ pub enum ProviderError {
     Unauthorized,
     #[error("unexpected answer: {0}")]
     BadResponse(String),
+}
+
+/// One edition of an album, EP or single, as a provider lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    /// The provider, and the release's id there.
+    pub source: String,
+    pub id: String,
+    pub title: String,
+    pub kind: ReleaseKind,
+    /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+    pub date: Option<String>,
+    pub tracks: Option<u32>,
+    /// `None` when the provider does not say.
+    pub explicit: Option<bool>,
 }
 
 /// Where the user's listening history is kept.

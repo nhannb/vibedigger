@@ -28,18 +28,18 @@ pub fn ratio(a: &str, b: &str) -> f64 {
     2.0 * matching as f64 / (a.len() + b.len()) as f64
 }
 
-/// Python's `\w` for text. Use it in place of `\w` in translated patterns.
+/// Python's `\w` for text.
 ///
 /// Rust's own `\w` also takes combining marks, and leaves out characters such
 /// as `²` and `½`.
-pub const WORD: &str = r"\p{L}\p{N}_";
+const WORD: &str = r"\p{L}\p{N}_";
 
 /// Python's `\s` for text. Rust's own `\s` leaves out the four separators.
-pub const SPACE: &str = r"\s\x1c-\x1f";
+const SPACE: &str = r"\s\x1c-\x1f";
 
 /// Whether Python's `\w` matches the character.
 pub fn is_word(c: char) -> bool {
-    static WORD_CHAR: LazyLock<Regex> = LazyLock::new(|| char_class(WORD));
+    static WORD_CHAR: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\w$"));
     WORD_CHAR.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
@@ -48,9 +48,19 @@ pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
-#[expect(clippy::unwrap_used, reason = "the two patterns are constants")]
-fn char_class(class: &str) -> Regex {
-    Regex::new(&format!("^[{class}]$")).unwrap()
+/// A pattern copied from Python, where `\w` and `\s` keep Python's meaning.
+/// Only `\b` stays Rust's: it differs next to combining marks.
+#[expect(clippy::unwrap_used, reason = "the patterns are constants")]
+pub fn pattern(python: &str) -> Regex {
+    let text = python
+        .replace(r"\w", &format!("[{WORD}]"))
+        .replace(r"\s", &format!("[{SPACE}]"));
+    Regex::new(&text).unwrap()
+}
+
+/// `str.strip()`.
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
 }
 
 /// `str.casefold()`.
