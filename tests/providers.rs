@@ -297,7 +297,7 @@ fn artist_addresses_are_recognised() {
 #[tokio::test]
 async fn a_biography_from_theaudiodb() {
     let server = MockServer::start().await;
-    let known = json!({"artists": [{"idArtist": "111", "strBiographyEN": " A French duo.\n"}]});
+    let known = json!({"artists": [{"idArtist": "111", "strBiography": " A French duo.\n"}]});
     for (id, body) in [(AIR, known), ("nobody", json!({"artists": null}))] {
         Mock::given(path("/artist-mb.php"))
             .and(query_param("i", id))
