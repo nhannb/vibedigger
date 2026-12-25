@@ -48,6 +48,26 @@ Set `VIBEDIGGER_PASSWORD` if other people can reach the port. vibedigger shows a
 password is set. The password is sent without encryption. For access from outside your network, use a
 reverse proxy with HTTPS.
 
+## Connect the download services
+
+You can set the addresses and keys of slskd, Prowlarr, and qBittorrent in two places:
+
+- In environment variables or the settings file. These values are the defaults. See the
+  [settings reference](#settings-reference).
+- In **Settings** > **Connections**. A value that you save here replaces the default.
+
+A change on the **Connections** tab applies without a restart. To return to the default for one field,
+empty the field and select **Save**. To return to the defaults for one service, select **Use server
+settings**.
+
+- If no password is set and vibedigger accepts connections from other computers, you cannot change the
+  connections on this page. Set `VIBEDIGGER_PASSWORD`.
+- If you change an address, enter the key or password again. vibedigger does not send a saved key to a
+  new address.
+- vibedigger does not show a saved key or password again. It stores them without encryption in its
+  database, and therefore also in the database backups. Protect the data folder.
+- Your Soulseek account name and password are settings of slskd, not of vibedigger.
+
 ## Backups
 
 vibedigger copies its database to the `backups` folder in the data folder once a day and keeps the last
@@ -94,7 +114,7 @@ artist.
 
 ## Download songs
 
-To use Soulseek, set `slskd.url` and `slskd.api_key`.
+To use Soulseek, [connect slskd](#connect-the-download-services).
 
 - **Find** shows the shared files for a song, best first, and explains why other files do not qualify.
 - **Get missing songs** selects the best file for each song. If a download fails, vibedigger tries the
@@ -111,8 +131,8 @@ vibedigger stores its working files in `.vibedigger` in the downloads folder.
 
 ## Download with torrents
 
-If Soulseek has no acceptable file, vibedigger can search for a torrent of the album. Configure both
-`[prowlarr]` (search) and `[qbittorrent]` (download). If you do not use slskd, torrents are the only
+If Soulseek has no acceptable file, vibedigger can search for a torrent of the album. [Connect both](#connect-the-download-services)
+Prowlarr (search) and qBittorrent (download). If you do not use slskd, torrents are the only
 source.
 
 - vibedigger selects the best quality on your list, then the most seeders. It downloads only the files
@@ -244,7 +264,8 @@ use Basic authentication with any user name.
 ## Settings reference
 
 Set values in a TOML file named by `VIBEDIGGER_CONFIG`, in environment variables, or both. Environment
-variables take priority. To see detailed logs, set `VIBEDIGGER_LOG=debug`.
+variables take priority. For slskd, Prowlarr, and qBittorrent, values saved on the **Connections** tab
+take priority over both. To see detailed logs, set `VIBEDIGGER_LOG=debug`.
 
 | Section and key | Environment variable | Default |
 | --- | --- | --- |

@@ -420,6 +420,19 @@ export interface Preferences {
   automatic: Record<Task, boolean>;
 }
 
+export type ConnectionId = "slskd" | "prowlarr" | "qbittorrent";
+
+export interface Connections {
+  can_change: boolean;
+  services: {
+    id: ConnectionId;
+    is_changed: boolean;
+    problem: string | null;
+    values: Record<string, string>;
+    secrets_set: string[];
+  }[];
+}
+
 async function ask(path: string, options?: RequestInit) {
   const answer = await fetch(`/api/${path}`, options);
   if (answer.status === 404) throw new Error("This does not exist.");

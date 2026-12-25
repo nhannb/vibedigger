@@ -86,6 +86,12 @@ Missing songs are amber, not red. A library with many gaps must not look like a 
 - Say what a click does before the user chooses an artist.
 - Keep new releases from followed artists together, with their dates and song counts.
 
+## Settings
+
+- Settings has one tab for each topic: **Quality**, **Library**, **Torrents**, and **Connections**.
+- Show a saved key or password only as set, never its value.
+- Put fields that few people change behind **More**.
+
 ## Behavior
 
 - Keep the labels of busy buttons and announce progress to screen readers.
