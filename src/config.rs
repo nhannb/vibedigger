@@ -1,0 +1,282 @@
+//! Settings: defaults, then the settings file, then environment variables.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, bail};
+use serde::Deserialize;
+
+use crate::contracts::PathMapping;
+
+/// Environment variables that replace a setting, as (name, section, key).
+/// An empty section means the top level.
+const ENV: &[(&str, &str, &str)] = &[
+    ("VIBEDIGGER_LISTEN", "", "listen"),
+    ("VIBEDIGGER_DATA_DIR", "", "data_dir"),
+    ("VIBEDIGGER_MUSIC_DIR", "library", "music_dir"),
+    ("VIBEDIGGER_DOWNLOADS_DIR", "library", "downloads_dir"),
+    ("VIBEDIGGER_SLSKD_URL", "slskd", "url"),
+    ("VIBEDIGGER_SLSKD_API_KEY", "slskd", "api_key"),
+    ("VIBEDIGGER_SLSKD_DOWNLOADS_PATH", "slskd", "downloads_path"),
+    ("VIBEDIGGER_MEDIA_SERVER", "media_server", "provider"),
+    ("VIBEDIGGER_MEDIA_SERVER_URL", "media_server", "url"),
+    ("VIBEDIGGER_MEDIA_SERVER_TOKEN", "media_server", "token"),
+    (
+        "VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH",
+        "media_server",
+        "music_path",
+    ),
+    ("VIBEDIGGER_LISTENING", "listening", "provider"),
+    ("VIBEDIGGER_LISTENING_USER", "listening", "user"),
+    ("VIBEDIGGER_LISTENING_TOKEN", "listening", "token"),
+    ("VIBEDIGGER_ACOUSTID_APP_KEY", "acoustid", "app_key"),
+    ("VIBEDIGGER_ACOUSTID_USER_KEY", "acoustid", "user_key"),
+];
+const PREFIX: &str = "VIBEDIGGER_";
+/// Read elsewhere: the settings file's path, and the log level.
+const OTHER_ENV: &[&str] = &["VIBEDIGGER_CONFIG", "VIBEDIGGER_LOG"];
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub listen: SocketAddr,
+    /// Holds the database.
+    pub data_dir: PathBuf,
+    pub library: Library,
+    pub slskd: Option<Slskd>,
+    pub media_server: Option<MediaServer>,
+    pub listening: Listening,
+    pub acoustid: Option<Acoustid>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Library {
+    pub music_dir: PathBuf,
+    /// Where slskd's finished downloads appear, as this app sees them.
+    pub downloads_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slskd {
+    pub url: String,
+    pub api_key: Secret,
+    /// The downloads folder as slskd sees it, when that differs.
+    pub downloads_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaServer {
+    pub provider: MediaServerKind,
+    pub url: String,
+    pub token: Secret,
+    /// The music folder as the media server sees it, when that differs.
+    pub music_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaServerKind {
+    Plex,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Listening {
+    pub provider: ListeningKind,
+    pub user: Option<String>,
+    pub token: Option<Secret>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListeningKind {
+    /// No history: start from the artists with the most owned tracks.
+    #[default]
+    Owned,
+    ListenBrainz,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Acoustid {
+    pub app_key: Secret,
+    /// Needed from 1 January 2027.
+    pub user_key: Secret,
+}
+
+/// A key or token. Printing it shows that it is set, not what it is.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(hidden)")
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from(([127, 0, 0, 1], 8077)),
+            data_dir: "data".into(),
+            library: Library::default(),
+            slskd: None,
+            media_server: None,
+            listening: Listening::default(),
+            acoustid: None,
+        }
+    }
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            music_dir: "/data/music".into(),
+            downloads_dir: "/data/downloads".into(),
+        }
+    }
+}
+
+impl Config {
+    /// Reads the file if one is given, then the environment.
+    pub fn load(file: Option<&Path>) -> anyhow::Result<Self> {
+        let text = match file {
+            Some(path) => std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read the settings file {}", path.display()))?,
+            None => String::new(),
+        };
+        Self::from_parts(
+            &text,
+            std::env::vars_os().filter_map(|(name, value)| {
+                Some((name.into_string().ok()?, value.into_string().ok()?))
+            }),
+        )
+    }
+
+    fn from_parts(file: &str, env: impl Iterator<Item = (String, String)>) -> anyhow::Result<Self> {
+        let mut table: toml::Table = file.parse().context("the settings file is not valid")?;
+        for (name, value) in env.filter(|(name, _)| name.starts_with(PREFIX)) {
+            if OTHER_ENV.contains(&name.as_str()) {
+                continue;
+            }
+            let Some((_, section, key)) = ENV.iter().find(|(known, ..)| *known == name) else {
+                bail!("{name} is not a known setting");
+            };
+            // Compose files often pass an unset variable as an empty one.
+            if value.is_empty() {
+                continue;
+            }
+            let target = if section.is_empty() {
+                &mut table
+            } else {
+                table
+                    .entry(*section)
+                    .or_insert_with(|| toml::Table::new().into())
+                    .as_table_mut()
+                    .with_context(|| format!("[{section}] must be a section"))?
+            };
+            target.insert((*key).to_owned(), value.into());
+        }
+        // toml's own message would quote the line, which can hold a key.
+        table
+            .try_into()
+            .map_err(|error: toml::de::Error| anyhow::anyhow!("wrong setting: {}", error.message()))
+    }
+
+    pub fn database_file(&self) -> PathBuf {
+        self.data_dir.join("vibedigger.db")
+    }
+
+    /// The downloads folder here and in slskd.
+    pub fn downloads_mapping(&self) -> PathMapping {
+        let theirs = self.slskd.as_ref().and_then(|s| s.downloads_path.clone());
+        mapping(&self.library.downloads_dir, theirs)
+    }
+
+    /// The music folder here and in the media server.
+    pub fn music_mapping(&self) -> PathMapping {
+        let theirs = self
+            .media_server
+            .as_ref()
+            .and_then(|m| m.music_path.clone());
+        mapping(&self.library.music_dir, theirs)
+    }
+}
+
+fn mapping(ours: &Path, theirs: Option<PathBuf>) -> PathMapping {
+    PathMapping {
+        ours: ours.to_owned(),
+        theirs: theirs.unwrap_or_else(|| ours.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(file: &str, env: &[(&str, &str)]) -> anyhow::Result<Config> {
+        let env = env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+        Config::from_parts(file, env)
+    }
+
+    #[test]
+    fn works_with_no_settings_and_only_listens_locally() {
+        let config = read("", &[]).unwrap();
+        assert!(config.listen.ip().is_loopback());
+        assert_eq!(config.listening.provider, ListeningKind::Owned);
+        assert!(config.media_server.is_none());
+    }
+
+    #[test]
+    fn environment_wins_over_the_file() {
+        let file = "listen = '127.0.0.1:1'\n[slskd]\nurl = 'http://a'\napi_key = 'from file'";
+        let env = [
+            ("VIBEDIGGER_SLSKD_API_KEY", "from env"),
+            ("VIBEDIGGER_LISTEN", ""),
+            ("HOME", "/root"),
+        ];
+        let config = read(file, &env).unwrap();
+        assert_eq!(config.listen.port(), 1);
+        let slskd = config.slskd.unwrap();
+        assert_eq!(
+            (slskd.url.as_str(), slskd.api_key.expose()),
+            ("http://a", "from env")
+        );
+    }
+
+    #[test]
+    fn a_provider_can_be_set_up_from_the_environment_alone() {
+        let env = [
+            ("VIBEDIGGER_MEDIA_SERVER", "plex"),
+            ("VIBEDIGGER_MEDIA_SERVER_URL", "http://plex:32400"),
+            ("VIBEDIGGER_MEDIA_SERVER_TOKEN", "t"),
+            ("VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH", "/music"),
+        ];
+        let mapping = read("", &env).unwrap().music_mapping();
+        assert_eq!(mapping.ours, Path::new("/data/music"));
+        assert_eq!(mapping.theirs, Path::new("/music"));
+    }
+
+    #[test]
+    fn mistakes_are_reported_and_secrets_stay_hidden() {
+        assert!(read("lisen = 'x'", &[]).is_err());
+        assert!(read("", &[("VIBEDIGGER_SLSKD_KEY", "x")]).is_err());
+        assert!(read("[media_server]\nprovider = 'winamp'", &[]).is_err());
+
+        let error = read("[slskd]\napi_key = 'hunter2'", &[]).unwrap_err();
+        assert!(!format!("{error:?}").contains("hunter2"));
+        let config = read("[slskd]\nurl = 'u'\napi_key = 'hunter2'", &[]).unwrap();
+        assert!(!format!("{config:?}").contains("hunter2"));
+    }
+}

@@ -1,0 +1,42 @@
+[package]
+name = "vibedigger"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+description = "A small self-hosted music library app"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+caseless = "0.2.2"
+regex = "1.13"
+# rusqlite_migration 2.9 needs exactly this rusqlite.
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
+rust-embed = "8.14"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+# Without float_roundtrip, recorded numbers can be read one digit off.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+tempfile = "3.27"
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

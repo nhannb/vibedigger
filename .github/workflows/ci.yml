@@ -1,0 +1,28 @@
+name: CI
+on: [push]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.97 --profile minimal --component rustfmt,clippy && rustup default 1.97
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t vibedigger .
+      - name: The image starts and answers
+        run: |
+          docker run -d --name app -p 8077:8077 vibedigger
+          curl --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8077/api/health

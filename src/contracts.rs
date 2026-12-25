@@ -1,0 +1,224 @@
+//! What the app needs from outside services, without naming any of them.
+//!
+//! Only code in `providers/` may know that a service is ListenBrainz or Plex.
+//! The rest of the app holds one of these traits.
+
+use std::fmt;
+use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
+
+/// An async answer from a provider that was chosen at run time.
+pub type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What a provider said.
+///
+/// `Empty` means the provider answered and has nothing, so another one may be
+/// asked. `AccessError` means it did not answer. It must be shown as an outage
+/// and never as "nothing found".
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome<T> {
+    Results(T),
+    Empty,
+    AccessError(ProviderError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProviderError {
+    #[error("could not reach the service: {0}")]
+    Unreachable(String),
+    #[error("the service asked for fewer requests")]
+    RateLimited,
+    #[error("the service refused the key or token")]
+    Unauthorized,
+    #[error("unexpected answer: {0}")]
+    BadResponse(String),
+}
+
+/// Where the user's listening history is kept.
+pub trait ListeningHistory: Send + Sync {
+    fn id(&self) -> &'static str;
+    /// The most played artists of the period, most played first.
+    fn top_artists(&self, period: Period, limit: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    Month,
+    Year,
+    AllTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayedArtist {
+    pub name: String,
+    pub mbid: Option<String>,
+    pub plays: u64,
+}
+
+/// Which artists sound like a given one.
+pub trait SimilarArtists: Send + Sync {
+    fn id(&self) -> &'static str;
+    /// Similar artists, most similar first.
+    fn similar_to<'a>(
+        &'a self,
+        artist: &'a ArtistRef,
+        limit: usize,
+    ) -> Answer<'a, Outcome<Vec<SimilarArtist>>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistRef {
+    pub name: String,
+    pub mbid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimilarArtist {
+    pub name: String,
+    pub mbid: Option<String>,
+    /// From 0 to 1, where 1 is the most similar.
+    pub score: f64,
+}
+
+/// The program that plays the music.
+///
+/// It is told about changes and is never asked before one: an import must
+/// succeed while it is switched off.
+pub trait MediaServer: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    /// Files inside these library folders were added, replaced or removed.
+    fn folders_changed<'a>(
+        &'a self,
+        folders: &'a [LibraryPath],
+    ) -> Answer<'a, Result<(), ProviderError>>;
+}
+
+/// A path inside the music folder, relative to it, with `/` between its parts.
+///
+/// Each container can see the music folder at another place, so the database
+/// and the contracts only ever hold this form.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LibraryPath(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PathError {
+    #[error("{0} is not inside {1}")]
+    Outside(PathBuf, PathBuf),
+    #[error("{0} is not a plain relative path")]
+    NotRelative(PathBuf),
+    #[error("{0} is not valid UTF-8")]
+    NotUtf8(PathBuf),
+}
+
+impl LibraryPath {
+    /// Accepts only plain parts, so a stored path can never leave the folder.
+    pub fn new(path: impl AsRef<Path>) -> Result<Self, PathError> {
+        let path = path.as_ref();
+        let mut parts = Vec::new();
+        for part in path.components() {
+            let Component::Normal(part) = part else {
+                return Err(PathError::NotRelative(path.to_owned()));
+            };
+            let part = part
+                .to_str()
+                .ok_or_else(|| PathError::NotUtf8(path.to_owned()))?;
+            parts.push(part);
+        }
+        Ok(Self(parts.join("/")))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for LibraryPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// One shared folder, as this app sees it and as another container sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathMapping {
+    pub ours: PathBuf,
+    pub theirs: PathBuf,
+}
+
+impl PathMapping {
+    /// Their full path to our full path.
+    pub fn to_ours(&self, theirs: impl AsRef<Path>) -> Result<PathBuf, PathError> {
+        swap_root(theirs.as_ref(), &self.theirs, &self.ours)
+    }
+
+    /// Our full path to their full path.
+    pub fn to_theirs(&self, ours: impl AsRef<Path>) -> Result<PathBuf, PathError> {
+        swap_root(ours.as_ref(), &self.ours, &self.theirs)
+    }
+}
+
+fn swap_root(path: &Path, from: &Path, to: &Path) -> Result<PathBuf, PathError> {
+    let rest = path
+        .strip_prefix(from)
+        .map_err(|_| PathError::Outside(path.to_owned(), from.to_owned()))?;
+    Ok(to.join(LibraryPath::new(rest)?.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_paths_cannot_leave_the_folder() {
+        let path = LibraryPath::new("Sigur Rós/1999 - Ágætis byrjun/01.flac").unwrap();
+        assert_eq!(path.as_str(), "Sigur Rós/1999 - Ágætis byrjun/01.flac");
+        for bad in ["/etc/passwd", "../other", "a/../../b"] {
+            assert!(LibraryPath::new(bad).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn mapping_goes_both_ways_and_respects_whole_folder_names() {
+        let mapping = PathMapping {
+            ours: "/data/downloads".into(),
+            theirs: "/app/downloads".into(),
+        };
+        let ours = mapping.to_ours("/app/downloads/Album/01.flac").unwrap();
+        assert_eq!(ours, Path::new("/data/downloads/Album/01.flac"));
+        assert_eq!(
+            mapping.to_theirs(&ours).unwrap(),
+            Path::new("/app/downloads/Album/01.flac")
+        );
+        assert!(mapping.to_ours("/app/downloads-old/01.flac").is_err());
+        assert!(mapping.to_ours("/app/downloads/../secret").is_err());
+    }
+
+    /// Stands in for any history service, to show the trait works when the
+    /// provider is only known at run time.
+    struct FakeHistory(Outcome<Vec<PlayedArtist>>);
+
+    impl ListeningHistory for FakeHistory {
+        fn id(&self) -> &'static str {
+            "fake"
+        }
+        fn top_artists(&self, _: Period, _: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>> {
+            Box::pin(async { self.0.clone() })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_outage_is_not_an_empty_history() {
+        let providers: Vec<Box<dyn ListeningHistory>> = vec![
+            Box::new(FakeHistory(Outcome::Empty)),
+            Box::new(FakeHistory(Outcome::AccessError(
+                ProviderError::RateLimited,
+            ))),
+        ];
+        let mut answers = Vec::new();
+        for provider in &providers {
+            answers.push(provider.top_artists(Period::Month, 10).await);
+        }
+        assert_ne!(answers[0], answers[1]);
+    }
+}

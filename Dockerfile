@@ -1,0 +1,20 @@
+FROM rust:1.97-slim-trixie AS build
+WORKDIR /src
+# Build the libraries on their own first, so a code change does not rebuild them.
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
+    && cargo build --release --locked && rm -r src
+COPY src src
+COPY web web
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked
+
+FROM debian:trixie-slim
+COPY --from=build /src/target/release/vibedigger /usr/local/bin/
+COPY NOTICE /usr/share/doc/vibedigger/
+# The user can be changed with `user:` in compose, to match the music's owner.
+RUN install -d -o 1000 -g 1000 /config
+USER 1000:1000
+ENV VIBEDIGGER_LISTEN=0.0.0.0:8077 VIBEDIGGER_DATA_DIR=/config
+VOLUME /config
+EXPOSE 8077
+ENTRYPOINT ["vibedigger"]
