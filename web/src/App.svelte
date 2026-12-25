@@ -49,7 +49,9 @@
     <a class="name" href="#/artists">vibedigger</a>
     <nav>
       {#each Object.entries(links) as [page, text] (page)}
-        <a href="#/{page}" aria-current={page.startsWith(route.page) ? "page" : undefined}>{text}</a>
+        <a href="#/{page}" aria-current={page.startsWith(route.page) ? "page" : undefined}>
+          {text}
+        </a>
       {/each}
     </nav>
     <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
