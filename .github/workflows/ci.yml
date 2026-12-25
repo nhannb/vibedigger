@@ -40,6 +40,10 @@ jobs:
           curl --fail http://127.0.0.1:8077/ | grep /assets/
       - name: Its ffmpeg can do what the app needs
         run: docker run --rm --tmpfs /data/music --tmpfs /data/downloads vibedigger check --offline
+      - name: Its ffmpeg reads every kind of file
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          tools/image/check_formats.sh vibedigger
       - run: docker compose -f compose.example.yaml config --quiet
         env:
           VIBEDIGGER_PASSWORD: x

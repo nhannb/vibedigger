@@ -91,7 +91,8 @@ You can also cancel a download before it is imported, which sets the state to `c
 
 - Rust 1.97
 - Node.js 24, to build the web pages
-- ffmpeg with chromaprint, for downloads and tests. The Debian package includes both.
+- ffmpeg with chromaprint, for downloads and tests. The Debian package includes both. The Docker image
+  builds a small ffmpeg of its own. `tools/image/check_formats.sh` checks it.
 
 ## Run from source
 
