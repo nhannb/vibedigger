@@ -207,6 +207,31 @@ pub struct Biography {
     pub url: String,
 }
 
+/// Knows the words of songs.
+pub trait LyricsSource: Provider {
+    /// Only lyrics that surely belong to the song.
+    fn lyrics<'a>(&'a self, song: &'a Singing) -> Answer<'a, Outcome<Lyrics>>;
+}
+
+/// A song whose lyrics are wanted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Singing {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// Of the user's file, which the times must fit.
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lyrics {
+    /// In the LRC format: each line starts with its time.
+    Timed(String),
+    Plain(String),
+    /// The song has none.
+    Instrumental,
+}
+
 /// Where the user's listening history is kept.
 pub trait ListeningHistory: Provider {
     /// The most played artists of the period, most played first.

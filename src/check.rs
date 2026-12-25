@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::config::Config;
-use crate::contracts::{ArtistRef, Outcome, Period, ProviderError};
+use crate::contracts::{ArtistRef, Outcome, Period, ProviderError, Singing};
 use crate::db::Db;
 use crate::library::measure;
 use crate::library::moves::Folders;
@@ -120,6 +120,15 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
     };
     let similar = providers.similar.similar_to(&radiohead, 1).await;
     findings.push(optional(providers.similar.name(), similar));
+    let creep = Singing {
+        title: "Creep".into(),
+        artist: "Radiohead".into(),
+        album: "Pablo Honey".into(),
+        duration_ms: 238_000,
+    };
+    for source in &providers.lyrics {
+        findings.push(optional(source.name(), source.lyrics(&creep).await));
+    }
     findings.extend(own_services(&providers).await);
     if config.metadata.contact.is_none() {
         findings.push(warning(

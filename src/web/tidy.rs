@@ -55,6 +55,42 @@ pub async fn plans(State(app): State<App>) -> Result<Json<Vec<Plan>>, Failure> {
     Ok(Json(plans.await?))
 }
 
+/// How many songs are at each point of the search for lyrics.
+#[derive(Serialize)]
+pub struct LyricsCount {
+    waiting: i64,
+    found: i64,
+    instrumental: i64,
+    /// No service had them.
+    none: i64,
+    /// Some were tried, but no service answered or nothing could be saved.
+    stuck: bool,
+}
+
+pub async fn lyrics(State(app): State<App>) -> Result<Json<LyricsCount>, Failure> {
+    let count = app.db.read(|c| {
+        c.query_row(
+            "SELECT count(*) FILTER (WHERE state = 'wanted'),
+                    count(*) FILTER (WHERE state = 'found'),
+                    count(*) FILTER (WHERE state = 'instrumental'),
+                    count(*) FILTER (WHERE state = 'none'),
+                    count(*) FILTER (WHERE state = 'wanted' AND checked_at IS NOT NULL) > 0
+             FROM lyrics",
+            [],
+            |row| {
+                Ok(LyricsCount {
+                    waiting: row.get(0)?,
+                    found: row.get(1)?,
+                    instrumental: row.get(2)?,
+                    none: row.get(3)?,
+                    stuck: row.get(4)?,
+                })
+            },
+        )
+    });
+    Ok(Json(count.await?))
+}
+
 #[derive(Serialize)]
 pub struct Made {
     id: i64,

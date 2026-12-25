@@ -493,6 +493,8 @@ async fn lyrics_come_along_and_outlive_a_replacement() {
     assert_eq!(world.until_over().await, "done: ");
     assert_eq!(fs::read_to_string(&ours).unwrap(), "[00:01.00] first");
     assert!(world.files("import").is_empty() && world.files("downloads").is_empty());
+    let state: String = world.ask("SELECT state FROM lyrics").await;
+    assert_eq!(state, "wanted");
 
     // The library's lyrics stay, and so do the others: nothing else has them.
     let other = noise(

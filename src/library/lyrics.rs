@@ -8,6 +8,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use rusqlite::Transaction;
+
 use super::moves::{copy_checked, move_file, part_path};
 use super::tags::is_audio;
 
@@ -144,6 +146,17 @@ pub fn write(audio: &Path, text: &str, is_timed: bool) -> io::Result<()> {
     let written = write();
     let _ = fs::remove_file(&part);
     written
+}
+
+/// Puts a song on the list, unless it is there.
+pub fn want(tx: &Transaction<'_>, track: i64) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO lyrics (track_id, state) SELECT id, 'wanted' FROM track WHERE id = ?1
+         ON CONFLICT (track_id) DO UPDATE SET state = 'wanted', checked_at = NULL, tries = 0
+             WHERE state != 'wanted'",
+    )?
+    .execute([track])?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -320,7 +320,7 @@ export interface Target {
   min_bitrate: number | null;
 }
 
-export type Task = "rename" | "retag" | "duplicates" | "merge";
+export type Task = "rename" | "retag" | "duplicates" | "merge" | "lyrics";
 
 export interface Suggestion {
   name: string;
@@ -354,6 +354,15 @@ export interface Plan {
   skipped: number;
 }
 
+/** The songs at each point of the search for lyrics. */
+export interface LyricsCount {
+  waiting: number;
+  found: number;
+  instrumental: number;
+  none: number;
+  stuck: boolean;
+}
+
 export interface Change {
   id: number;
   path: string;
@@ -372,6 +381,7 @@ export interface Preferences {
   good_enough: number;
   upgrade: boolean;
   template: string;
+  lyrics: boolean;
   automatic: Record<Task, boolean>;
 }
 

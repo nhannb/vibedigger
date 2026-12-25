@@ -11,8 +11,8 @@ use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
 use vibedigger::jobs::{
-    DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, NoticeJob, Patience, ScanJob, TidyJob,
-    back_up_daily,
+    DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, LyricsJob, NoticeJob, Patience, ScanJob,
+    TidyJob, back_up_daily,
 };
 use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{self, Progress};
@@ -162,6 +162,13 @@ fn serve() -> anyhow::Result<ExitCode> {
         tokio::spawn(Arc::clone(&scan).run_hourly());
         let discovery = DiscoveryJob::new(db.clone(), providers.clone());
         tokio::spawn(Arc::clone(&discovery).run_daily());
+        let lyrics = LyricsJob::new(
+            db.clone(),
+            folders.clone(),
+            providers.clone(),
+            Arc::clone(&notices),
+        );
+        tokio::spawn(lyrics.run());
         let imports = ImportJob::new(db.clone(), providers.clone(), Arc::clone(&downloads));
         let discography = DiscographyJob::new(db.clone(), providers);
         tokio::spawn(Arc::clone(&discography).watch_followed());

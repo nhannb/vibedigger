@@ -1,6 +1,15 @@
 <!-- The library tasks. Each shows what it would change before it does it. -->
 <script lang="ts">
-  import { call, get, send, type Change, type Page, type Plan, type Task } from "../lib/api.ts";
+  import {
+    call,
+    get,
+    send,
+    type Change,
+    type LyricsCount,
+    type Page,
+    type Plan,
+    type Task,
+  } from "../lib/api.ts";
   import { ago, count, number } from "../lib/format.ts";
   import { address, route } from "../lib/route.svelte.ts";
 
@@ -23,13 +32,19 @@
     rename: {
       name: "Rename files",
       about:
-        "Names files after the template in the settings. Other files, such as booklets, stay where they are.",
+        "Names files after the template in the settings. Lyrics move along. Other files, such as booklets, stay where they are.",
+    },
+    lyrics: {
+      name: "Lyrics",
+      about:
+        "Finds songs without a lyrics file and looks for the lyrics, one song after the other. Lyrics that are there are never replaced. Songs that nobody knew are listed again after 90 days.",
     },
   };
   const task = $derived((route.argument in tasks ? route.argument : "merge") as Task);
 
   let plans = $state.raw<Plan[]>();
   let changes = $state.raw<Page<Change>>();
+  let lyrics = $state.raw<LyricsCount>();
   let error = $state("");
   let timer: ReturnType<typeof setTimeout>;
 
@@ -37,7 +52,7 @@
   const isBusy = $derived(plan?.state === "making" || plan?.state === "applying");
   /** Earlier ones that can still be taken back. */
   const undoable = $derived(
-    task === "retag"
+    task === "retag" || task === "lyrics"
       ? []
       : (plans ?? []).filter((one) => one.task === task && one.state === "done" && one.done > 0),
   );
@@ -51,11 +66,14 @@
         plan && plan.state !== "making" && plan.changes > 0
           ? await get<Page<Change>>(`plans/${plan.id}?page=${page}`)
           : undefined;
+      const count = task === "lyrics" ? await get<LyricsCount>("lyrics") : undefined;
       if (task !== currentTask() || page !== route.at) return;
-      [plans, changes, error] = [answer, rows, ""];
+      [plans, changes, lyrics, error] = [answer, rows, count, ""];
       if (plan?.state === "making" || plan?.state === "applying") {
         clearTimeout(timer);
         timer = setTimeout(() => void load(task, page), 1_000);
+      } else if (count && count.waiting > 0) {
+        timer = setTimeout(() => void load(task, page), 5_000);
       }
     } catch (reason) {
       error = (reason as Error).message;
@@ -109,6 +127,9 @@
       There was nothing to change {ago(plan.created_at)}.
     {:else if plan.state === "ready"}
       {count(plan.changes, "change")} found {ago(plan.created_at)}, {number(plan.chosen)} ticked.
+    {:else if task === "lyrics"}
+      Put {count(plan.done, "song")} on the list {ago(plan.applied_at ?? plan.created_at)}.
+      {#if plan.skipped > 0}Left {number(plan.skipped)} alone.{/if}
     {:else if plan.state === "undone"}
       The files are back where they were.
     {:else}
@@ -125,7 +146,9 @@
         disabled={plan.chosen === 0}
         onclick={() => plan && act(plan.id, "apply")}
       >
-        Make {count(plan.chosen, "change")}
+        {task === "lyrics"
+          ? `Look for ${count(plan.chosen, "song")}`
+          : `Make ${count(plan.chosen, "change")}`}
       </button>
       <button type="button" onclick={() => plan && choose(plan.id, plan.chosen < plan.changes)}>
         {plan.chosen < plan.changes ? "Tick all" : "Untick all"}
@@ -139,6 +162,19 @@
         Undo {count(one.done, "change")} from {ago(one.applied_at ?? one.created_at)}
       </button>
     {/each}
+  </p>
+{/if}
+
+{#if lyrics && lyrics.waiting + lyrics.found + lyrics.instrumental + lyrics.none > 0}
+  <p>
+    {count(lyrics.found, "song")} with lyrics, {number(lyrics.instrumental)} without words,
+    {number(lyrics.none)} not found, {number(lyrics.waiting)} waiting.
+    {#if lyrics.stuck}
+      <span role="note">
+        The service did not answer, or the music folder cannot be written to. It tries again soon,
+        and the log says why.
+      </span>
+    {/if}
   </p>
 {/if}
 
@@ -180,6 +216,10 @@
               {#if change.keeps}<span class="quiet">{change.keeps}</span>{/if}
               {#if change.state === "skipped"}
                 <span role="note">Left alone: {change.error}.</span>
+              {:else if task === "lyrics"}
+                <span class="quiet">
+                  {change.state === "done" ? "On the list." : "No lyrics yet."}
+                </span>
               {:else if change.state === "done" && plan.state !== "undone"}
                 <span class="quiet">Done.</span>
               {:else if plan.state === "done"}

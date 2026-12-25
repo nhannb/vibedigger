@@ -24,6 +24,8 @@ pub struct Preferences {
     pub upgrade: bool,
     /// How files are named, without the ending.
     pub template: String,
+    /// Look for the lyrics of each song that is imported.
+    pub lyrics: bool,
     /// The library tasks that run on their own after each scan.
     pub automatic: Automatic,
 }
@@ -35,6 +37,8 @@ pub struct Automatic {
     pub retag: bool,
     pub duplicates: bool,
     pub merge: bool,
+    /// Fetch the ones that are missing.
+    pub lyrics: bool,
 }
 
 impl Default for Preferences {
@@ -49,6 +53,7 @@ impl Default for Preferences {
             targets,
             upgrade: false,
             template: naming::DEFAULT.into(),
+            lyrics: true,
             automatic: Automatic::default(),
         }
     }

@@ -1,5 +1,5 @@
-//! The library tasks: rename files, correct tags, recycle surplus copies, and
-//! move songs to the edition that is being completed.
+//! The library tasks: rename files, correct tags, recycle surplus copies, move
+//! songs to the edition that is being completed, and find missing lyrics.
 //!
 //! Each task first writes down every change that it would make. Applying the
 //! plan does exactly those that are chosen, and leaves alone every file that
@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use super::home::home_of;
+use super::lyrics;
 use super::moves::{self, Folders, Kind, Move, MoveError, Spot, note_change, recycle};
 use super::scan::{look_at, unix_now};
 use super::sheet::{Sheet, correct_tags, write_tags};
@@ -24,6 +25,8 @@ use crate::rules::quality::Quality;
 const BATCH: usize = 200;
 /// Copies of one song differ by less than this.
 const SAME_LENGTH_MS: i64 = 3000;
+/// Songs that no service knew are listed again after this.
+const LYRICS_AGAIN: i64 = 90 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,10 +36,17 @@ pub enum Task {
     Duplicates,
     Retag,
     Rename,
+    Lyrics,
 }
 
 impl Task {
-    pub const ALL: [Self; 4] = [Self::Merge, Self::Duplicates, Self::Retag, Self::Rename];
+    pub const ALL: [Self; 5] = [
+        Self::Merge,
+        Self::Duplicates,
+        Self::Retag,
+        Self::Rename,
+        Self::Lyrics,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -44,6 +54,7 @@ impl Task {
             Self::Duplicates => "duplicates",
             Self::Retag => "retag",
             Self::Rename => "rename",
+            Self::Lyrics => "lyrics",
         }
     }
 
@@ -145,6 +156,7 @@ pub fn make(db: &Db, folders: &Folders, plan: i64, task: Task) -> Result<(), DbE
         Task::Retag => plan_tags(db, folders, plan)?,
         Task::Duplicates => plan_duplicates(db, plan)?,
         Task::Merge => plan_merges(db, plan)?,
+        Task::Lyrics => plan_lyrics(db, folders, plan)?,
     }
     db.write_blocking(move |tx| {
         tx.execute("UPDATE plan SET state = 'ready' WHERE id = ?1", [plan])
@@ -259,6 +271,38 @@ fn store(db: &Db, plan: i64, changes: Vec<Change>) -> Result<(), DbError> {
         return Ok(());
     }
     db.write_blocking(move |tx| changes.iter().try_for_each(|change| change.store(tx, plan)))
+}
+
+/// Files without lyrics beside them, unless the services had none lately.
+fn plan_lyrics(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
+    let mut after = String::new();
+    loop {
+        let from = after;
+        let (last, files) = db.read_blocking(move |c| {
+            let files = files_after(c, &from)?;
+            let last = files.last().map(|file| file.path.clone());
+            let before = unix_now() - LYRICS_AGAIN;
+            let mut is_settled = c.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM lyrics WHERE track_id = ?1
+                     AND (state IN ('wanted', 'instrumental')
+                          OR state = 'none' AND checked_at > ?2))",
+            )?;
+            let mut open = Vec::new();
+            for file in files {
+                if !is_settled.query_row([file.track, before], |row| row.get::<_, bool>(0))? {
+                    open.push(file);
+                }
+            }
+            Ok((last, open))
+        })?;
+        let Some(last) = last else { return Ok(()) };
+        after = last;
+        let bare = files.into_iter().filter(|file| {
+            let full = folders.music.join(&file.path);
+            full.is_file() && lyrics::beside(&full).is_empty()
+        });
+        store(db, plan, bare.map(Change::new).collect())?;
+    }
 }
 
 /// Only albums that a provider lists. For the others, the tags are all that
@@ -623,6 +667,7 @@ pub fn apply(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
                     Task::Merge => merge(db, folders, plan, &step),
                     Task::Retag => retag(db, folders, &step),
                     Task::Duplicates => remove(db, folders, plan, &step),
+                    Task::Lyrics => want_lyrics(db, folders, &step),
                 };
                 let (state, error) = match result {
                     Ok(()) => ("done", None),
@@ -740,6 +785,20 @@ fn note_new_tags(db: &Db, folders: &Folders, file: i64, path: &str) -> Result<()
             params![file, read.size, read.mtime_ns],
         )
     })?;
+    Ok(())
+}
+
+/// Puts the song on the list of the job that asks the services.
+fn want_lyrics(db: &Db, folders: &Folders, step: &Step) -> Result<(), Problem> {
+    let full = folders.full(&Spot::music(&step.file.path)?);
+    if !full.is_file() {
+        return Err(Problem::Skip("The file is gone".into()));
+    }
+    if !lyrics::beside(&full).is_empty() {
+        return Err(Problem::Skip("It has lyrics by now".into()));
+    }
+    let track = step.file.track;
+    db.write_blocking(move |tx| lyrics::want(tx, track))?;
     Ok(())
 }
 

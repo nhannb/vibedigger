@@ -1468,6 +1468,9 @@ impl DownloadJob {
         self.db
             .write(move |tx| {
                 tx.execute("DELETE FROM wanted WHERE track_id = ?1", [track])?;
+                if Preferences::load(tx)?.lyrics {
+                    lyrics::want(tx, track)?;
+                }
                 tx.execute(
                     "UPDATE track SET attempt_at = NULL, attempt_count = 0, attempt_file_id = NULL
                      WHERE id = ?1",
