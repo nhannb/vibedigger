@@ -892,7 +892,7 @@ async fn qbittorrent_logs_in_and_sees_only_our_torrent() {
     let client = qbittorrent(&server);
     let found = results(client.find("v-1").await);
     assert_eq!(found.state, TorrentState::Stopped);
-    assert!(found.has_shared);
+    assert!((found.ratio - 1.5).abs() < f64::EPSILON);
     let folders = ["/srv/torrents/music", "/srv/torrents/part"];
     assert_eq!(found.folders, folders.map(std::path::PathBuf::from));
     // Another one has a tag that starts the same.

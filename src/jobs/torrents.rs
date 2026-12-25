@@ -32,8 +32,6 @@ use crate::rules::torrents::{choose, find_song, query};
 const TRIES: i64 = 3;
 /// How long a torrent that was of no use is left out.
 const FORGET: i64 = 30 * 24 * 60 * 60;
-/// A torrent goes when it has sent as much as it received, or after this.
-const SHARE_SECONDS: i64 = 72 * 60 * 60;
 /// The songs of an album come one after the other, and need one search.
 const REMEMBER: Duration = Duration::from_secs(10 * 60);
 /// Without open torrents there is nothing to look at.
@@ -490,7 +488,15 @@ impl TorrentJob {
             }
             "adding" => self.add(&row).await,
             "loading" => self.load_files(&row).await,
-            "running" => self.follow(&row, songs).await,
+            "running" => {
+                let preferences = self.db.read(Preferences::load).await?;
+                let is_kept = preferences.seed_ratio.is_none() && preferences.seed_hours.is_none();
+                // Nothing can happen to it, so the program is left in peace.
+                if is_kept && !is_wanted && row.finished_at.is_some() {
+                    return Ok(false);
+                }
+                self.follow(&row, songs, &preferences).await
+            }
             // Asked for just when it had to go.
             "leaving" if is_wanted => Err(Trouble::Useless("The torrent was removed".into())),
             "leaving" => {
@@ -576,7 +582,12 @@ impl TorrentJob {
         Ok(false)
     }
 
-    async fn follow(&self, row: &Row, mut songs: Vec<Song>) -> Result<bool, Trouble> {
+    async fn follow(
+        &self,
+        row: &Row,
+        mut songs: Vec<Song>,
+        preferences: &Preferences,
+    ) -> Result<bool, Trouble> {
         let client = &self.torrents.client;
         let Some(torrent) = found(client.find(&row.label).await)? else {
             let reason = format!("The torrent was removed in {}", client.name());
@@ -604,9 +615,10 @@ impl TorrentJob {
         }
 
         let is_chosen = |file: &TorrentFile| {
-            songs
-                .iter()
-                .any(|song| song.path.as_ref() == Some(&file.path))
+            preferences.whole_albums
+                || songs
+                    .iter()
+                    .any(|song| song.path.as_ref() == Some(&file.path))
         };
         let places = |is_wanted: bool| -> Vec<usize> {
             let files = files.iter();
@@ -637,7 +649,7 @@ impl TorrentJob {
                 && self.take(row, song, file, &torrent.folders).await?;
             is_waiting |= !is_there;
         }
-        self.keep_time(row, &files, is_waiting, torrent.has_shared)
+        self.keep_time(row, &files, is_waiting, torrent.ratio, preferences)
             .await
     }
 
@@ -748,7 +760,8 @@ impl TorrentJob {
         row: &Row,
         files: &[TorrentFile],
         is_waiting: bool,
-        has_shared: bool,
+        ratio: f64,
+        preferences: &Preferences,
     ) -> Result<bool, Trouble> {
         let now = unix_now();
         let done: u64 = files.iter().map(|file| file.done).sum();
@@ -757,13 +770,23 @@ impl TorrentJob {
         if is_waiting && !is_new && now - row.changed_at > self.patience.stalled {
             return Err(Trouble::Useless("Nobody sends the torrent".into()));
         }
-        let finished_at = (!is_waiting).then_some(row.finished_at.unwrap_or(now));
+        // Of a whole album the other files count too, until they stop coming.
+        let is_stalled = !is_new && now - row.changed_at > self.patience.stalled;
+        let is_loading = preferences.whole_albums
+            && !is_stalled
+            && files.iter().any(|file| file.done < file.size);
+        let finished_at = (!is_waiting && !is_loading).then_some(row.finished_at.unwrap_or(now));
         let progress: Vec<(String, u64)> = { files.iter() }
             .filter(|file| is_new && file.done > 0)
             .map(|file| (file.path.clone(), file.done))
             .collect();
-        let is_over =
-            finished_at.is_some_and(|finished| has_shared || now - finished >= SHARE_SECONDS);
+        let is_over = finished_at.is_some_and(|finished| {
+            let has_shared = preferences.seed_ratio.is_some_and(|most| ratio >= most);
+            let is_old = preferences
+                .seed_hours
+                .is_some_and(|hours| now - finished >= i64::from(hours) * 60 * 60);
+            has_shared || is_old
+        });
         let save = self.db.write(move |tx| {
             tx.execute(
                 "UPDATE torrent SET done_bytes = ?2,

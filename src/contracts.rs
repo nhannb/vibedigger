@@ -248,11 +248,12 @@ pub trait TorrentClient: Provider {
     fn remove<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Torrent {
     pub state: TorrentState,
-    /// Whether it has sent as much as it received.
-    pub has_shared: bool,
+    /// How many times it has sent what it received. Infinite when too large
+    /// to tell.
+    pub ratio: f64,
     /// Where its files can be, as this app sees them.
     pub folders: Vec<PathBuf>,
 }

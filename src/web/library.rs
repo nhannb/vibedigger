@@ -7,7 +7,7 @@ use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 
 use super::{App, Failure};
-use crate::jobs::ScanStatus;
+use crate::jobs::{HealthStatus, ScanStatus};
 use crate::rules::discography::normalize_title;
 
 pub(super) const PAGE_SIZE: i64 = 100;
@@ -323,6 +323,18 @@ pub async fn problem_files(
 pub struct ScanQuery {
     #[serde(default)]
     accept_missing: bool,
+}
+
+pub async fn check_status(State(app): State<App>) -> Json<HealthStatus> {
+    Json(app.scan.health())
+}
+
+pub async fn start_check(State(app): State<App>) -> StatusCode {
+    if app.scan.check_files() {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::CONFLICT
+    }
 }
 
 pub async fn start_scan(State(app): State<App>, Query(query): Query<ScanQuery>) -> StatusCode {

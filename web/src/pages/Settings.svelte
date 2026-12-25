@@ -155,6 +155,30 @@
       or a cover is copied first, so the torrent’s own file never changes. So is every file if the
       library is on another disk.
     </p>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.whole_albums} />
+        Download every file of a torrent, not only the songs you want
+      </label>
+    </p>
+    <p class="quiet">
+      Only the songs you want go into the library. Private trackers may need this.
+    </p>
+    <p>
+      <label>
+        Remove a torrent at this ratio
+        <input type="number" min="0" step="any" bind:value={preferences.seed_ratio} />
+      </label>
+    </p>
+    <p>
+      <label>
+        Or after this many hours
+        <input type="number" min="0" step="1" bind:value={preferences.seed_hours} />
+      </label>
+    </p>
+    <p class="quiet">
+      Whichever comes first. An empty field sets no limit; with both empty, torrents are kept.
+    </p>
 
     <h2>Imports</h2>
     <p>

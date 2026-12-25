@@ -18,7 +18,7 @@ use crate::library::tags;
 use crate::preferences::Preferences;
 use crate::providers::Providers;
 use crate::rules::discography::name_key;
-use crate::rules::matching::{Heard, assign, closeness, is_likely};
+use crate::rules::matching::{Heard, assign, closeness, is_likely, sureness};
 use crate::rules::verify::similarity;
 
 /// Releases of one provider whose songs are compared with the files.
@@ -54,6 +54,8 @@ struct Wished<'a> {
 struct Fit {
     songs: Match,
     found: Vec<Option<usize>>,
+    /// None when the user said which release it is.
+    score: Option<u8>,
 }
 
 impl ImportJob {
@@ -246,7 +248,12 @@ impl ImportJob {
             let (ids, files): (Vec<i64>, Vec<Heard>) =
                 incoming::heard(tx, album)?.into_iter().unzip();
             let found = assign(&files, &songs.songs);
-            save(tx, album, Some(&Fit { songs, found }), &ids)?;
+            let fit = Fit {
+                songs,
+                found,
+                score: None,
+            };
+            save(tx, album, Some(&fit), &ids)?;
             Ok(changed > 0)
         });
         if saved.await? {
@@ -274,7 +281,7 @@ impl ImportJob {
                 params![album, song],
             )?;
             tx.execute(
-                "UPDATE import_album SET is_corrected = 1 WHERE id = ?1",
+                "UPDATE import_album SET is_corrected = 1, score = NULL WHERE id = ?1",
                 [album],
             )?;
             tx.execute(
@@ -389,8 +396,8 @@ fn save(
 ) -> rusqlite::Result<()> {
     let text = fit.map(|fit| serde_json::json!(fit.songs).to_string());
     tx.execute(
-        "UPDATE import_album SET match = ?2 WHERE id = ?1",
-        params![album, text],
+        "UPDATE import_album SET match = ?2, score = ?3 WHERE id = ?1",
+        params![album, text, fit.and_then(|fit| fit.score)],
     )?;
     for (at, file) in files.iter().enumerate() {
         let song = fit.and_then(|fit| fit.found.get(at).copied().flatten());
@@ -471,14 +478,33 @@ async fn best_at(
                 songs,
                 is_mbid: provider.uses_mbids(),
             };
-            best = Some((at, count, close, Fit { songs, found: fits }));
+            let fit = Fit {
+                songs,
+                found: fits,
+                score: None,
+            };
+            best = Some((at, count, close, fit));
         }
     }
-    let Some((at, _, _, mut fit)) = best else {
+    let Some((at, _, close, mut fit)) = best else {
         others.extend(found);
         return Ok(None);
     };
-    let id = found.remove(at).release.id;
+    let chosen = found.remove(at);
+    let alike = |a: &str, b: &str| {
+        if name_key(a) == name_key(b) {
+            1.0
+        } else {
+            similarity(a, b)
+        }
+    };
+    fit.score = Some(sureness(
+        close,
+        files.len(),
+        alike(title, &chosen.release.title),
+        artist.map(|artist| alike(artist, &chosen.artist)),
+    ));
+    let id = chosen.release.id;
     others.extend(found);
     // A search leaves out details, such as the date.
     match provider.release(&id).await {
