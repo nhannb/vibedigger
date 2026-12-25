@@ -1,22 +1,52 @@
 # vibedigger
 
-vibedigger is a self-hosted music library manager. It reads your music folder, compares it with what
-each artist has released, and downloads the songs that you are missing through
-[slskd](https://github.com/slskd/slskd) (Soulseek) or torrents. It checks each downloaded file before
-adding it to your library. It is designed for small, low-cost home servers.
+vibedigger is a small, self-hosted app that completes your music library. It shows which songs you are
+missing from each artist, downloads them through [slskd](https://github.com/slskd/slskd) (Soulseek) or
+torrents, checks each file, and adds it to your music folder. It works alongside the media server that
+you already use, such as Plex, Jellyfin, or Navidrome.
+
+![The Albums page, which shows the covers of the albums in the library](docs/images/albums.png)
+
+<details>
+<summary>More screenshots</summary>
 
 | | |
 | :---: | :---: |
-| ![The Artist page screen](docs/images/artist.png) | ![The Album page screen](docs/images/album.png) |
-| Artist page | Album page |
-| ![The Discover screen](docs/images/discover.png) | ![The Add music screen](docs/images/search.png) |
-| Discover | Add music |
-| ![The Import your files screen](docs/images/import.png) | ![The Downloads screen](docs/images/downloads.png) |
-| Import your files | Downloads |
-| ![The Tidy up screen](docs/images/tidy.png) | ![The Settings screen](docs/images/settings.png) |
-| Tidy up | Settings |
+| ![The Artists screen](docs/images/artists.png) | ![The Artist page screen](docs/images/artist.png) |
+| Artists | Artist page |
+| ![The Album page screen](docs/images/album.png) | ![The Discover screen](docs/images/discover.png) |
+| Album page | Discover |
+| ![The Add music screen](docs/images/search.png) | ![The Import screen](docs/images/import.png) |
+| Add music | Import |
+| ![The Downloads screen](docs/images/downloads.png) | ![The Tidy up screen](docs/images/tidy.png) |
+| Downloads | Tidy up |
+| ![The Settings screen](docs/images/settings.png) |  |
+| Settings |  |
 
-Select an image to see it at full size. The artists, albums, and covers in the screenshots are fictional.
+Select an image to see it at full size.
+
+</details>
+
+The artists, albums, and covers in the screenshots are fictional.
+
+## Simple to run
+
+- **One container.** The web pages and the database are built in. You do not need a separate database
+  server.
+- **Web pages for daily use.** You search, download, import, and tidy up in a browser.
+- **No setup needed to look around.** Point it at a music folder and open the page. Add slskd or
+  torrents when you want downloads.
+- **Ordinary files.** Your library stays as folders of audio files with tags and covers.
+
+## Works with your media server
+
+vibedigger does not replace your media server. It writes files to your music folder, and your media
+server plays them.
+
+| Media server | How new songs appear |
+| --- | --- |
+| Plex | vibedigger tells Plex which folder changed. |
+| Jellyfin, Navidrome | The server should find the songs when it scans the same folder. This has not been tested. |
 
 ## Before you use vibedigger
 
@@ -46,7 +76,7 @@ slskd, or your media server. See the [benchmark](docs/development.md#memory-benc
 - Imports your own files, and lists proposed changes before it renames, retags, or removes anything.
 
 vibedigger does not play video, stream to mobile apps, manage playlists, or load plugins. The play
-button on an album page is for checking a song. Use a media server, such as Plex, to listen.
+button on an album page is for checking a song. Use a media server to listen.
 
 ## Quickstart
 
@@ -70,30 +100,27 @@ downloads.
 
 To set up downloads, follow [Install with Docker Compose](docs/user-guide.md#install-with-docker-compose).
 
-## Compare with SoulSync and beets
+## Compare with beets
 
-[SoulSync](https://github.com/Nezreka/SoulSync) and [beets](https://github.com/beetbox/beets) can do
-many things that vibedigger cannot, or cannot do as fully. The table lists those things. It is based on the README and plugin
-list of each project on 25 December 2026.
+[beets](https://github.com/beetbox/beets) is a mature and respected tool for organizing and tagging
+music. The two tools do different jobs. This table is based on the beets README and plugin list on
+25 December 2026.
 
-| Feature | vibedigger | SoulSync | beets |
-| --- | --- | --- | --- |
-| Long history of use with real libraries | No | Yes | Yes |
-| Uses Discogs for metadata | For imports only, with a token. Not tested with the real service. | Yes | Yes, with a plugin |
-| Writes genre and ReplayGain tags | Optional, for new songs. Artist genres and per-song gain only. | Yes | Yes, with plugins |
-| Converts audio files to other formats | No | When streaming | Yes, with a plugin |
-| Manages playlists | No | Yes | Yes, with plugins |
-| Notifies Jellyfin or Navidrome of new songs | No | Yes | Yes, with plugins |
-| Downloads from sources other than Soulseek and torrents | No | Yes | No, it does not download |
-| Has its own music player | No | Yes, with mobile apps | Basic web player plugin |
-| Manages films, TV, podcasts, or audiobooks | No | Yes | No |
-| Supports several user accounts | No | Yes | No |
-| Can be extended with plugins or scripts | No | Automation rules | Yes |
-| Ready to install on ARM processors | No | Yes | Yes |
+| Feature | vibedigger | beets |
+| --- | --- | --- |
+| How you use it | Web pages | Command line, with a configuration file |
+| Downloads missing songs | Yes | No. A plugin lists them. |
+| Long history of use with real libraries | No | Yes |
+| Uses Discogs for metadata | For imports only, with a token. Not tested with the real service. | Yes, with a plugin |
+| Writes genre and ReplayGain tags | Optional, for new songs. Artist genres and per-song gain only. | Yes, with plugins |
+| Converts audio files to other formats | No | Yes, with a plugin |
+| Manages playlists | No | Yes, with plugins |
+| Notifies Jellyfin or Navidrome of new songs | No | Yes, with plugins |
+| Can be extended with plugins or scripts | No | Yes |
+| Ready to install on ARM processors | No | Yes |
 
-- Use **SoulSync** if you want one application for all your media.
 - Use **beets** if accurate tags matter most to you and you are comfortable with a command line.
-- Use **vibedigger** if you mainly want to complete your albums on a server with limited resources.
+- Use **vibedigger** if you want to complete your albums from a web page, with little to configure.
 
 ## Documentation
 
