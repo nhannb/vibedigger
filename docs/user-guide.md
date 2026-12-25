@@ -231,8 +231,8 @@ By default, suggestions are based on your library. To base them on your listenin
 
 ## Themes
 
-Use the **Theme** menu to select Green (default, dark), NG+ (light or dark), or Paper (ink on
-off-white). The setting applies to the current browser.
+Use the **Theme** menu to select Dark (default), Light (ink on off-white), or NG+ (light or dark,
+following your system). The setting applies to the current browser.
 
 ## Dashboard API
 

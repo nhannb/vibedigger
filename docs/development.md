@@ -6,7 +6,8 @@ vibedigger is written in Rust (axum and SQLite). The web pages use Svelte 5 and 
 program, so the server does not need Node.
 
 Before you change the code, read [AGENTS.md](../AGENTS.md). It lists the required checks and code
-rules for both people and coding agents.
+rules for both people and coding agents. Before you change the web pages, also read
+[DESIGN.md](../DESIGN.md), which describes how they look and behave.
 
 ## How it works
 

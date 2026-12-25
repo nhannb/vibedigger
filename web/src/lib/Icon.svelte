@@ -13,6 +13,8 @@
     scan: "M5 9a7.500 7.500 0 1 1-.5 4M4 4v5h5",
     check: "M5 12.500 10 17.500 19.500 7",
     menu: "M4 7h16M4 12h16M4 17h16",
+    grid: "M4 4h6v6H4Zm10 0h6v6h-6ZM4 14h6v6H4Zm10 0h6v6h-6Z",
+    list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
   };
   export type IconName = keyof typeof paths;
 </script>

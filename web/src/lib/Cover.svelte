@@ -3,25 +3,25 @@
   interface Props {
     url: string | null;
     title: string;
-    /** From 0 to 1. */
-    share: number;
+    /** From 0 to 1. Without it the cover says nothing about what is here. */
+    share?: number;
   }
   let { url, title, share }: Props = $props();
 
   let failed = $state<string>();
 </script>
 
-<span class="cover" style:--share={share}>
+<span class={["cover", share === undefined && "plain"]} style:--share={share ?? 0}>
   {#if url && url !== failed}
     <img
-      class="grey"
+      class={share === undefined ? undefined : "grey"}
       src={url}
       alt=""
       loading="lazy"
       referrerpolicy="no-referrer"
       onerror={() => (failed = url)}
     />
-    {#if share > 0}
+    {#if share}
       <img class="owned" src={url} alt="" loading="lazy" referrerpolicy="no-referrer" />
     {/if}
   {:else}
@@ -52,6 +52,13 @@
   }
   .owned {
     clip-path: inset(calc(100% * (1 - var(--share))) 0 0 0);
+  }
+  /* A typeset sleeve in place of missing art */
+  .plain .blank {
+    display: flex;
+    align-items: flex-end;
+    background: var(--raised);
+    color: var(--text);
   }
   .blank {
     position: absolute;

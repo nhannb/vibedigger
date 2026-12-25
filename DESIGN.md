@@ -1,0 +1,84 @@
+# Design of the web pages
+
+The web pages present a music collection like a printed record catalog. The cover art supplies the
+color. The text must be clear enough to tell two similar releases apart. The design is called Record
+Index.
+
+## Principles
+
+1. Identify an artist or a release by its picture, title, and year.
+2. State in words how much of a release is in the library. Count songs that are confirmed on another
+   release, link to that release, and keep uncertain matches separate.
+3. Offer one main action on a page, at the smallest useful scope.
+4. Never state more than the data shows. A release with an unknown number of songs is not complete and
+   has no progress bar.
+
+## Themes
+
+The layout is the same in every theme. Only the colors change. The **Theme** menu has three themes,
+and each browser remembers its choice.
+
+| Theme | Appearance | Stored as |
+| --- | --- | --- |
+| Dark (default) | Black and charcoal with bright green | `green` |
+| Light | Ink on off-white with vermilion | `paper` |
+| NG+ | Cream or warm charcoal with ember orange, following the system | `ng` |
+
+The colors are CSS variables in `web/src/app.css`. Use the variables. Do not write a color into a
+page. The artist disc is the one exception, because it looks the same in every theme.
+
+| Variable | Use |
+| --- | --- |
+| `--paper`, `--sidebar`, `--surface`, `--raised` | Backgrounds: page, navigation, controls, hover |
+| `--text`, `--quiet` | Main and secondary text |
+| `--line`, `--line-strong` | Dividers and control borders |
+| `--accent-fill`, `--on-accent` | The main button and its label |
+| `--accent-text` | Links and highlighted words |
+| `--ok` | Confirmed ownership |
+| `--gap`, `--wash` | Missing songs, as amber text and row background |
+| `--danger` | Errors only |
+
+Missing songs are amber, not red. A library with many gaps must not look like a page of errors.
+
+## Type
+
+- Use the system sans-serif font for text.
+- Use the bundled JetBrains Mono for small labels, dates, durations, and counts in data rows.
+- Page titles are large, heavy, and tightly spaced. Small uppercase labels can head a page or a column.
+- Do not load fonts or other assets from another server.
+
+## Layout
+
+- Navigation is a rail on the left. Below 760 px it becomes a menu that closes with Escape and returns
+  focus to its button.
+- Above each page are its breadcrumbs and links to problems in the library.
+- A scan that runs or failed is shown above the page content, with its recovery action.
+- Controls on a phone are at least 44 px high.
+- Artwork is square with 5 px corners. Surfaces are flat. Rows have thin dividers.
+
+## Artwork
+
+- Show artists as round portraits and releases as square covers.
+- If an artist has no picture, show their initials on a grooved disc.
+- If a release has no cover, show its title on a plain sleeve.
+- Keep titles and links outside the image.
+- On an artist page, an album page, and Discover, a cover is gray where songs are missing. Color rises
+  with each song in the library. On the **Albums** page, covers are in full color, because the list does
+  not say whether a release is complete.
+- Use only artwork that the app has stored. A list must not request data for each card.
+- Load images lazily and send no referrer.
+
+## Artists and albums
+
+- Both pages open as a grid and can change to a table. Each page remembers its view.
+- A grid has five items per row on a wide screen and two on a phone.
+- An album card has two links: one to the album and one to its artist.
+- Search, page numbers, and the address of the page work the same in both views.
+
+## Behavior
+
+- Keep the labels of busy buttons and announce progress to screen readers.
+- Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
+- Show errors on the page, never only behind a closed section.
+- Show a progress bar only when the total size is known. Give its value in words as well.
+- The album page can play a song. There is no queue and no decorative motion.
