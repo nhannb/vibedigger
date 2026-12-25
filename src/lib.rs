@@ -4,6 +4,7 @@ pub mod contracts;
 pub mod db;
 pub mod jobs;
 pub mod library;
+pub mod preferences;
 pub mod providers;
 pub mod rules;
 pub mod web;

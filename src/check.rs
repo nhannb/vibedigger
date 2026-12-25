@@ -6,8 +6,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::config::Config;
-use crate::contracts::{ArtistRef, Outcome};
+use crate::contracts::{ArtistRef, Outcome, ProviderError};
 use crate::db::Db;
+use crate::library::measure;
 use crate::providers::Providers;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,9 +62,17 @@ pub fn run(config: &Config) -> Vec<Finding> {
     findings
 }
 
+/// Without ffmpeg no download can be checked, so none is made.
+pub async fn run_ffmpeg() -> Finding {
+    match measure::check().await {
+        Ok(()) => good("ffmpeg measures and fingerprints".into()),
+        Err(error) => bad(format!("ffmpeg: {error}")),
+    }
+}
+
 /// Asks each metadata provider about an artist that all of them know.
 pub async fn run_online(config: &Config) -> Vec<Finding> {
-    let providers = match Providers::new(&config.metadata) {
+    let providers = match Providers::new(config) {
         Ok(providers) => providers,
         Err(error) => return vec![bad(format!("metadata providers: {error}"))],
     };
@@ -94,6 +103,7 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
     };
     let similar = providers.similar.similar_to(&radiohead, 1).await;
     findings.push(optional(providers.similar.name(), similar));
+    findings.extend(own_services(&providers).await);
     if config.metadata.contact.is_none() {
         findings.push(Finding {
             verdict: Verdict::Warning,
@@ -103,6 +113,35 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
         });
     }
     findings
+}
+
+/// The services that the user sets up. One that is not set up is no fault.
+async fn own_services(providers: &Providers) -> Vec<Finding> {
+    let say = |name: &str, answer: Result<(), ProviderError>| match answer {
+        Ok(()) => good(format!("{name} answers")),
+        Err(error) => bad(format!("{name}: {error}")),
+    };
+    let without = |section: &str, loss: &str| Finding {
+        verdict: Verdict::Warning,
+        text: format!("[{section}] is not set, so {loss}"),
+    };
+    vec![
+        match &providers.sharing {
+            Some(service) => say(service.name(), service.check().await),
+            None => without("slskd", "nothing can be downloaded"),
+        },
+        match &providers.sounds {
+            Some(service) => say(service.name(), service.check().await),
+            None => without(
+                "acoustid",
+                "downloads are marked as unverified and no file is upgraded",
+            ),
+        },
+        match &providers.media_server {
+            Some(service) => say(service.name(), service.check().await),
+            None => without("media_server", "no media server hears of new files"),
+        },
+    ]
 }
 
 /// For what the app can do without.

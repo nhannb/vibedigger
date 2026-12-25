@@ -2,16 +2,27 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use vibedigger::contracts::{
     Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Discography,
-    FoundArtist, Outcome, Provider, ProviderError, Release, ReleaseSong, SimilarArtist,
-    SimilarArtists,
+    FileSharing, FoundArtist, Outcome, Pictures, Provider, ProviderError, RecordingRegistry,
+    Release, ReleaseSong, SimilarArtist, SimilarArtists, SoundRegistry, Transfer, TransferState,
 };
+use vibedigger::db::Db;
+use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob};
+use vibedigger::library::moves::Folders;
+use vibedigger::providers::Providers;
 use vibedigger::rules::discography::ReleaseKind;
+use vibedigger::rules::quality::Quality;
+use vibedigger::rules::search::Offer;
+use vibedigger::rules::verify::Recording;
+use vibedigger::web::App;
 
 /// Knows artists by id, and lists what they released.
 #[derive(Default)]
@@ -162,6 +173,7 @@ impl ArtistRegistry for Links {
         let record = self.0.get(mbid).map(|links| ArtistRecord {
             genres: vec!["downtempo".to_owned()],
             links: links.clone(),
+            aliases: Vec::new(),
         });
         Box::pin(async move { record.map_or(Outcome::Empty, Outcome::Results) })
     }
@@ -212,4 +224,299 @@ impl SimilarArtists for Reader {
         };
         Box::pin(async move { Outcome::Results(vec![zero_7]) })
     }
+}
+
+impl RecordingRegistry for Links {
+    fn other_titles<'a>(&'a self, _mbid: &'a str) -> Answer<'a, Outcome<Vec<String>>> {
+        Box::pin(async { Outcome::Empty })
+    }
+}
+
+/// One small PNG for every address.
+pub struct Painter;
+
+pub const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n not much of a picture";
+
+impl Provider for Painter {
+    fn id(&self) -> &'static str {
+        "painter"
+    }
+
+    fn name(&self) -> &'static str {
+        "painter"
+    }
+}
+
+impl Pictures for Painter {
+    fn picture<'a>(&'a self, _url: &'a str) -> Answer<'a, Outcome<Vec<u8>>> {
+        Box::pin(async { Outcome::Results(PICTURE.to_vec()) })
+    }
+}
+
+/// Nobody to ask, for tests that fill in what they need.
+pub fn no_providers() -> Providers {
+    Providers {
+        discographies: Vec::new(),
+        registry: Arc::new(Links::default()),
+        biographers: Vec::new(),
+        similar: Arc::new(Reader::default()),
+        recordings: Arc::new(Links::default()),
+        pictures: Arc::new(Painter),
+        sharing: None,
+        sounds: None,
+        media_server: None,
+    }
+}
+
+/// The app over a test's folder, without its background work.
+pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
+    let folders = Folders {
+        music: root.join("music"),
+        downloads: root.join("downloads"),
+    };
+    let notices = NoticeJob::new(db.clone(), None);
+    let patience = Patience::default();
+    let downloads = DownloadJob::new(db.clone(), folders, providers.clone(), notices, patience);
+    App {
+        db: db.clone(),
+        scan: ScanJob::new(db.clone(), root.join("music")),
+        discography: DiscographyJob::new(db.clone(), providers),
+        downloads,
+    }
+}
+
+/// People who share files, and a downloads folder where these arrive.
+pub struct Peers {
+    pub downloads: PathBuf,
+    /// Each offer with the file that is behind it.
+    pub shared: Mutex<Vec<(Offer, PathBuf)>>,
+    /// Every file that was asked for, in order.
+    pub asked: Mutex<Vec<String>>,
+    pub searches: Mutex<Vec<String>>,
+    pub transfers: Mutex<Vec<(String, String, Transfer)>>,
+    /// Transfers stay half done while this is true.
+    pub is_slow: AtomicBool,
+    pub is_down: AtomicBool,
+}
+
+impl Peers {
+    pub fn new(downloads: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            downloads: downloads.to_owned(),
+            shared: Mutex::default(),
+            asked: Mutex::default(),
+            searches: Mutex::default(),
+            transfers: Mutex::default(),
+            is_slow: AtomicBool::new(false),
+            is_down: AtomicBool::new(false),
+        })
+    }
+
+    pub fn share(&self, user: &str, path: &str, file: &Path) {
+        let ending = path.rsplit('.').next().unwrap();
+        let offer = Offer {
+            user: user.to_owned(),
+            path: path.to_owned(),
+            size: fs::metadata(file).unwrap().len(),
+            quality: Quality {
+                format: ending.to_owned(),
+                bitrate: (ending == "mp3").then_some(320),
+                sample_rate: None,
+                bit_depth: None,
+            },
+            seconds: None,
+            is_locked: false,
+            has_free_slot: true,
+            queue: self.shared.lock().unwrap().len() as u64,
+            speed: 1,
+        };
+        let mut shared = self.shared.lock().unwrap();
+        shared.push((offer, file.to_owned()));
+    }
+
+    fn deliver(&self, path: &str) {
+        let shared = self.shared.lock().unwrap();
+        let (_, file) = shared.iter().find(|(o, _)| o.path == path).unwrap();
+        let mut parts = path.rsplit('\\');
+        let (name, folder) = (parts.next().unwrap(), parts.next().unwrap());
+        fs::create_dir_all(self.downloads.join(folder)).unwrap();
+        fs::copy(file, self.downloads.join(folder).join(name)).unwrap();
+    }
+
+    fn reach(&self) -> Result<(), ProviderError> {
+        if self.is_down.load(Ordering::Relaxed) {
+            Err(ProviderError::Unreachable("connection refused".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Provider for Peers {
+    fn id(&self) -> &'static str {
+        "peers"
+    }
+
+    fn name(&self) -> &'static str {
+        "peers"
+    }
+}
+
+impl FileSharing for Peers {
+    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
+        Box::pin(async { self.reach() })
+    }
+
+    fn search<'a>(&'a self, _id: &'a str, text: &'a str) -> Answer<'a, Outcome<Vec<Offer>>> {
+        Box::pin(async move {
+            if let Err(error) = self.reach() {
+                return Outcome::AccessError(error);
+            }
+            self.searches.lock().unwrap().push(text.to_owned());
+            let shared = self.shared.lock().unwrap();
+            Outcome::list(Ok(Some(shared.iter().map(|(o, _)| o.clone()).collect())))
+        })
+    }
+
+    fn drop_search<'a>(&'a self, _id: &'a str) -> Answer<'a, Result<(), ProviderError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn request<'a>(
+        &'a self,
+        user: &'a str,
+        path: &'a str,
+        _size: u64,
+    ) -> Answer<'a, Result<Option<String>, ProviderError>> {
+        Box::pin(async move {
+            self.reach()?;
+            self.asked.lock().unwrap().push(path.to_owned());
+            let mut transfers = self.transfers.lock().unwrap();
+            let id = format!("t{}", self.asked.lock().unwrap().len());
+            let transfer = Transfer {
+                id: id.clone(),
+                state: TransferState::Waiting(Some(1)),
+                done: 0,
+            };
+            transfers.push((user.to_owned(), path.to_owned(), transfer));
+            Ok(Some(id))
+        })
+    }
+
+    fn find_transfer<'a>(
+        &'a self,
+        user: &'a str,
+        path: &'a str,
+        _since: i64,
+    ) -> Answer<'a, Outcome<Transfer>> {
+        Box::pin(async move {
+            if let Err(error) = self.reach() {
+                return Outcome::AccessError(error);
+            }
+            let transfers = self.transfers.lock().unwrap();
+            let found = transfers.iter().find(|(u, p, _)| u == user && p == path);
+            found.map_or(Outcome::Empty, |(.., t)| Outcome::Results(t.clone()))
+        })
+    }
+
+    fn transfer<'a>(&'a self, _user: &'a str, id: &'a str) -> Answer<'a, Outcome<Transfer>> {
+        Box::pin(async move {
+            if let Err(error) = self.reach() {
+                return Outcome::AccessError(error);
+            }
+            let mut transfers = self.transfers.lock().unwrap();
+            let Some((_, path, transfer)) = transfers.iter_mut().find(|(.., t)| t.id == id) else {
+                return Outcome::Empty;
+            };
+            if self.is_slow.load(Ordering::Relaxed) {
+                transfer.state = TransferState::Running;
+                transfer.done = 100;
+            } else if transfer.state != TransferState::Finished {
+                self.deliver(path);
+                transfer.state = TransferState::Finished;
+            }
+            Outcome::Results(transfer.clone())
+        })
+    }
+
+    fn drop_transfer<'a>(
+        &'a self,
+        _user: &'a str,
+        id: &'a str,
+    ) -> Answer<'a, Result<(), ProviderError>> {
+        Box::pin(async move {
+            self.reach()?;
+            self.transfers.lock().unwrap().retain(|(.., t)| t.id != id);
+            Ok(())
+        })
+    }
+}
+
+/// Hears the same recordings in every file.
+#[derive(Default)]
+pub struct Ears(pub Mutex<Vec<Recording>>);
+
+impl Ears {
+    pub fn hear(&self, artist: &str, title: &str) {
+        *self.0.lock().unwrap() = vec![Recording {
+            id: "a".into(),
+            title: title.into(),
+            artist: artist.into(),
+            score: Some(0.98),
+            ..Recording::default()
+        }];
+    }
+}
+
+impl Provider for Ears {
+    fn id(&self) -> &'static str {
+        "ears"
+    }
+
+    fn name(&self) -> &'static str {
+        "ears"
+    }
+}
+
+impl SoundRegistry for Ears {
+    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn identify<'a>(
+        &'a self,
+        fingerprint: &'a str,
+        _seconds: u32,
+    ) -> Answer<'a, Outcome<Vec<Recording>>> {
+        assert!(fingerprint.len() > 10, "{fingerprint}");
+        let heard = self.0.lock().unwrap().clone();
+        Box::pin(async move { Outcome::list(Ok(Some(heard))) })
+    }
+}
+
+/// Ten seconds of noise, made by ffmpeg with these arguments.
+pub fn noise(folder: &Path, name: &str, args: &[&str]) -> PathBuf {
+    let file = folder.join(name);
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg("anoisesrc=d=10:c=white:r=44100:a=0.3:seed=7")
+        .args(args)
+        .arg(&file)
+        .status();
+    assert!(made.expect("the tests need ffmpeg").success());
+    file
+}
+
+/// The same noise through a lossy format and back into a lossless one.
+pub fn fake_flac(folder: &Path) -> PathBuf {
+    // White noise is harsher than music, so the encoder needs help with the cut.
+    let cut = "firequalizer=gain='if(lt(f,15800),0,-120)':delay=0.05";
+    let mp3 = noise(folder, "low.mp3", &["-af", cut, "-b:a", "128k"]);
+    let file = folder.join("fake.flac");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .args([&mp3, &file])
+        .status();
+    assert!(made.unwrap().success());
+    file
 }

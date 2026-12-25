@@ -13,12 +13,14 @@ use serde::Serialize;
 
 use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
-use crate::jobs::{DiscographyJob, ScanJob};
+use crate::jobs::{DiscographyJob, DownloadJob, Refused, ScanJob};
 use crate::{APP_NAME, APP_VERSION};
 
 mod album;
 mod artist;
+mod downloads;
 mod library;
+mod preferences;
 
 #[derive(RustEmbed)]
 #[folder = "web/dist/"]
@@ -31,6 +33,7 @@ pub struct App {
     pub db: Db,
     pub scan: Arc<ScanJob>,
     pub discography: Arc<DiscographyJob>,
+    pub downloads: Arc<DownloadJob>,
 }
 
 pub fn router(app: App) -> Router {
@@ -56,6 +59,27 @@ pub fn router(app: App) -> Router {
         .route("/api/albums/{id}/songs", post(album::read_songs))
         .route("/api/albums/{id}/target", put(album::lock_edition))
         .route("/api/albums/{id}/target", delete(album::unlock_edition))
+        .route("/api/albums/{id}/complete", post(downloads::complete_album))
+        .route("/api/tracks/{id}/search", post(downloads::search))
+        .route("/api/tracks/{id}/want", post(downloads::want))
+        .route("/api/downloads", get(downloads::list))
+        .route("/api/downloads/{id}", get(downloads::one))
+        .route("/api/downloads/{id}", delete(downloads::cancel))
+        .route("/api/downloads/{id}/pick", post(downloads::pick))
+        .route("/api/quarantine", get(downloads::quarantined))
+        .route(
+            "/api/quarantine/{id}",
+            delete(downloads::delete_quarantined),
+        )
+        .route(
+            "/api/quarantine/{id}/import",
+            post(downloads::import_anyway),
+        )
+        .route("/api/recycled", get(downloads::recycled))
+        .route("/api/recycled/{id}", delete(downloads::delete_recycled))
+        .route("/api/recycled/{id}/restore", post(downloads::restore))
+        .route("/api/preferences", get(preferences::read))
+        .route("/api/preferences", put(preferences::save))
         .route("/api/files", get(library::problem_files))
         .route("/api/scan", post(library::start_scan))
         .fallback(page_file)
@@ -67,6 +91,18 @@ enum Failure {
     NotFound,
     Database(DbError),
     Provider(ProviderError),
+    /// It cannot be done now. The text says why.
+    Refused(String),
+}
+
+impl From<Refused> for Failure {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::NotFound => Self::NotFound,
+            Refused::Database(error) => Self::Database(error),
+            refused => Self::Refused(refused.to_string()),
+        }
+    }
 }
 
 impl From<DbError> for Failure {
@@ -78,6 +114,7 @@ impl From<DbError> for Failure {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
+            Self::Refused(reason) => (StatusCode::CONFLICT, reason).into_response(),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found").into_response(),
             Self::Provider(error) => (StatusCode::BAD_GATEWAY, error.to_string()).into_response(),
             Self::Database(error) => {

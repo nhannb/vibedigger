@@ -4,13 +4,15 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** milestone 2 of 8. It indexes a music folder and shows what each artist released, next to
-what you have. It never changes, moves or deletes a music file yet.
+**Status:** milestone 5 of 8. It indexes a music folder, shows what each artist released next to what
+you have, and gets the missing songs. It changes or replaces a file you have only if you turn upgrades
+on.
 
 ## Run it
 
 The pages are written in Svelte. Build them once, and again after changing them. Node is needed
-only for this.
+only for this. Downloads need `ffmpeg` with chromaprint, as in Debian's package. The Docker image has
+it.
 
 ```sh
 npm --prefix web ci && npm --prefix web run build
@@ -56,6 +58,36 @@ you have on any edition counts. On the album's page you can pick another edition
 
 If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
 the right artist.
+
+## Downloads
+
+Set `slskd.url` and `slskd.api_key`, and an album's page offers to get one missing song or all of
+them. **Find** shows the files that people share, the best first, and why the others do not fit.
+"Get the missing songs" picks the best one by itself and goes on to the next file when one fails. If
+there is none, it looks again after a day, then two, then four, up to 90.
+
+A song goes to one place: the most complete edition of its album. A song that you have on another
+release counts as owned and is not fetched again.
+
+Every finished file is checked before it goes into the library:
+
+1. ffmpeg decodes it all, and its length must fit.
+2. A FLAC made from an MP3 is recognised by the sound that is missing above 16 kHz.
+3. AcoustID says which song it is, if `[acoustid]` is set. Get an app key and a user key on
+   [acoustid.org](https://acoustid.org). A wrong song is refused. If AcoustID does not know the
+   sound, the file is imported and marked as unverified.
+
+A refused file goes to the **Quarantine**, where you can import it anyway. Then the file gets its
+tags, cover and name, and Plex is told which folder changed. An import never waits for Plex.
+
+**Settings** has the order of qualities and a switch for upgrades. An upgrade replaces a file only if
+the new one is measurably better and AcoustID proves that it is the same song. The old file goes to
+the **Recycle bin**.
+
+The app keeps its own files in `.vibedigger` in the downloads folder. In slskd it touches only the
+searches and transfers that it started.
+
+## Themes
 
 The pages are dark with green by default. The **Theme** menu switches this browser to NG+, the look of
 ngplus1.com, in light or dark.

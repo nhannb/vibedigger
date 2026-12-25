@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, RETRY_AFTER};
-use reqwest::{Client, StatusCode};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
+use reqwest::{Client, Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -17,6 +17,8 @@ const ATTEMPTS: u32 = 3;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// The largest real answers are well under 1 MB.
 const LARGEST_BODY: usize = 8 * 1024 * 1024;
+/// A longer error text is a web page, and not for people.
+const LONGEST_REASON: usize = 300;
 
 /// `contact` is a web address or email for the services to complain to.
 pub fn client(contact: Option<&str>) -> anyhow::Result<Client> {
@@ -35,6 +37,8 @@ pub fn client(contact: Option<&str>) -> anyhow::Result<Client> {
 pub enum Trouble {
     NotFound,
     Busy,
+    /// The key or token is wrong.
+    Refused,
     Other,
 }
 
@@ -55,6 +59,8 @@ pub struct Service {
     client: Client,
     url: String,
     manners: Manners,
+    /// Sent with every request, such as a key.
+    headers: HeaderMap,
     pace: Mutex<Pace>,
 }
 
@@ -83,8 +89,19 @@ impl Service {
                 next: Instant::now(),
                 gap: manners.gap,
             }),
+            headers: HeaderMap::new(),
             manners,
         }
+    }
+
+    /// Sends a key or token with every request. One that cannot be sent is
+    /// left out, and the service then refuses the requests.
+    pub fn with_header(mut self, name: &'static str, secret: &str) -> Self {
+        if let Ok(mut value) = HeaderValue::from_str(secret) {
+            value.set_sensitive(true);
+            self.headers.insert(HeaderName::from_static(name), value);
+        }
+        self
     }
 
     /// `None` means that the service has no such thing.
@@ -93,10 +110,24 @@ impl Service {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<Option<T>, ProviderError> {
+        self.send(Method::GET, path, query, None).await
+    }
+
+    /// Any other request. An empty answer reads as `null`.
+    ///
+    /// A POST is only repeated when the service was too busy to look at it.
+    /// After any other failure it may have been carried out.
+    pub async fn send<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Option<T>, ProviderError> {
         let mut attempt = 1;
         loop {
             self.wait_for_turn().await;
-            let (error, wait) = match self.ask(path, query).await {
+            let (error, wait) = match self.ask(&method, path, query, body).await {
                 Ok(answer) => {
                     // Back to the agreed pace, little by little.
                     let mut pace = self.pace.lock().await;
@@ -104,6 +135,11 @@ impl Service {
                     return Ok(answer);
                 }
                 Err(Failed::ForGood(error)) => return Err(error),
+                Err(Failed::Now(error, _))
+                    if method == Method::POST && error != ProviderError::RateLimited =>
+                {
+                    return Err(error);
+                }
                 Err(Failed::Now(error, wait)) => (error, wait),
             };
             tracing::warn!(url = self.url, path, %error, attempt, "request failed");
@@ -138,10 +174,21 @@ impl Service {
 
     async fn ask<T: DeserializeOwned>(
         &self,
+        method: &Method,
         path: &str,
         query: &[(&str, &str)],
+        body: Option<&Value>,
     ) -> Result<Option<T>, Failed> {
-        let request = self.client.get(format!("{}{path}", self.url)).query(query);
+        let mut request = self
+            .client
+            .request(method.clone(), format!("{}{path}", self.url))
+            .headers(self.headers.clone())
+            .query(query);
+        if let Some(body) = body {
+            request = request
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.to_string());
+        }
         let unreachable = |error: reqwest::Error| {
             // The address holds nothing secret, but it makes a long message.
             Failed::Now(
@@ -164,11 +211,6 @@ impl Service {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 return Err(Failed::ForGood(ProviderError::Unauthorized));
             }
-            status if status.is_server_error() => {
-                let error = ProviderError::BadResponse(status.to_string());
-                return Err(Failed::Now(error, None));
-            }
-            status if !status.is_success() => return Err(bad(status.to_string())),
             _ => {}
         }
         let mut body = Vec::new();
@@ -178,12 +220,27 @@ impl Service {
             }
             body.extend_from_slice(&part);
         }
-        let value: Value =
-            serde_json::from_slice(&body).map_err(|_| bad("the answer is not JSON".into()))?;
+        let value: Option<Value> = if body.is_empty() {
+            Some(Value::Null)
+        } else {
+            serde_json::from_slice(&body).ok()
+        };
+        // Some services explain a refusal in the same way as other trouble.
+        let is_explained = |value: &Value| value.get("error").is_some_and(|e| !e.is_null());
+        if !status.is_success() && !value.as_ref().is_some_and(is_explained) {
+            let error = ProviderError::BadResponse(with_reason(status, &body, value.as_ref()));
+            return Err(if status.is_server_error() {
+                Failed::Now(error, None)
+            } else {
+                Failed::ForGood(error)
+            });
+        }
+        let value = value.ok_or_else(|| bad("the answer is not JSON".into()))?;
         if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
             return match (self.manners.trouble)(error) {
                 Trouble::NotFound => Ok(None),
                 Trouble::Busy => Err(Failed::Now(ProviderError::RateLimited, None)),
+                Trouble::Refused => Err(Failed::ForGood(ProviderError::Unauthorized)),
                 Trouble::Other => Err(bad(error.to_string())),
             };
         }
@@ -191,6 +248,55 @@ impl Service {
             .map(Some)
             .map_err(|error| bad(error.to_string()))
     }
+}
+
+/// The status, and the text that came with it if a person can read it.
+fn with_reason(status: StatusCode, body: &[u8], value: Option<&Value>) -> String {
+    let text = match value {
+        Some(Value::String(text)) => text,
+        Some(_) => "",
+        None => std::str::from_utf8(body).unwrap_or_default().trim(),
+    };
+    if text.is_empty() || text.len() > LONGEST_REASON || text.starts_with('<') {
+        status.to_string()
+    } else {
+        format!("{status}: {text}")
+    }
+}
+
+/// Fetches a file from an address that a provider gave. `None` if it is gone.
+pub async fn download(client: &Client, url: &str) -> Result<Option<Vec<u8>>, ProviderError> {
+    let unreachable =
+        |error: reqwest::Error| ProviderError::Unreachable(innermost(&error.without_url()));
+    let mut answer = client.get(url).send().await.map_err(unreachable)?;
+    let status = answer.status();
+    if matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(ProviderError::BadResponse(status.to_string()));
+    }
+    let mut body = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(unreachable)? {
+        if body.len() + part.len() > LARGEST_BODY {
+            return Err(ProviderError::BadResponse("the file is too long".into()));
+        }
+        body.extend_from_slice(&part);
+    }
+    Ok(Some(body))
+}
+
+/// One part of a path, with everything escaped that could end it.
+pub fn path_part(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            escaped.push(char::from(byte));
+        } else {
+            escaped.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    escaped
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {

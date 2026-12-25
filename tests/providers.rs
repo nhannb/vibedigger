@@ -5,16 +5,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vibedigger::contracts::{
-    ArtistRef, ArtistRegistry, Biographer, Discography, Outcome, ProviderError, SimilarArtists,
+    ArtistRef, ArtistRegistry, Biographer, Discography, FileSharing, LibraryPath, MediaServer,
+    Outcome, PathMapping, ProviderError, SimilarArtists, SoundRegistry, TransferState,
 };
+use vibedigger::providers::acoustid::AcoustId;
 use vibedigger::providers::audiodb::AudioDb;
 use vibedigger::providers::deezer::Deezer;
 use vibedigger::providers::itunes::Itunes;
 use vibedigger::providers::listenbrainz::ListenBrainz;
 use vibedigger::providers::musicbrainz::MusicBrainz;
+use vibedigger::providers::plex::Plex;
+use vibedigger::providers::slskd::Slskd;
 use vibedigger::providers::wikipedia::Wikipedia;
 use vibedigger::rules::discography::ReleaseKind;
-use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{
+    body_json, body_partial_json, header, method, path, query_param, query_param_is_missing,
+};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const AIR: &str = "cb67438a-7f50-4f2b-a6f1-2bb2729fd538";
@@ -352,4 +358,224 @@ async fn similar_artists_are_scored_against_the_best() {
     let similar = results(listenbrainz.similar_to(&air, 10).await);
     let similar: Vec<_> = similar.iter().map(|a| (a.name.as_str(), a.score)).collect();
     assert_eq!(similar, [("Röyksopp", 1.0), ("Zero 7", 0.25)]);
+}
+
+fn slskd(server: &MockServer) -> Slskd {
+    let slskd = Slskd::new(client(), &server.uri(), "the key");
+    slskd.with_poll(Duration::from_millis(5))
+}
+
+#[tokio::test]
+async fn slskd_searches_and_cleans_up() {
+    let server = MockServer::start().await;
+    let search = "/api/v0/searches/s-1";
+    Mock::given(method("POST"))
+        .and(path("/api/v0/searches"))
+        .and(header("x-api-key", "the key"))
+        .and(body_partial_json(
+            json!({"id": "s-1", "searchText": "Air Sexy Boy"}),
+        ))
+        .respond_with(ResponseTemplate::new(429))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v0/searches"))
+        .respond_with(ok(json!({"id": "s-1", "isComplete": false})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(search))
+        .respond_with(ok(json!({"id": "s-1", "isComplete": false})))
+        .up_to_n_times(2)
+        .mount(&server)
+        .await;
+    answer(
+        &server,
+        search,
+        json!({"isComplete": true, "responseCount": 1}),
+    )
+    .await;
+    let person = json!([{
+        "username": "ann", "hasFreeUploadSlot": true, "queueLength": 0, "uploadSpeed": 9,
+        "files": [{"filename": r"a\Air\Sexy Boy.FLAC", "size": 5, "length": 298,
+                   "bitDepth": 16, "sampleRate": 44100, "extension": "", "isLocked": false}],
+        "lockedFiles": [{"filename": r"a\Air\Sexy Boy.mp3", "size": 4, "bitRate": 320}]
+    }]);
+    answer(&server, &format!("{search}/responses"), person).await;
+    Mock::given(method("DELETE"))
+        .and(path(search))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let offers = results(slskd(&server).search("s-1", "Air Sexy Boy").await);
+    assert_eq!(offers.len(), 2);
+    assert_eq!(offers[0].quality.format, "flac");
+    assert_eq!((offers[0].seconds, offers[0].is_locked), (Some(298), false));
+    assert!(offers[1].is_locked);
+}
+
+#[tokio::test]
+async fn slskd_asks_once_for_a_file_and_follows_it() {
+    let server = MockServer::start().await;
+    // A name with what would end a path.
+    let at = "/api/v0/transfers/downloads/a%2Fb%20%3F";
+    let row = |state: &str, requested: &str| {
+        json!({"id": "t-1", "filename": r"x\y.flac", "state": state, "bytesTransferred": 3,
+               "placeInQueue": 4, "requestedAt": requested, "exception": null})
+    };
+    Mock::given(method("POST"))
+        .and(path(at))
+        .and(body_json(json!([{"filename": r"x\y.flac", "size": 7}])))
+        .respond_with(ok(
+            json!({"enqueued": [row("Queued, Remotely", "")], "failed": []}),
+        ))
+        .mount(&server)
+        .await;
+    let old = row("Completed, Succeeded", "2026-01-01T00:00:00Z");
+    let listed = json!({"username": "a/b ?", "directories": [{"directory": "x", "files": [old]}]});
+    answer(&server, at, listed).await;
+    let slskd = slskd(&server);
+    let id = slskd.request("a/b ?", r"x\y.flac", 7).await.unwrap();
+    assert_eq!(id.as_deref(), Some("t-1"));
+    // One that ended before counts only if it was asked for since.
+    let new_year = 1_767_225_600;
+    let find = |since| slskd.find_transfer("a/b ?", r"x\y.flac", since);
+    assert_eq!(find(new_year + 1).await, Outcome::Empty);
+    assert_eq!(results(find(new_year).await).state, TransferState::Finished);
+    for (state, expected) in [
+        ("Queued, Remotely", TransferState::Waiting(Some(4))),
+        ("InProgress", TransferState::Running),
+        (
+            "Completed, Rejected",
+            TransferState::Failed("Completed, Rejected".into()),
+        ),
+    ] {
+        Mock::given(path(format!("{at}/t-1")))
+            .respond_with(ok(row(state, "")))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            results(slskd.transfer("a/b ?", "t-1").await).state,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_request_for_a_file_is_not_repeated_after_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500).set_body_json("User ann appears to be offline"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let answer = slskd(&server).request("ann", "x.flac", 7).await;
+    let Err(ProviderError::BadResponse(text)) = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(text.ends_with("User ann appears to be offline"), "{text}");
+}
+
+#[tokio::test]
+async fn acoustid_names_the_recordings_and_tells_a_wrong_key() {
+    let server = MockServer::start().await;
+    Mock::given(path("/lookup"))
+        .and(header("acoustid-user-key", "user"))
+        .and(query_param("client", "app"))
+        .and(query_param("duration", "298"))
+        .respond_with(ok(json!({"status": "ok", "results": [
+            {"id": "x", "score": 0.97, "recordings": [
+                {"id": "r-1", "title": "One More Time", "duration": 320.0, "artists": [
+                    {"id": "a", "name": "Daft Punk", "joinphrase": " feat. "},
+                    {"id": "b", "name": "Romanthony"}]},
+                {"id": "r-2"}]},
+            {"id": "y", "score": 0.4}
+        ]})))
+        .mount(&server)
+        .await;
+    let acoustid = AcoustId::new(client(), &server.uri(), "app", "user");
+    let found = results(acoustid.identify("AQAD", 298).await);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].artist, "Daft Punk feat. Romanthony");
+    assert_eq!(found[0].score, Some(0.97));
+
+    server.reset().await;
+    let refused = |code: u32| {
+        let error = json!({"code": code, "message": "no"});
+        ResponseTemplate::new(400).set_body_json(json!({"status": "error", "error": error}))
+    };
+    for (code, expected) in [
+        (4, Err(ProviderError::Unauthorized)),
+        (21, Err(ProviderError::Unauthorized)),
+    ] {
+        Mock::given(path("/lookup"))
+            .respond_with(refused(code))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        assert_eq!(acoustid.check().await, expected);
+    }
+}
+
+#[tokio::test]
+async fn plex_looks_only_at_the_folders_that_changed() {
+    let server = MockServer::start().await;
+    let sections = json!({"MediaContainer": {"Directory": [
+        {"key": "1", "type": "movie", "Location": [{"id": 1, "path": "/music"}]},
+        {"key": "2", "type": "artist", "Location": [{"id": 2, "path": "/music"}]}]}});
+    Mock::given(path("/library/sections"))
+        .and(header("x-plex-token", "t"))
+        .respond_with(ok(sections))
+        .mount(&server)
+        .await;
+    Mock::given(path("/library/sections/2/refresh"))
+        .and(query_param("path", "/music/Air/1998 - Moon Safari"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let music = |theirs: &str| PathMapping {
+        ours: "/data/music".into(),
+        theirs: theirs.into(),
+    };
+    let plex = Plex::new(client(), &server.uri(), "t", music("/music"));
+    let folder = [LibraryPath::new("Air/1998 - Moon Safari").unwrap()];
+    plex.folders_changed(&folder).await.unwrap();
+
+    let lost = Plex::new(client(), &server.uri(), "t", music("/elsewhere"));
+    let error = lost.check().await.unwrap_err().to_string();
+    assert!(error.contains("media_server.music_path"), "{error}");
+}
+
+#[tokio::test]
+async fn plex_scans_everything_if_it_takes_no_folder_but_not_too_often() {
+    let server = MockServer::start().await;
+    let sections = json!({"MediaContainer": {"Directory": [
+        {"key": "2", "type": "artist", "Location": [{"path": "/music"}]}]}});
+    answer(&server, "/library/sections", sections).await;
+    let refresh = "/library/sections/2/refresh";
+    Mock::given(path(refresh))
+        .and(query_param_is_missing("path"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path(refresh))
+        .respond_with(ResponseTemplate::new(400))
+        .mount(&server)
+        .await;
+    let music = PathMapping {
+        ours: "/music".into(),
+        theirs: "/music".into(),
+    };
+    let plex = Plex::new(client(), &server.uri(), "t", music);
+    let folder = [LibraryPath::new("Air").unwrap()];
+    plex.folders_changed(&folder).await.unwrap();
+    // The folders stay on the list until the next scan is allowed.
+    let again = plex.folders_changed(&folder).await;
+    assert_eq!(again, Err(ProviderError::RateLimited));
 }

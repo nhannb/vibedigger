@@ -291,8 +291,15 @@ impl DiscographyJob {
                 }
                 tx.execute(
                     "UPDATE artist SET releases_source = ?2, image_url = ?3,
-                         genres = coalesce(?4, genres) WHERE id = ?1",
-                    params![id, source, image_url, catalogue::list_text(&record.genres)],
+                         genres = coalesce(?4, genres), aliases = coalesce(?5, aliases)
+                     WHERE id = ?1",
+                    params![
+                        id,
+                        source,
+                        image_url,
+                        catalogue::list_text(&record.genres),
+                        catalogue::list_text(&record.aliases)
+                    ],
                 )
             })
             .await?;

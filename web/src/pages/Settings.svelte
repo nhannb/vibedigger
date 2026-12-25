@@ -1,0 +1,175 @@
+<!-- What the user can choose. Addresses and keys are in the settings file. -->
+<script lang="ts">
+  import { get, send, type Library, type Preferences } from "../lib/api.ts";
+
+  let { library }: { library: Library | undefined } = $props();
+
+  let preferences = $state<Preferences>();
+  let message = $state("");
+
+  $effect(() => {
+    get<Preferences>("preferences")
+      .then((answer) => (preferences = answer))
+      .catch((reason: Error) => (message = reason.message));
+  });
+
+  async function save(event: Event) {
+    event.preventDefault();
+    try {
+      await send("PUT", "preferences", preferences);
+      message = "Saved.";
+    } catch (reason) {
+      message = (reason as Error).message;
+    }
+  }
+
+  /** Swaps a quality with its neighbour. The line stays below the same number of them. */
+  function move(place: number, by: number) {
+    if (!preferences) return;
+    const [one] = preferences.targets.splice(place, 1);
+    preferences.targets.splice(place + by, 0, one);
+  }
+  function remove(place: number) {
+    if (!preferences) return;
+    preferences.targets.splice(place, 1);
+    if (preferences.good_enough >= place && preferences.good_enough > 0) {
+      preferences.good_enough -= 1;
+    }
+  }
+
+  const tasks = {
+    rename: "Rename files after the template",
+    retag: "Correct tags",
+    duplicates: "Recycle surplus copies of a song",
+    merge: "Move songs to the edition that is being completed",
+  };
+</script>
+
+<h1>Settings</h1>
+{#if preferences}
+  <form onsubmit={save}>
+    <h2>Quality</h2>
+    <p class="quiet">
+      The best comes first. Formats that are not on the list are not downloaded. Files that are at
+      least “good enough” are never replaced.
+    </p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Quality</th><th>Good enough</th><th></th></tr></thead>
+        <tbody>
+          {#each preferences.targets as target, place (target.label)}
+            <tr>
+              <td>{target.label}</td>
+              <td>
+                <input
+                  type="radio"
+                  name="good-enough"
+                  aria-label="{target.label} is good enough"
+                  value={place}
+                  bind:group={preferences.good_enough}
+                />
+              </td>
+              <td class="actions">
+                <button
+                  type="button"
+                  aria-label="Move {target.label} up"
+                  disabled={place === 0}
+                  onclick={() => move(place, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move {target.label} down"
+                  disabled={place === preferences.targets.length - 1}
+                  onclick={() => move(place, 1)}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  disabled={preferences.targets.length === 1}
+                  onclick={() => remove(place)}
+                >
+                  Remove
+                </button>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.upgrade} />
+        Look for better files of songs that are not good enough yet
+      </label>
+    </p>
+    {#if library && !library.can_identify}
+      <p class="quiet">
+        This does nothing until slskd and AcoustID are set up: a file is only replaced when its
+        sound proves that the new one is the same song.
+      </p>
+    {:else}
+      <p class="quiet">
+        The old file goes to the recycle bin. Plex may treat a file of another format as a new song,
+        which would lose its rating and play count.
+      </p>
+    {/if}
+
+    <h2>File names</h2>
+    <p>
+      <label>
+        Template
+        <input type="text" bind:value={preferences.template} spellcheck="false" />
+      </label>
+    </p>
+    <p class="quiet">
+      You can use {"{artist}"}, {"{album}"}, {"{year}"}, {"{disc}"}, {"{track}"} and {"{title}"}.
+      New downloads get this name. For files that you have, open “Tidy up”.
+    </p>
+
+    <h2>Without asking</h2>
+    <p class="quiet">
+      These run on their own after each scan. While they are off, “Tidy up” shows what they would
+      do.
+    </p>
+    {#each Object.entries(tasks) as [task, text] (task)}
+      <p>
+        <label>
+          <input type="checkbox" bind:checked={preferences.automatic[task as keyof typeof tasks]} />
+          {text}
+        </label>
+      </p>
+    {/each}
+    <p>
+      <button type="submit">Save</button>
+      <span role="status">{message}</span>
+    </p>
+  </form>
+{:else if message}
+  <p role="alert">{message}</p>
+{/if}
+
+<style>
+  h2 {
+    font-size: 1.1rem;
+    margin: 2rem 0 0.5rem;
+  }
+  form p {
+    margin: 0.6rem 0;
+  }
+  .scroll {
+    max-width: 40rem;
+  }
+  input[type="text"] {
+    width: min(34rem, 100%);
+    box-sizing: border-box;
+    display: block;
+    margin-top: 0.35rem;
+  }
+  .actions {
+    text-align: right;
+    white-space: nowrap;
+  }
+</style>

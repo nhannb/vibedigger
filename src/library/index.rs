@@ -21,13 +21,24 @@ pub fn store_file(
     file: &ReadFile,
     now: i64,
 ) -> rusqlite::Result<Option<i64>> {
-    let (info, tags, error) = match &file.content {
-        Ok((info, tags)) => (Some(info), Some(tags), None),
-        Err(error) => (None, None, Some(error)),
+    let (artist, track) = match &file.content {
+        Ok((_, tags)) => find_or_add_track(tx, tags, &file.path)?.unzip(),
+        Err(_) => (None, None),
     };
-    let (artist, track) = match tags {
-        Some(tags) => find_or_add_track(tx, tags, &file.path)?.unzip(),
-        None => (None, None),
+    store_file_as(tx, file, track, now)?;
+    Ok(artist)
+}
+
+/// Adds or updates a file of a known track, whatever its tags say.
+pub fn store_file_as(
+    tx: &Transaction<'_>,
+    file: &ReadFile,
+    track: Option<i64>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let (info, error) = match &file.content {
+        Ok((info, _)) => (Some(info), None),
+        Err(error) => (None, Some(error)),
     };
     tx.prepare_cached(
         "INSERT INTO file (path, size, mtime_ns, track_id, format, bitrate, sample_rate, bit_depth,
@@ -35,10 +46,15 @@ pub fn store_file(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (path) DO UPDATE SET
              size = excluded.size, mtime_ns = excluded.mtime_ns, track_id = excluded.track_id,
+             -- A download can be imported while a scan runs, which then finds it too.
+             verify_state = CASE WHEN size = excluded.size AND mtime_ns = excluded.mtime_ns
+                 THEN verify_state ELSE 'unchecked' END,
+             verify_reason = CASE WHEN size = excluded.size AND mtime_ns = excluded.mtime_ns
+                 THEN verify_reason END,
              format = excluded.format, bitrate = excluded.bitrate,
              sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
              duration_ms = excluded.duration_ms, read_error = excluded.read_error,
-             verify_state = 'unchecked', verify_reason = NULL, missing_since = NULL",
+             missing_since = NULL",
     )?
     .execute(params![
         file.path.as_str(),
@@ -53,7 +69,7 @@ pub fn store_file(
         error,
         now,
     ])?;
-    Ok(artist)
+    Ok(())
 }
 
 /// Removes tracks, albums and artists that a retag or a delete left without

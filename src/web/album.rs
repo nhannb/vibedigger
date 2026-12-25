@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::library::{ALBUM, AlbumRow, album_row};
 use super::{App, Failure};
 use crate::library::catalogue;
-use crate::rules::songs::{Same, Track, same_song};
+use crate::library::home::{self, Elsewhere};
 
 #[derive(Serialize)]
 pub struct AlbumPage {
@@ -56,14 +56,6 @@ struct Song {
     elsewhere: Option<Elsewhere>,
 }
 
-#[derive(Serialize, Clone)]
-struct Elsewhere {
-    album_id: i64,
-    album: String,
-    /// It may be another recording. The user has to decide.
-    unsure: bool,
-}
-
 pub async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<AlbumPage>, Failure> {
     let providers = app.discography.providers().discographies.clone();
     let name = move |source: &str| {
@@ -99,7 +91,10 @@ pub async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Al
         });
         let editions = editions.collect();
         let mut songs = songs(c, id)?;
-        find_elsewhere(c, &album, &mut songs)?;
+        let mut elsewhere = home::elsewhere(c, id)?;
+        for song in &mut songs {
+            song.elsewhere = elsewhere.remove(&song.track_id);
+        }
         Ok(Some(AlbumPage {
             album,
             cover_url,
@@ -137,74 +132,6 @@ fn songs(c: &Connection, album: i64) -> rusqlite::Result<Vec<Song>> {
         })
     })?
     .collect()
-}
-
-/// Looks for the songs without a file among the artist's other files.
-fn find_elsewhere(c: &Connection, album: &AlbumRow, songs: &mut [Song]) -> rusqlite::Result<()> {
-    struct Owned {
-        song: Option<i64>,
-        title: String,
-        artist: String,
-        duration_ms: Option<u64>,
-        place: Elsewhere,
-    }
-    if songs.iter().all(|song| song.path.is_some()) {
-        return Ok(());
-    }
-    let owned: Vec<Owned> = c
-        .prepare_cached(
-            "SELECT DISTINCT song_id, track.title, artist_credit, file.duration_ms, album.id,
-                    album.title
-             FROM album JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
-             WHERE artist_id = ?1 AND album.id != ?2 AND missing_since IS NULL
-             ORDER BY album.id",
-        )?
-        .query_map([album.artist_id, album.id], |row| {
-            let duration_ms: Option<i64> = row.get(3)?;
-            Ok(Owned {
-                song: row.get(0)?,
-                title: row.get(1)?,
-                artist: row.get(2)?,
-                duration_ms: duration_ms.and_then(|ms| u64::try_from(ms).ok()),
-                place: Elsewhere {
-                    album_id: row.get(4)?,
-                    album: row.get(5)?,
-                    unsure: false,
-                },
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut song_of = c.prepare_cached("SELECT song_id FROM track WHERE id = ?1")?;
-    for song in songs.iter_mut().filter(|song| song.path.is_none()) {
-        let group: Option<i64> = song_of.query_row([song.track_id], |row| row.get(0))?;
-        let same = owned
-            .iter()
-            .find(|other| group.is_some() && other.song == group);
-        song.elsewhere = same.map(|other| other.place.clone()).or_else(|| {
-            let this = Track {
-                title: &song.title,
-                artist: &song.artist,
-                duration_ms: song.duration_ms.and_then(|ms| u64::try_from(ms).ok()),
-                recording_mbid: None,
-                isrc: None,
-            };
-            let unclear = owned.iter().find(|other| {
-                let other = Track {
-                    title: &other.title,
-                    artist: &other.artist,
-                    duration_ms: other.duration_ms,
-                    recording_mbid: None,
-                    isrc: None,
-                };
-                same_song(&this, &other) == Same::Unclear
-            });
-            unclear.map(|other| Elsewhere {
-                unsure: true,
-                ..other.place.clone()
-            })
-        });
-    }
-    Ok(())
 }
 
 /// Reads the provider's list of songs, if that was not done yet.

@@ -3,35 +3,19 @@
 
 mod common;
 
-use std::sync::Arc;
-
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use vibedigger::db::Db;
-use vibedigger::jobs::{DiscographyJob, ScanJob};
-use vibedigger::providers::Providers;
-use vibedigger::web::{App, router};
+use vibedigger::web::router;
 
 async fn app(sql: &'static str) -> (tempfile::TempDir, Db, Router) {
     let folder = tempfile::tempdir().unwrap();
     let db = Db::open(&folder.path().join("test.db")).unwrap();
     db.write(move |t| t.execute_batch(sql)).await.unwrap();
-    let scan = ScanJob::new(db.clone(), folder.path().join("music"));
-    let providers = Providers {
-        discographies: Vec::new(),
-        registry: Arc::new(common::Links::default()),
-        biographers: Vec::new(),
-        similar: Arc::new(common::Reader::default()),
-    };
-    let discography = DiscographyJob::new(db.clone(), providers);
-    let app = App {
-        db: db.clone(),
-        scan,
-        discography,
-    };
+    let app = common::app(&db, folder.path(), common::no_providers());
     (folder, db, router(app))
 }
 

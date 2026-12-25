@@ -16,7 +16,7 @@ COPY --from=pages /web/dist web/dist
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/vibedigger /usr/local/bin/
 COPY LICENSE NOTICE /usr/share/doc/vibedigger/

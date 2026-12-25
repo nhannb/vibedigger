@@ -31,6 +31,12 @@
     {count(library.files, "file")}.
   {/if}
   {#if library}
+    {#if library.downloading > 0}
+      <a href="#/downloads">{number(library.downloading)} downloading</a>{" "}
+    {/if}
+    {#if library.quarantined > 0}
+      <a href="#/downloads/quarantine">{number(library.quarantined)} in quarantine</a>{" "}
+    {/if}
     {#each problems.filter((problem) => library[problem] > 0) as problem (problem)}
       <a href="#/files/{problem}">{number(library[problem])} {problem}</a>{" "}
     {/each}
