@@ -393,6 +393,9 @@ export interface Preferences {
   template: string;
   lyrics: boolean;
   links: boolean;
+  seed_ratio: number | null;
+  seed_hours: number | null;
+  whole_albums: boolean;
   automatic: Record<Task, boolean>;
 }
 

@@ -12,7 +12,7 @@ use crate::rules::quality::{
 const KEY: &str = "preferences";
 const MOST_TARGETS: usize = 30;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     /// The wanted qualities, the best first.
@@ -29,6 +29,14 @@ pub struct Preferences {
     /// Link files of a torrent into the library where that is possible, and
     /// copy only those that need other tags.
     pub links: bool,
+    /// A torrent goes once it has sent this many times what it received.
+    /// Without it, the ratio removes none.
+    pub seed_ratio: Option<f64>,
+    /// A torrent goes this many hours after its last wanted song arrived.
+    /// Without it, time removes none.
+    pub seed_hours: Option<u32>,
+    /// Download every file of a torrent, not only the wanted songs.
+    pub whole_albums: bool,
     /// The library tasks that run on their own after each scan.
     pub automatic: Automatic,
 }
@@ -58,6 +66,9 @@ impl Default for Preferences {
             template: naming::DEFAULT.into(),
             lyrics: true,
             links: true,
+            seed_ratio: Some(1.0),
+            seed_hours: Some(72),
+            whole_albums: false,
             automatic: Automatic::default(),
         }
     }
@@ -89,6 +100,12 @@ impl Preferences {
         }
         if self.targets.len() > MOST_TARGETS || self.good_enough >= self.targets.len() {
             return Some("The list of qualities is not valid.".into());
+        }
+        if self
+            .seed_ratio
+            .is_some_and(|ratio| !ratio.is_finite() || ratio < 0.0)
+        {
+            return Some("The ratio cannot be below zero.".into());
         }
         naming::problem(&self.template)
     }
