@@ -5,7 +5,7 @@
 //! the same checks as any other download. The torrent keeps its files until it
 //! has shared enough, so a file is linked or copied and never moved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,13 +20,14 @@ use crate::contracts::{
     LibraryPath, Outcome, ProviderError, TorrentFile, TorrentOffer, TorrentSource, TorrentState,
 };
 use crate::db::{Db, DbError};
+use crate::library::home;
 use crate::library::moves::{self, Folders, holding};
 use crate::library::scan::unix_now;
 use crate::library::tags;
 use crate::preferences::Preferences;
 use crate::providers::Torrents;
 use crate::rules::search::Wish;
-use crate::rules::torrents::{choose, find_song, query};
+use crate::rules::torrents::{JudgedTorrent, choose, find_song, judge, query};
 
 /// Torrents tried for one song.
 const TRIES: i64 = 3;
@@ -34,6 +35,8 @@ const TRIES: i64 = 3;
 const FORGET: i64 = 30 * 24 * 60 * 60;
 /// The songs of an album come one after the other, and need one search.
 const REMEMBER: Duration = Duration::from_secs(10 * 60);
+/// How long the user has to pick from what was shown.
+const SHOWN: Duration = Duration::from_secs(60 * 60);
 /// Without open torrents there is nothing to look at.
 const IDLE: Duration = Duration::from_secs(60 * 60);
 
@@ -80,9 +83,33 @@ pub struct TorrentJob {
     /// What was found for each album. Held while one is chosen, so that an
     /// album's songs find the same one.
     choosing: Mutex<HashMap<i64, Found>>,
+    /// What the user was shown for each album, to pick from.
+    listed: Mutex<HashMap<i64, Found>>,
     added: Notify,
     /// Wakes the downloads when a file is there, or a torrent was of no use.
     downloads: Arc<Notify>,
+}
+
+/// What a pick did.
+pub struct Picked {
+    /// The songs that now wait for the torrent.
+    pub songs: usize,
+    /// Songs that are on their way already, and were left as they are.
+    pub busy: usize,
+}
+
+/// Why a torrent cannot be shown or picked.
+#[derive(Debug)]
+pub enum NotPicked {
+    NotFound,
+    Because(String),
+    Database(DbError),
+}
+
+impl From<DbError> for NotPicked {
+    fn from(error: DbError) -> Self {
+        Self::Database(error)
+    }
 }
 
 /// When it was found, and the offers.
@@ -178,6 +205,56 @@ fn wait_for(tx: &Transaction<'_>, download: i64, torrent: i64, now: i64) -> rusq
     Ok(true)
 }
 
+/// Lets the song wait for the torrent that the user picked. False if it is on
+/// its way already, and is left as it is.
+fn take_over(
+    tx: &Transaction<'_>,
+    download: i64,
+    torrent: i64,
+    active: &HashSet<i64>,
+) -> rusqlite::Result<bool> {
+    let (state, uses_torrents): (String, bool) = tx.query_row(
+        "SELECT state, uses_torrents FROM download WHERE id = ?1",
+        [download],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let is_free = match state.as_str() {
+        // A worker may have just started on it.
+        "queued" => !active.contains(&download),
+        "searching" | "transferring" => uses_torrents,
+        _ => false,
+    };
+    if !is_free {
+        return Ok(false);
+    }
+    let is_there: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM torrent_song
+             WHERE download_id = ?1 AND torrent_id = ?2 AND state = 'waiting')",
+        [download, torrent],
+        |row| row.get(0),
+    )?;
+    if is_there && state == "transferring" {
+        tx.execute(
+            "UPDATE download SET is_picked = 1 WHERE id = ?1",
+            [download],
+        )?;
+        return Ok(true);
+    }
+    tx.execute(
+        "DELETE FROM torrent_song WHERE download_id = ?1 AND torrent_id = ?2",
+        [download, torrent],
+    )?;
+    tx.execute(
+        "UPDATE torrent_song SET state = 'failed' WHERE download_id = ?1",
+        [download],
+    )?;
+    tx.execute(
+        "UPDATE download SET state = 'searching', uses_torrents = 1, is_picked = 1 WHERE id = ?1",
+        [download],
+    )?;
+    wait_for(tx, download, torrent, unix_now())
+}
+
 /// Sends a song back to look for another torrent.
 fn give_back(tx: &Transaction<'_>, download: i64, torrent: i64, why: &str) -> rusqlite::Result<()> {
     tx.execute(
@@ -206,6 +283,7 @@ impl TorrentJob {
             torrents,
             patience,
             choosing: Mutex::default(),
+            listed: Mutex::default(),
             added: Notify::new(),
             downloads,
         })
@@ -227,6 +305,131 @@ impl TorrentJob {
             };
             let _ = timeout(wait, self.added.notified()).await;
         }
+    }
+
+    /// Every torrent that a search for the album finds, for the user to pick.
+    pub async fn browse(&self, album: i64) -> Result<Vec<JudgedTorrent>, NotPicked> {
+        let read = self.db.read(move |c| {
+            let names = c
+                .query_row(
+                    "SELECT artist.name, album.title FROM album
+                     JOIN artist ON artist.id = artist_id WHERE album.id = ?1",
+                    [album],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            Ok((names, Preferences::load(c)?.targets))
+        });
+        let (Some((artist, title)), targets) = read.await? else {
+            return Err(NotPicked::NotFound);
+        };
+        let search = &self.torrents.search;
+        let offers = match search.search(&query(&artist, &title)).await {
+            Outcome::Results(offers) => offers,
+            Outcome::Empty => Vec::new(),
+            Outcome::AccessError(error) => {
+                return Err(NotPicked::Because(format!("{}: {error}", search.name())));
+            }
+        };
+        let mut listed = self.listed.lock().await;
+        listed.retain(|_, (at, _)| at.elapsed() < SHOWN);
+        listed.insert(album, (Instant::now(), offers.clone()));
+        Ok(judge(&artist, &title, offers, &targets))
+    }
+
+    /// Gets the album's missing songs from the torrent that the user picked.
+    /// `active` are the downloads that a worker has in hand.
+    pub async fn pick(
+        &self,
+        album: i64,
+        offer: &str,
+        active: HashSet<i64>,
+    ) -> Result<Picked, NotPicked> {
+        let offer = {
+            let listed = self.listed.lock().await;
+            let found = listed.get(&album);
+            found.and_then(|(_, offers)| offers.iter().find(|one| one.id == offer).cloned())
+        };
+        let Some(offer) = offer else {
+            return Err(NotPicked::Because("The list is old. Search again".into()));
+        };
+        // Held so that no song chooses a torrent meanwhile.
+        let _choosing = self.choosing.lock().await;
+        let id = offer.id.clone();
+        let open = self.db.read(move |c| {
+            c.query_row(
+                "SELECT id FROM torrent WHERE album_id = ?1 AND offer_id = ?2
+                     AND state IN ('adding', 'loading', 'running')",
+                params![album, id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+        });
+        let open = open.await?;
+        if let (None, Some(hash)) = (open, &offer.hash) {
+            let client = &self.torrents.client;
+            let name = client.name();
+            match client.knows(hash).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    let text = format!("{name} has this torrent already");
+                    return Err(NotPicked::Because(text));
+                }
+                Err(error) => return Err(NotPicked::Because(format!("{name}: {error}"))),
+            }
+        }
+        let write = self.db.write(move |tx| {
+            let songs = home::songs_to_complete(tx, album)?;
+            home::want(tx, &songs, unix_now())?;
+            let mut picked = Picked { songs: 0, busy: 0 };
+            let mut torrent = open;
+            for track in songs {
+                let Some((download, _)) =
+                    super::downloads::insert(tx, track, "missing", false, None)?
+                else {
+                    continue;
+                };
+                let id = match torrent {
+                    Some(id) => id,
+                    None => {
+                        let now = unix_now();
+                        let id = tx.query_row(
+                            "INSERT INTO torrent (album_id, label, offer_id, title, indexer, link,
+                                                  hash, state, changed_at, created_at)
+                             VALUES (?1, 'vibedigger-' || ?2 || '-' || ?3, ?4, ?5, ?6, ?7, ?8,
+                                     'adding', ?2, ?2)
+                             RETURNING id",
+                            params![
+                                album,
+                                now,
+                                download,
+                                offer.id,
+                                offer.title,
+                                offer.indexer,
+                                offer.link,
+                                offer.hash
+                            ],
+                            |row| row.get(0),
+                        )?;
+                        torrent = Some(id);
+                        id
+                    }
+                };
+                if take_over(tx, download, id, &active)? {
+                    picked.songs += 1;
+                } else {
+                    picked.busy += 1;
+                }
+            }
+            // Nothing needs it after all.
+            if open.is_none() && picked.songs == 0 {
+                tx.execute("DELETE FROM torrent WHERE id = ?1", [torrent])?;
+            }
+            Ok(picked)
+        });
+        let picked = write.await?;
+        self.added.notify_one();
+        Ok(picked)
     }
 
     /// Finds a torrent for a song, or one that is there already.

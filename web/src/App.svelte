@@ -209,6 +209,7 @@
             id={Number(route.argument)}
             {version}
             canDownload={library?.can_download ?? false}
+            hasTorrents={library?.has_torrents ?? false}
           />
         {/key}
       {:else if route.page === "files" && isProblem(route.argument)}

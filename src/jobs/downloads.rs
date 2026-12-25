@@ -19,7 +19,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 
 use super::notices::NoticeJob;
-use super::torrents::{Attached, TorrentJob, TorrentPatience};
+use super::torrents::{Attached, NotPicked, Picked, TorrentJob, TorrentPatience};
 use crate::contracts::{FileSharing, LibraryPath, Outcome, ProviderError, Transfer, TransferState};
 use crate::db::{Db, DbError};
 use crate::library::incoming::{self, Original};
@@ -32,6 +32,7 @@ use crate::providers::Providers;
 use crate::rules::quality::{Quality, is_lossless};
 use crate::rules::retry::{self, Attempt};
 use crate::rules::search::{Judged, Wish, queries, rank, wrong_length};
+use crate::rules::torrents::JudgedTorrent;
 use crate::rules::verify::{Verdict, Wanted, judge};
 use crate::rules::{lossless, text};
 
@@ -115,6 +116,16 @@ pub enum Refused {
     Move(MoveError),
 }
 
+impl From<NotPicked> for Refused {
+    fn from(error: NotPicked) -> Self {
+        match error {
+            NotPicked::NotFound => Self::NotFound,
+            NotPicked::Because(text) => Self::Because(text),
+            NotPicked::Database(error) => Self::Database(error),
+        }
+    }
+}
+
 impl From<MoveError> for Refused {
     fn from(error: MoveError) -> Self {
         match error {
@@ -168,13 +179,14 @@ struct Row {
     existing: Option<i64>,
     original: Option<Original>,
     uses_torrents: bool,
+    error: Option<String>,
 }
 
 fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
     c.prepare_cached(
         "SELECT id, track_id, reason, state, is_picked, search_id, candidates, place, asked_at,
                 transfer_id, held_path, existing_file_id, import_path, import_size, import_mtime_ns,
-                uses_torrents
+                uses_torrents, error
          FROM download WHERE id = ?1",
     )?
     .query_row([id], |row| {
@@ -190,6 +202,7 @@ fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
         Ok(Row {
             original,
             uses_torrents: row.get(15)?,
+            error: row.get(16)?,
             id: row.get(0)?,
             track: row.get(1)?,
             reason: row.get(2)?,
@@ -273,7 +286,7 @@ pub fn best_file(
 
 /// Starts a download, unless the song has one that is running. Answers the
 /// download's id, and whether it is new.
-fn insert(
+pub(super) fn insert(
     tx: &Transaction<'_>,
     track: i64,
     reason: &str,
@@ -617,6 +630,34 @@ impl DownloadJob {
         let songs = songs.await?;
         self.take_wanted().await?;
         Ok(songs)
+    }
+
+    /// Whether there are torrents to pick from.
+    pub fn has_torrents(&self) -> bool {
+        self.torrents.is_some()
+    }
+
+    fn torrents(&self) -> Result<&TorrentJob, Refused> {
+        let text = "Torrents are not set up. Add Prowlarr and qBittorrent to the settings";
+        let torrents = self.torrents.as_deref();
+        torrents.ok_or_else(|| Refused::Because(text.into()))
+    }
+
+    /// Every torrent that a search for the album finds.
+    pub async fn torrents_for(&self, album: i64) -> Result<Vec<JudgedTorrent>, Refused> {
+        let torrents = self.torrents()?;
+        let target = self.db.read(move |c| home::target_of(c, album)).await?;
+        Ok(torrents.browse(target).await?)
+    }
+
+    /// Gets the album's missing songs from one of those.
+    pub async fn pick_torrent(&self, album: i64, offer: &str) -> Result<Picked, Refused> {
+        let torrents = self.torrents()?;
+        let target = self.db.read(move |c| home::target_of(c, album)).await?;
+        let active = self.lock().clone();
+        let picked = torrents.pick(target, offer, active).await?;
+        self.wake.notify_one();
+        Ok(picked)
     }
 
     /// Imports a file from the quarantine, on the user's word.
@@ -1136,6 +1177,13 @@ impl DownloadJob {
         let (Some(torrents), Some(track)) = (&self.torrents, row.track) else {
             return Err(Stop::Give("The song cannot be looked for".into()));
         };
+        // The user's torrent did not work out. It is not for us to take another.
+        if row.is_picked {
+            let why = row.error.clone();
+            return Err(Stop::Give(
+                why.unwrap_or_else(|| "The torrent you picked did not work".into()),
+            ));
+        }
         loop {
             match torrents.attach(row.id, track).await? {
                 Attached::Yes => return Ok(()),

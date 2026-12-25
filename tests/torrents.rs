@@ -725,3 +725,68 @@ async fn a_torrent_that_the_user_removes_is_given_up() {
     let error: String = world.ask("SELECT error FROM torrent WHERE id = 1").await;
     assert_eq!(error, "The torrent was removed in Swarm");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_is_shown_every_torrent_and_why_some_do_not_fit() {
+    let world = World::new().await;
+    let good = world.flac();
+    world
+        .swarm
+        .list("Air - Talkie Walkie [FLAC]", 9, &[(&good, SEXY_BOY)]);
+    world.swarm.list(FIRST, 5, &[(&good, SEXY_BOY)]);
+    let found = world.job.torrents_for(1).await.unwrap();
+    let shown: Vec<_> = found
+        .iter()
+        .map(|one| (one.offer.title.as_str(), one.refusal.is_some()))
+        .collect();
+    assert_eq!(
+        shown,
+        [(FIRST, false), ("Air - Talkie Walkie [FLAC]", true)]
+    );
+    // Looking changes nothing.
+    assert!(world.swarm.log().is_empty());
+    assert_eq!(world.ask::<i64>("SELECT count(*) FROM download").await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_picked_torrent_is_used_and_no_other_takes_its_place() {
+    let world = World::new().await;
+    let good = world.flac();
+    // The automatic choice would be the first, with more seeders.
+    world
+        .swarm
+        .list(FIRST, 9, &[(&good, SEXY_BOY), (&good, ALL_I_NEED)]);
+    world.swarm.list(SECOND, 1, &[(&good, SEXY_BOY)]);
+    world.job.torrents_for(1).await.unwrap();
+    let picked = world.job.pick_torrent(1, SECOND).await.unwrap();
+    assert_eq!((picked.songs, picked.busy), (3, 0));
+    world.until_over().await;
+    let added: Vec<String> = world.swarm.log();
+    let added: Vec<&String> = added
+        .iter()
+        .filter(|line| line.starts_with("add"))
+        .collect();
+    assert_eq!(added, [&format!("add {SECOND}")]);
+    let states = "SELECT group_concat(state) FROM (SELECT state FROM download ORDER BY track_id)";
+    assert_eq!(world.ask::<String>(states).await, "failed,done,failed");
+    // They are looked for again later.
+    assert_eq!(world.ask::<i64>("SELECT count(*) FROM wanted").await, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pick_needs_a_list_and_leaves_the_users_torrent_alone() {
+    let world = World::new().await;
+    let good = world.flac();
+    world.swarm.list(FIRST, 5, &[(&good, SEXY_BOY)]);
+    assert!(world.job.pick_torrent(1, FIRST).await.is_err());
+    world.job.torrents_for(1).await.unwrap();
+    world
+        .swarm
+        .others
+        .lock()
+        .unwrap()
+        .push(format!("hash of {FIRST}"));
+    let refused = world.job.pick_torrent(1, FIRST).await.err().unwrap();
+    assert_eq!(refused.to_string(), "Swarm has this torrent already");
+    assert_eq!(world.ask::<i64>("SELECT count(*) FROM download").await, 0);
+}

@@ -5,14 +5,16 @@
   import Find from "../lib/Find.svelte";
   import { count, kind, length, number, quality, year } from "../lib/format.ts";
   import Icon from "../lib/Icon.svelte";
+  import Torrents from "../lib/Torrents.svelte";
   import { trail } from "../lib/trail.svelte.ts";
 
   interface Props {
     id: number;
     version: number;
     canDownload: boolean;
+    hasTorrents: boolean;
   }
-  let { id, version, canDownload }: Props = $props();
+  let { id, version, canDownload, hasTorrents }: Props = $props();
 
   let album = $state.raw<AlbumDetail>();
   let error = $state("");
@@ -20,6 +22,8 @@
   /** The track that is being looked for. */
   let finding = $state<number>();
   let started = $state("");
+  /** The album whose torrents are shown. */
+  let browsing = $state<number>();
   /** The path of the file that another copy is being looked for. */
   let replacing = $state<string>();
   let deleted = $state.raw<{ title: string; recycled: number | null }>();
@@ -202,16 +206,28 @@
         </div>
         {#if started}
           <p role="status">{started} <a href="#/downloads">Show downloads</a></p>
-        {:else if canDownload && toGet > 0}
-          <p>
-            <button type="button" class="primary" onclick={complete}>
-              <Icon name="downloads" /> Get missing songs
-            </button>
+        {/if}
+        {#if canDownload && toGet > 0}
+          <p class="get">
+            {#if !started}
+              <button type="button" class="primary" onclick={complete}>
+                <Icon name="downloads" /> Get missing songs
+              </button>
+            {/if}
+            {#if hasTorrents}
+              <button type="button" onclick={() => (browsing = id)}>Find torrents</button>
+            {/if}
           </p>
         {/if}
       {/if}
     </div>
   </div>
+
+  {#if browsing === id}
+    {#key id}
+      <Torrents album={id} picked={load} close={() => (browsing = undefined)} />
+    {/key}
+  {/if}
 
   {#if album.editions.length > 1}
     <h2>Editions</h2>
@@ -436,6 +452,11 @@
   }
   .about h1 {
     margin: 0.5rem 0;
+  }
+  .get {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   .facts {
     color: var(--quiet);
