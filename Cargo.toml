@@ -11,6 +11,7 @@ anyhow = "1.0"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 caseless = "0.2.2"
 difflib = "0.4"
+lofty = "0.26"
 regex = "1.13"
 # rusqlite_migration 2.9 needs exactly this rusqlite.
 rusqlite = { version = "0.43", features = ["bundled"] }
