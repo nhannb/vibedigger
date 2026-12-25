@@ -323,39 +323,6 @@
     padding-top: 1.25rem;
     border-top: 1px solid var(--line);
   }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
-    gap: 1.5rem 1.1rem;
-    list-style: none;
-    padding: 0;
-  }
-  .cards li {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 17rem;
-    font-size: 0.85rem;
-    /* content-visibility clips at the edge, so leave room for the focus ring */
-    padding: 4px;
-    margin: -4px;
-  }
-  .cards a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .cards a:hover .title {
-    color: var(--accent-text);
-  }
-  .title {
-    display: block;
-    margin-top: 0.6rem;
-    font-size: 0.95rem;
-    font-weight: 600;
-    line-height: 1.3;
-    overflow-wrap: anywhere;
-  }
-  .cards p {
-    margin: 0.1rem 0 0;
-  }
   .meta {
     color: var(--quiet);
   }

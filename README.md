@@ -4,7 +4,7 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** milestone 6 of 8. It indexes a music folder, shows what each artist released next to what
+**Status:** milestone 7 of 8. It indexes a music folder, shows what each artist released next to what
 you have, gets the missing songs and tidies the files. It changes a file you have only when you say so
 on the page, or switch that task on in the settings.
 
@@ -100,6 +100,15 @@ ticked. A file that changed since the list was made is left alone.
 
 The settings page can let each task run on its own after every scan. The quarantine and the recycle
 bin are emptied of what is older than 30 days.
+
+## Discover
+
+The Discover page shows what followed artists released in the last three months, artists you may like,
+and who sounds like the ones you play most. Every suggestion names the artists that led to it. Artists
+you have or follow are left out. The list is made once a day.
+
+It starts from the songs in your library. To start from what you play, set `listening.provider` to
+`listenbrainz` and `listening.user` to your name there.
 
 ## Themes
 

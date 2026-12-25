@@ -7,6 +7,7 @@
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
   import Artists from "./pages/Artists.svelte";
+  import Discover from "./pages/Discover.svelte";
   import Downloads from "./pages/Downloads.svelte";
   import Files from "./pages/Files.svelte";
   import Settings from "./pages/Settings.svelte";
@@ -45,6 +46,7 @@
   const links = {
     artists: "Artists",
     albums: "Albums",
+    discover: "Discover",
     downloads: "Downloads",
     tidy: "Tidy up",
     settings: "Settings",
@@ -101,6 +103,8 @@
         {/key}
       {:else if route.page === "files" && isProblem(route.argument)}
         <Files problem={route.argument} {version} />
+      {:else if route.page === "discover"}
+        <Discover />
       {:else if route.page === "downloads"}
         <Downloads />
       {:else if route.page === "tidy"}
