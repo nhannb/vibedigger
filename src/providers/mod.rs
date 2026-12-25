@@ -11,7 +11,8 @@ use anyhow::Context;
 use crate::config::{Config, ListeningKind, MediaServerKind, Secret};
 use crate::contracts::{
     ArtistRegistry, Biographer, Discography, FileSharing, ListeningHistory, LyricsSource,
-    MediaServer, Pictures, RecordingRegistry, SimilarArtists, SoundRegistry,
+    MediaServer, Pictures, RecordingRegistry, SimilarArtists, SoundRegistry, TorrentClient,
+    TorrentSearch,
 };
 
 pub mod acoustid;
@@ -24,6 +25,8 @@ pub mod lrclib;
 pub mod musicbrainz;
 pub mod pictures;
 pub mod plex;
+pub mod prowlarr;
+pub mod qbittorrent;
 pub mod slskd;
 pub mod wikipedia;
 
@@ -36,8 +39,17 @@ use lrclib::Lrclib;
 use musicbrainz::MusicBrainz;
 use pictures::WebPictures;
 use plex::Plex;
+use prowlarr::Prowlarr;
+use qbittorrent::QBittorrent;
 use slskd::Slskd;
 use wikipedia::Wikipedia;
+
+/// Finds torrents, and downloads them. One is of no use without the other.
+#[derive(Clone)]
+pub struct Torrents {
+    pub search: Arc<dyn TorrentSearch>,
+    pub client: Arc<dyn TorrentClient>,
+}
 
 /// The providers in use.
 #[derive(Clone)]
@@ -53,8 +65,10 @@ pub struct Providers {
     pub pictures: Arc<dyn Pictures>,
     /// Asked in this order until one has the song.
     pub lyrics: Vec<Arc<dyn LyricsSource>>,
-    /// These three only exist when the user has set them up.
+    /// These four only exist when the user has set them up.
     pub sharing: Option<Arc<dyn FileSharing>>,
+    /// Asked for songs that nobody shares.
+    pub torrents: Option<Torrents>,
     pub sounds: Option<Arc<dyn SoundRegistry>>,
     pub media_server: Option<Arc<dyn MediaServer>>,
     /// Without one, the songs in the library say what the user likes.
@@ -89,6 +103,26 @@ impl Providers {
             let key = settings.api_key.expose();
             Arc::new(Slskd::new(client.clone(), &settings.url, key)) as Arc<dyn FileSharing>
         });
+        let torrents = match (&config.prowlarr, &config.qbittorrent) {
+            (Some(search), Some(client)) => {
+                let http = http::patient_client()?;
+                let key = search.api_key.expose();
+                let login = client.login()?;
+                let (category, folders) = (&client.category, client.mapping());
+                Some(Torrents {
+                    search: Arc::new(Prowlarr::new(http.clone(), &search.url, key)),
+                    client: Arc::new(QBittorrent::new(
+                        http,
+                        &client.url,
+                        login,
+                        category,
+                        folders,
+                    )),
+                })
+            }
+            (None, None) => None,
+            _ => anyhow::bail!("torrents need both [prowlarr] and [qbittorrent]"),
+        };
         let sounds = config.acoustid.as_ref().map(|keys| {
             let (app, user) = (keys.app_key.expose(), keys.user_key.expose());
             let service = AcoustId::new(client.clone(), acoustid::URL, app, user);
@@ -112,6 +146,7 @@ impl Providers {
             lyrics: vec![Arc::new(Lrclib::new(client.clone(), lrclib::URL))],
             pictures: Arc::new(WebPictures::new(client)),
             sharing,
+            torrents,
             sounds,
             media_server,
             history,

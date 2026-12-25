@@ -169,7 +169,8 @@ async fn a_scan_that_cannot_run_says_why_and_other_sites_cannot_start_one() {
     );
     for _ in 0..500 {
         let scan = json(&router, "/api/library").await["scan"].clone();
-        if scan["running"] == false {
+        // At first it has not even started.
+        if scan["running"] == false && !scan["last"].is_null() {
             let error = scan["last"]["error"].as_str().unwrap();
             assert!(error.starts_with("cannot open the music folder"), "{error}");
             return;

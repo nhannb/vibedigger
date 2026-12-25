@@ -147,10 +147,13 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
         Err(error) => bad(format!("{name}: {error}")),
     };
     let without = |section: &str, loss: &str| warning(format!("[{section}] is not set, so {loss}"));
-    vec![
+    let mut findings = vec![
         match &providers.sharing {
             Some(service) => say(service.name(), service.check().await),
-            None => without("slskd", "nothing can be downloaded"),
+            None => match &providers.torrents {
+                Some(_) => without("slskd", "songs come from torrents only"),
+                None => without("slskd", "nothing can be downloaded"),
+            },
         },
         match &providers.sounds {
             Some(service) => say(service.name(), service.check().await),
@@ -173,7 +176,30 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
             },
             None => good("suggestions start from the songs in your library".into()),
         },
-    ]
+    ];
+    // Nobody needs them, so it is silent without.
+    if let Some(torrents) = &providers.torrents {
+        let (search, client) = (&torrents.search, &torrents.client);
+        findings.push(say(search.name(), search.check().await));
+        findings.push(match client.check().await {
+            // The category's own folder comes with the first torrent.
+            Ok(path) if path.is_dir() || has_parent(&path) => {
+                good(format!("{} saves to {}", client.name(), path.display()))
+            }
+            Ok(path) => warning(format!(
+                "{} saves to {}, which is not there. Check qbittorrent.path and .local_path",
+                client.name(),
+                path.display()
+            )),
+            Err(error) => bad(format!("{}: {error}", client.name())),
+        });
+    }
+    findings
+}
+
+fn has_parent(path: &Path) -> bool {
+    let parent = path.parent().filter(|parent| parent.parent().is_some());
+    parent.is_some_and(Path::is_dir)
 }
 
 /// For what the app can do without.

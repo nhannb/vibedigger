@@ -83,7 +83,7 @@ pub fn queries(wish: &Wish) -> Vec<String> {
 }
 
 /// Without marks, which the search takes literally: "-word" leaves files out.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let words: String = text
         .chars()
         .filter(|c| !matches!(c, '\'' | '’' | '`'))
@@ -92,7 +92,7 @@ fn plain(text: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn main_artist(artist: &str) -> String {
+pub(super) fn main_artist(artist: &str) -> String {
     let names = credit::names(artist, None);
     names.into_iter().next().unwrap_or_else(|| artist.into())
 }
@@ -194,11 +194,11 @@ pub fn wrong_length(wanted: Option<u32>, found: Option<u32>) -> Option<String> {
 }
 
 /// The words, in order and whole: "Sia" is not in "Enthusiastic".
-fn holds(text: &str, words: &str) -> bool {
+pub(super) fn holds(text: &str, words: &str) -> bool {
     !words.is_empty() && format!(" {text} ").contains(&format!(" {words} "))
 }
 
-fn key(text: &str) -> String {
+pub(super) fn key(text: &str) -> String {
     let spaced = text.replace(['_', '(', ')', '[', ']'], " ");
     // "D'Angelo" is written "DAngelo" and "D Angelo" as well.
     normalize_title(&name_key(&spaced.replace(['\'', '’', '`'], "")))
@@ -258,7 +258,7 @@ fn without_number(text: &str) -> &str {
 }
 
 /// The version that the file or its folder names, if it is not the wanted one.
-fn other_version(wish: &Wish, name: &str, folders: &[&str]) -> Option<Version> {
+pub(super) fn other_version(wish: &Wish, name: &str, folders: &[&str]) -> Option<Version> {
     let wanted = [title_version(&wish.title), Version::of(&wish.album)];
     let folder = folders.last().copied().unwrap_or_default();
     [name, folder].into_iter().find_map(|text| {

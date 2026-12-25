@@ -1,10 +1,12 @@
-# slskd, vibedigger and Plex on one server.
+# slskd, vibedigger and Plex on one server, with Prowlarr and qBittorrent if you
+# want torrents.
 #
 # Everything is below one folder on one disk, so that a finished download moves
 # into the library at once:
 #
 #   /srv/data/downloads   slskd writes here, and vibedigger takes from here
 #   /srv/data/music       the library: vibedigger writes, Plex reads
+#   /srv/data/torrents    qBittorrent writes here. Only for torrents
 #   /srv/data/import      your own files, for the Import page. It is optional
 #
 # Put the secrets into a file named .env next to this one:
@@ -17,6 +19,18 @@
 #   VIBEDIGGER_ACOUSTID_APP_KEY=... from https://acoustid.org/my-applications
 #   VIBEDIGGER_ACOUSTID_USER_KEY=.. from https://acoustid.org/api-key
 #   VIBEDIGGER_MEDIA_SERVER_TOKEN=. your Plex token
+#
+# For torrents, add these too. Leave them out if you want none:
+#
+#   COMPOSE_PROFILES=torrents       starts Prowlarr and qBittorrent
+#   VIBEDIGGER_PROWLARR_URL=http://prowlarr:9696
+#   VIBEDIGGER_PROWLARR_API_KEY=... from Prowlarr, Settings > General
+#   VIBEDIGGER_QBITTORRENT_URL=http://qbittorrent:8080
+#   VIBEDIGGER_QBITTORRENT_USERNAME=admin
+#   VIBEDIGGER_QBITTORRENT_PASSWORD=...
+#
+# qBittorrent writes its first password to its log. Set one of your own there, and
+# /data/torrents as the default save path. In Prowlarr, add your torrent sites.
 #
 # Then: docker compose up -d && docker compose exec vibedigger vibedigger check
 services:
@@ -34,6 +48,15 @@ services:
       VIBEDIGGER_PASSWORD: ${VIBEDIGGER_PASSWORD:?set it in .env}
       VIBEDIGGER_SLSKD_URL: http://slskd:5030
       VIBEDIGGER_SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+      # Torrents are off while these are empty.
+      VIBEDIGGER_PROWLARR_URL: ${VIBEDIGGER_PROWLARR_URL:-}
+      VIBEDIGGER_PROWLARR_API_KEY: ${VIBEDIGGER_PROWLARR_API_KEY:-}
+      VIBEDIGGER_QBITTORRENT_URL: ${VIBEDIGGER_QBITTORRENT_URL:-}
+      VIBEDIGGER_QBITTORRENT_USERNAME: ${VIBEDIGGER_QBITTORRENT_USERNAME:-}
+      VIBEDIGGER_QBITTORRENT_PASSWORD: ${VIBEDIGGER_QBITTORRENT_PASSWORD:-}
+      # Only if qBittorrent sees the same folder under another name than this app.
+      # VIBEDIGGER_QBITTORRENT_PATH: /downloads
+      # VIBEDIGGER_QBITTORRENT_LOCAL_PATH: /data/torrents
       VIBEDIGGER_ACOUSTID_APP_KEY: ${VIBEDIGGER_ACOUSTID_APP_KEY:-}
       VIBEDIGGER_ACOUSTID_USER_KEY: ${VIBEDIGGER_ACOUSTID_USER_KEY:-}
       # Take these three out if you have no Plex.
@@ -62,6 +85,35 @@ services:
       SLSKD_DOWNLOADS_DIR: /data/downloads
       # Sharing your music is what makes others share with you.
       SLSKD_SHARED_DIR: /data/music
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    profiles: ["torrents"]
+    restart: unless-stopped
+    ports:
+      - "9696:9696"
+    volumes:
+      - ./prowlarr:/config
+    environment:
+      PUID: 1000
+      PGID: 1000
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    profiles: ["torrents"]
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "6881:6881"
+      - "6881:6881/udp"
+    volumes:
+      - ./qbittorrent:/config
+      # The same as for vibedigger, so that files can be linked.
+      - /srv/data:/data
+    environment:
+      # The same user as vibedigger, for the same reason.
+      PUID: 1000
+      PGID: 1000
 
   plex:
     image: plexinc/pms-docker:latest

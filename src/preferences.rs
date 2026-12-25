@@ -26,6 +26,9 @@ pub struct Preferences {
     pub template: String,
     /// Look for the lyrics of each song that is imported.
     pub lyrics: bool,
+    /// Link files of a torrent into the library where that is possible, and
+    /// copy only those that need other tags.
+    pub links: bool,
     /// The library tasks that run on their own after each scan.
     pub automatic: Automatic,
 }
@@ -54,6 +57,7 @@ impl Default for Preferences {
             upgrade: false,
             template: naming::DEFAULT.into(),
             lyrics: true,
+            links: true,
             automatic: Automatic::default(),
         }
     }

@@ -296,6 +296,7 @@ pub fn no_providers() -> Providers {
         pictures: Arc::new(Painter),
         lyrics: Vec::new(),
         sharing: None,
+        torrents: None,
         sounds: None,
         media_server: None,
         history: None,

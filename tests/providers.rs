@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use vibedigger::contracts::{
     ArtistRef, ArtistRegistry, Biographer, Discography, FileSharing, LibraryPath, ListeningHistory,
     Lyrics, LyricsSource, MediaServer, Outcome, PathMapping, Period, ProviderError, SimilarArtists,
-    Singing, SoundRegistry, TransferState,
+    Singing, SoundRegistry, TorrentClient, TorrentSearch, TorrentSource, TorrentState,
+    TransferState,
 };
 use vibedigger::providers::acoustid::AcoustId;
 use vibedigger::providers::audiodb::AudioDb;
@@ -17,6 +18,8 @@ use vibedigger::providers::listenbrainz::{ListenBrainz, Plays};
 use vibedigger::providers::lrclib::Lrclib;
 use vibedigger::providers::musicbrainz::MusicBrainz;
 use vibedigger::providers::plex::Plex;
+use vibedigger::providers::prowlarr::Prowlarr;
+use vibedigger::providers::qbittorrent::QBittorrent;
 use vibedigger::providers::slskd::Slskd;
 use vibedigger::providers::wikipedia::Wikipedia;
 use vibedigger::rules::discography::ReleaseKind;
@@ -743,4 +746,287 @@ async fn lyrics_from_lrclib() {
     broken.mount(&server).await;
     let answer = lrclib.lyrics(&song("Kelly")).await;
     assert!(matches!(answer, Outcome::AccessError(_)), "{answer:?}");
+}
+
+fn no_redirects() -> reqwest::Client {
+    let client = reqwest::Client::builder().no_proxy();
+    let client = client.redirect(reqwest::redirect::Policy::none());
+    client.build().unwrap()
+}
+
+#[tokio::test]
+async fn prowlarr_lists_torrents_without_its_key() {
+    let server = MockServer::start().await;
+    let link = |name: &str| format!("{}/1/download?apikey=SECRET&link={name}", server.uri());
+    let list = json!([
+        {"guid": "g1", "title": "Air - Moon Safari [FLAC]", "indexer": "site", "size": 300,
+         "seeders": 4, "protocol": "torrent", "infoHash": "ABC", "downloadUrl": link("one")},
+        {"guid": "g2", "title": "A magnet", "indexer": "site", "size": 300, "seeders": 4,
+         "protocol": "torrent", "magnetUrl": "magnet:?xt=urn:btih:1"},
+        {"guid": "g3", "title": "Usenet", "protocol": "usenet", "downloadUrl": link("two")},
+    ]);
+    Mock::given(path("/api/v1/search"))
+        .and(query_param("query", "Air Moon Safari"))
+        .and(query_param("categories", "3000"))
+        .and(header("x-api-key", "SECRET"))
+        .respond_with(ok(list))
+        .mount(&server)
+        .await;
+    answer(
+        &server,
+        "/api/v1/indexer",
+        json!([{"enable": true, "protocol": "usenet"}]),
+    )
+    .await;
+    let prowlarr = Prowlarr::new(no_redirects(), &server.uri(), "SECRET");
+    let found = results(prowlarr.search("Air Moon Safari").await);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].hash.as_deref(), Some("abc"));
+    assert_eq!(found[1].link, "magnet:?xt=urn:btih:1");
+    assert!(!format!("{found:?}").contains("SECRET"));
+    let check = prowlarr.check().await;
+    assert!(
+        matches!(check, Err(ProviderError::BadResponse(_))),
+        "{check:?}"
+    );
+
+    let one = &found[0].link;
+    let get = |to| {
+        Mock::given(path("/1/download"))
+            .respond_with(to)
+            .up_to_n_times(1)
+    };
+    let file = ResponseTemplate::new(200).set_body_bytes(b"d4:infode".as_slice());
+    get(file).mount(&server).await;
+    let source = results(prowlarr.fetch(one).await);
+    assert_eq!(source, TorrentSource::File(b"d4:infode".into()));
+    let redirect = ResponseTemplate::new(301).insert_header("location", "magnet:?xt=urn:btih:2");
+    get(redirect).mount(&server).await;
+    let source = results(prowlarr.fetch(one).await);
+    assert_eq!(
+        source,
+        TorrentSource::Magnet("magnet:?xt=urn:btih:2".into())
+    );
+    get(ResponseTemplate::new(200).set_body_string("<html>"))
+        .mount(&server)
+        .await;
+    assert!(matches!(
+        prowlarr.fetch(one).await,
+        Outcome::AccessError(ProviderError::BadResponse(_))
+    ));
+}
+
+#[tokio::test]
+async fn prowlarrs_key_goes_nowhere_else() {
+    let (server, site) = (MockServer::start().await, MockServer::start().await);
+    let file = ResponseTemplate::new(200).set_body_bytes(b"d4:infode".as_slice());
+    Mock::given(path("/file"))
+        .respond_with(file)
+        .mount(&site)
+        .await;
+    let away = ResponseTemplate::new(302).insert_header("location", format!("{}/file", site.uri()));
+    Mock::given(path("/1/download"))
+        .and(header("x-api-key", "SECRET"))
+        .respond_with(away)
+        .mount(&server)
+        .await;
+    let prowlarr = Prowlarr::new(no_redirects(), &server.uri(), "SECRET");
+    results(
+        prowlarr
+            .fetch(&format!("{}/1/download?link=x", server.uri()))
+            .await,
+    );
+    let asked = site.received_requests().await.unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(!asked[0].headers.contains_key("x-api-key"));
+}
+
+fn qbittorrent(server: &MockServer) -> QBittorrent {
+    let folders = PathMapping {
+        ours: "/srv/torrents".into(),
+        theirs: "/data".into(),
+    };
+    let login = Some(("admin", "p&ss"));
+    QBittorrent::new(no_redirects(), &server.uri(), login, "music", folders)
+}
+
+/// Lets nobody in without the cookie, and has a torrent of ours and another.
+async fn torrent_program() -> MockServer {
+    let server = MockServer::start().await;
+    let session = ResponseTemplate::new(200)
+        .insert_header("set-cookie", "SID=abc; HttpOnly; path=/")
+        .set_body_string("Ok.");
+    Mock::given(path("/api/v2/auth/login"))
+        .and(wiremock::matchers::body_string(
+            "username=admin&password=p%26ss",
+        ))
+        .respond_with(session)
+        .mount(&server)
+        .await;
+    let torrents = json!([
+        {"hash": "theirs", "tags": "v-10, films", "state": "uploading", "save_path": "/data/x"},
+        {"hash": "ours", "tags": "v-1", "state": "stoppedDL", "ratio": 1.5,
+         "save_path": "/data/music", "download_path": "/data/part"},
+    ]);
+    Mock::given(path("/api/v2/torrents/info"))
+        .and(header("cookie", "SID=abc"))
+        .respond_with(ok(torrents))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn denied(server: &MockServer) {
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(200)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn qbittorrent_logs_in_and_sees_only_our_torrent() {
+    let server = torrent_program().await;
+    denied(&server).await;
+    let client = qbittorrent(&server);
+    let found = results(client.find("v-1").await);
+    assert_eq!(found.state, TorrentState::Stopped);
+    assert!(found.has_shared);
+    let folders = ["/srv/torrents/music", "/srv/torrents/part"];
+    assert_eq!(found.folders, folders.map(std::path::PathBuf::from));
+    // Another one has a tag that starts the same.
+    assert_eq!(client.find("v-").await, Outcome::Empty);
+    assert!(client.knows("THEIRS").await.unwrap());
+    let logins = server.received_requests().await.unwrap();
+    let logins = logins
+        .iter()
+        .filter(|asked| asked.url.path().ends_with("login"));
+    assert_eq!(logins.count(), 1);
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_said_once() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/v2/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("Fails."))
+        .expect(1)
+        .mount(&server)
+        .await;
+    denied(&server).await;
+    let found = qbittorrent(&server).find("v-1").await;
+    assert_eq!(found, Outcome::AccessError(ProviderError::Unauthorized));
+}
+
+#[tokio::test]
+async fn qbittorrent_changes_nothing_without_our_label() {
+    let server = torrent_program().await;
+    let client = qbittorrent(&server);
+    client.remove("v-2").await.unwrap();
+    assert!(client.start("v-2").await.is_err());
+    assert!(client.choose("v-2", &[0], false).await.is_err());
+    let asked = server.received_requests().await.unwrap();
+    let changes = asked.iter().filter(|one| one.method.as_str() == "POST");
+    assert!(
+        changes
+            .into_iter()
+            .all(|one| one.url.path().ends_with("login"))
+    );
+}
+
+#[tokio::test]
+async fn qbittorrent_downloads_the_files_that_are_wanted() {
+    use wiremock::matchers::body_string;
+    let server = torrent_program().await;
+    let files = json!([
+        {"index": 0, "name": "a/1.flac", "size": 100, "progress": 0.999, "priority": 0},
+        {"index": 1, "name": "a/2.flac", "size": 100, "progress": 1.0, "priority": 1},
+    ]);
+    answer(&server, "/api/v2/torrents/files", files).await;
+    let post = |at: &str, body: &str| {
+        Mock::given(method("POST"))
+            .and(path(format!("/api/v2/torrents/{at}")))
+            .and(body_string(body))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+    };
+    post("filePrio", "hash=ours&id=0%7C2&priority=0")
+        .mount(&server)
+        .await;
+    // Version 4 has no "start".
+    let missing = ResponseTemplate::new(404);
+    let start = Mock::given(path("/api/v2/torrents/start"));
+    start.respond_with(missing).mount(&server).await;
+    post("resume", "hashes=ours").mount(&server).await;
+    post("delete", "hashes=ours&deleteFiles=true")
+        .mount(&server)
+        .await;
+    denied(&server).await;
+    let client = qbittorrent(&server);
+    let files = results(client.files("v-1").await);
+    let files: Vec<_> = files
+        .iter()
+        .map(|file| (file.done, file.is_wanted))
+        .collect();
+    // Almost there is not there.
+    assert_eq!(files, [(99, false), (100, true)]);
+    client.choose("v-1", &[0, 2], false).await.unwrap();
+    client.choose("v-1", &[], true).await.unwrap();
+    client.start("v-1").await.unwrap();
+    client.remove("v-1").await.unwrap();
+}
+
+#[tokio::test]
+async fn qbittorrent_gets_a_stopped_torrent_in_a_folder_of_its_own() {
+    let server = MockServer::start().await;
+    let folder = ResponseTemplate::new(200).set_body_string("/data/torrents");
+    let default = Mock::given(path("/api/v2/app/defaultSavePath"));
+    default.respond_with(folder).mount(&server).await;
+    answer(
+        &server,
+        "/api/v2/torrents/categories",
+        json!({"music": {"savePath": "songs"}}),
+    )
+    .await;
+    let add = || Mock::given(path("/api/v2/torrents/add"));
+    let ok = ResponseTemplate::new(200).set_body_string("Ok.");
+    add().respond_with(ok).up_to_n_times(2).mount(&server).await;
+    let refused = ResponseTemplate::new(200).set_body_string("Fails.");
+    add().respond_with(refused).mount(&server).await;
+
+    let client = qbittorrent(&server);
+    let folder = client.check().await.unwrap();
+    assert_eq!(folder, std::path::Path::new("/srv/torrents/torrents/songs"));
+    let file = TorrentSource::File(b"d4:infode".into());
+    client.add(&file, "v-1").await.unwrap();
+    let magnet = TorrentSource::Magnet("magnet:?xt=urn:btih:1".into());
+    client.add(&magnet, "v-2").await.unwrap();
+    let answer = client.add(&file, "v-3").await;
+    assert!(
+        matches!(answer, Err(ProviderError::BadResponse(_))),
+        "{answer:?}"
+    );
+
+    let asked = server.received_requests().await.unwrap();
+    let bodies = asked.iter().filter(|one| one.url.path().ends_with("add"));
+    let bodies: Vec<_> = bodies
+        .map(|one| String::from_utf8_lossy(&one.body))
+        .collect();
+    let has = |body: &str, name: &str, value: &str| {
+        body.contains(&format!("name=\"{name}\"\r\n\r\n{value}\r\n"))
+    };
+    for (name, value) in [
+        ("category", "music"),
+        ("tags", "v-1"),
+        ("stopped", "true"),
+        ("paused", "true"),
+        ("savepath", "/data/torrents/songs/v-1"),
+        ("ratioLimit", "-1"),
+    ] {
+        assert!(has(&bodies[0], name, value), "{name}: {}", bodies[0]);
+    }
+    assert!(bodies[0].contains("\r\n\r\nd4:infode\r\n--"));
+    // A magnet link has to run to learn its files.
+    assert!(has(&bodies[1], "stopped", "false"));
+    assert!(has(&bodies[1], "stopCondition", "MetadataReceived"));
+    assert!(has(&bodies[1], "urls", "magnet:?xt=urn:btih:1"));
 }

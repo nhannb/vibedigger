@@ -267,6 +267,7 @@ export interface Download {
   reason: "missing" | "upgrade" | "manual";
   /** From the import folder. */
   is_import: boolean;
+  is_torrent: boolean;
   state: DownloadState;
   size: number | null;
   done_bytes: number;
@@ -382,6 +383,7 @@ export interface Preferences {
   upgrade: boolean;
   template: string;
   lyrics: boolean;
+  links: boolean;
   automatic: Record<Task, boolean>;
 }
 

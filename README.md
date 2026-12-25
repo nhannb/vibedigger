@@ -1,7 +1,7 @@
 # vibedigger
 
-A small self-hosted music library app: complete discographies, single-song downloads through slskd,
-fingerprint checks and automatic quality upgrades. It ports a part of
+A small self-hosted music library app: complete discographies, single-song downloads through slskd
+and torrents, fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
 **Status:** all milestones are built. It has not run on a large real library for long yet. It indexes a
@@ -27,7 +27,7 @@ cargo run -- scan      # index the music folder once, without the web page
 1. Put music and downloads below one folder on one disk, such as `/srv/data/music` and
    `/srv/data/downloads`. Two separate mounts turn every import into a slow copy.
 2. Copy [compose.example.yaml](compose.example.yaml) to `compose.yaml`. It has slskd, vibedigger and
-   Plex. Change the folder, and take out what you already run.
+   Plex, and Prowlarr and qBittorrent if you want torrents. Change the folder, and take out what you already run.
 3. Write the passwords and keys into `.env`, as the first lines of that file say.
 4. Run `docker compose up -d`.
 5. Run `docker compose exec vibedigger vibedigger check`. It tries the folders, ffmpeg and every
@@ -114,6 +114,32 @@ the **Recycle bin**.
 
 The app keeps its own files in `.vibedigger` in the downloads folder. In slskd it touches only the
 searches and transfers that it started.
+
+## Torrents
+
+When nobody on Soulseek has a missing song, or none of the files is good, the app can look for a
+torrent of its album. Set up both `[prowlarr]`, which searches, and `[qbittorrent]`, which downloads.
+Without slskd, torrents are the only source.
+
+- It takes the torrent with the best quality on your list, and then the most seeders. In qBittorrent
+  only the files of songs you want are switched on.
+- Each finished file gets the same checks as any other download. If one fails, or a torrent gets no
+  new data for six hours, the next one is tried, up to three for a song.
+- A file is **linked** into the library if its tags and cover are right, which takes no extra space.
+  Otherwise it is copied and the copy gets its tags, so the file that is being shared never changes.
+  Many files need that. You can switch links off in **Settings**.
+- A torrent is removed with its files once it has shared as much as it took (ratio 1.0), or 72 hours
+  after its last wanted song arrived. The song in the library stays.
+- Each torrent gets a tag of its own, such as `vibedigger-1766650000-12`, and a folder with that name
+  inside the folder of its category. The app changes only torrents with its tags. A torrent that you
+  have in qBittorrent already is left alone, and another one is taken.
+
+**Find** still shows files on Soulseek only, and upgrades come only from there.
+
+Links need the torrents and the library on the same disk and in **one** Docker volume, such as
+`/srv/data:/data`. With two volumes every file is copied. If qBittorrent sees its files elsewhere, say
+where: with `path = "/data"` and `local_path = "/mnt/torrents"`, its `/data/music` is
+`/mnt/torrents/music` here. `vibedigger check` tells whether the folder is there.
 
 ## Import your own files
 
@@ -206,6 +232,12 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `library.downloads_dir`, where slskd's finished files appear | `VIBEDIGGER_DOWNLOADS_DIR` | `/data/downloads` |
 | `library.import_dir`, for files of your own | `VIBEDIGGER_IMPORT_DIR` | `/data/import` |
 | `slskd.url`, `.api_key` | `VIBEDIGGER_SLSKD_URL`, `_API_KEY` | |
+| `prowlarr.url`, `.api_key` | `VIBEDIGGER_PROWLARR_URL`, `_API_KEY` | |
+| `qbittorrent.url` | `VIBEDIGGER_QBITTORRENT_URL` | |
+| `qbittorrent.username`, `.password`, unless it lets the app in without | `VIBEDIGGER_QBITTORRENT_USERNAME`, `_PASSWORD` | none |
+| `qbittorrent.category` | `VIBEDIGGER_QBITTORRENT_CATEGORY` | `vibedigger` |
+| `qbittorrent.path`, a folder as it sees it | `VIBEDIGGER_QBITTORRENT_PATH` | same as here |
+| `qbittorrent.local_path`, the same folder here | `VIBEDIGGER_QBITTORRENT_LOCAL_PATH` | same as there |
 | `media_server.provider`: `plex` | `VIBEDIGGER_MEDIA_SERVER` | none |
 | `media_server.url`, `.token` | `VIBEDIGGER_MEDIA_SERVER_URL`, `_TOKEN` | |
 | `media_server.music_path`, as it sees it | `VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH` | same as here |
