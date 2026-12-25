@@ -1,0 +1,8 @@
+/target
+/data
+*.db
+*.db-wal
+*.db-shm
+vibedigger.toml
+.env
+__pycache__/
