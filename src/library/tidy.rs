@@ -725,7 +725,8 @@ fn put(
 ) -> Result<(), Problem> {
     as_planned(db, folders, &step.file)?;
     let to = step.to.as_deref().unwrap_or(&step.file.path);
-    if to == step.file.path {
+    // A file can change its edition and keep its name.
+    if to == step.file.path && track.is_none() {
         return Ok(());
     }
     let mut change = Move::new(

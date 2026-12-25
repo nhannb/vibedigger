@@ -498,3 +498,44 @@ async fn files_do_not_move_between_two_equal_editions() {
     let plan = world.plan(Task::Merge).await;
     assert!(world.changes(plan).await.is_empty());
 }
+
+/// Both editions name the file alike, so it changes edition and not its place.
+#[tokio::test]
+async fn a_merge_holds_when_the_file_keeps_its_name() {
+    let world = World::new().await;
+    world
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO artist (id, name, name_key) VALUES (2, 'Adele', 'adele');
+                 INSERT INTO album (id, artist_id, title, title_key, kind, release_date,
+                                    track_count, source, source_id, songs_checked_at)
+                 VALUES (5, 2, '19', '19', 'album', '2008-06-16', 1, 'x', '5', 1),
+                        (6, 2, '19', '19', 'album', '2008-11-17', 2, 'x', '6', 1);
+                 INSERT INTO track (id, album_id, artist_credit, title, number, duration_ms)
+                 VALUES (51, 5, 'Adele', 'Daydreamer', 1, 10000),
+                        (61, 6, 'Adele', 'Daydreamer', 1, 10000),
+                        (62, 6, 'Adele', 'Hiding My Heart', 2, 10000);",
+            )?;
+            catalogue::link_songs(tx, 2)?;
+            catalogue::choose_targets(tx, 2)
+        })
+        .await
+        .unwrap();
+    world.file("ten.mp3", "a.mp3", 51).await;
+    let first = world.plan(Task::Merge).await;
+    world.apply(first).await;
+    let path = world.files().await.into_keys().next().unwrap();
+    // The same name, but on the smaller edition.
+    world.index(&path, 51).await;
+
+    let plan = world.plan(Task::Merge).await;
+    world.apply(plan).await;
+    assert_eq!(world.files().await[&path], 61);
+    let again = world.plan(Task::Merge).await;
+    assert!(world.changes(again).await.is_empty());
+
+    assert_eq!(world.undo(plan).await, 0);
+    assert_eq!(world.files().await[&path], 51);
+    assert!(world.music(&path).is_file());
+}
