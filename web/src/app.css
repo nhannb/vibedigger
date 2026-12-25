@@ -503,7 +503,7 @@ th.number:first-child {
   }
   button,
   select,
-  input,
+  input:not([type="checkbox"], [type="radio"]),
   .tabs a {
     min-height: 2.75rem;
   }
