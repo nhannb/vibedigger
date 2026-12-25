@@ -210,13 +210,6 @@ impl DiscographyJob {
                 .await?;
             return self.save_status(id, true, errors).await;
         };
-        let mut image_url = base.image_url.or(artist.image_url.take());
-        if image_url.is_none()
-            && let Outcome::Results(details) = base_provider.artist(&base.artist_id).await
-        {
-            image_url = details.image_url;
-        }
-
         let mut known = artist.albums.clone();
         known.extend(base.releases.iter().map(album_key));
         let mut others: Vec<_> = (self.providers.discographies.iter().enumerate())
@@ -224,8 +217,8 @@ impl DiscographyJob {
             .collect();
         // The one with the links first, as they lead to the rest.
         others.sort_by_key(|(_, provider)| !provider.uses_mbids());
-        let mut ids = vec![(base_provider.id(), base.artist_id)];
-        let mut lists = Vec::new();
+        let place = self.place(base_provider.id());
+        let mut found_at = vec![(place, base)];
         let mut silent = Vec::new();
         for (place, provider) in others {
             match find(provider.as_ref(), &artist, &known, false).await {
@@ -234,9 +227,7 @@ impl DiscographyJob {
                         artist.mbid = Some(found.artist_id.clone());
                         genres = self.follow_links(&mut artist, &mut errors).await;
                     }
-                    ids.push((provider.id(), found.artist_id));
-                    image_url = image_url.or(found.image_url);
-                    lists.push((place, Catalogue::from_releases(found.releases)));
+                    found_at.push((place, found));
                 }
                 Outcome::Empty => {}
                 Outcome::AccessError(error) => {
@@ -245,15 +236,25 @@ impl DiscographyJob {
                 }
             }
         }
-        lists.sort_by_key(|(place, _)| *place);
-        let lists: Vec<Catalogue> = lists.into_iter().map(|(_, list)| list).collect();
-        let mut releases = base.releases;
+        // A link can lead to a provider that the name did not. It is then the
+        // base, as it will be the next time.
+        found_at.sort_by_key(|(place, _)| *place);
+        let image_url = self.image(&found_at).await.or(artist.image_url.take());
+        let provider_id = |place: usize| self.providers.discographies[place].id();
+        let source = provider_id(found_at[0].0);
+        let mut ids = Vec::new();
+        let mut lists = Vec::new();
+        for (place, found) in found_at {
+            ids.push((provider_id(place), found.artist_id));
+            lists.push(found.releases);
+        }
+        let mut releases = lists.remove(0);
+        let lists: Vec<Catalogue> = lists.into_iter().map(Catalogue::from_releases).collect();
         let gaps = Catalogue::from_releases(releases.iter().cloned()).gaps(&lists);
         releases.extend(gaps.albums);
         releases.extend(gaps.eps);
         releases.extend(gaps.singles);
 
-        let source = base_provider.id();
         self.db
             .write(move |tx| {
                 catalogue::store_releases(tx, id, &releases, &silent)?;
@@ -282,6 +283,27 @@ impl DiscographyJob {
             .await?;
         self.save_status(id, true, errors).await?;
         self.read_songs(id).await
+    }
+
+    fn place(&self, provider: &str) -> usize {
+        let mut providers = self.providers.discographies.iter();
+        providers.position(|p| p.id() == provider).unwrap_or(0)
+    }
+
+    /// The first picture that a provider has of the artist.
+    async fn image(&self, found_at: &[(usize, Found)]) -> Option<String> {
+        for (place, found) in found_at {
+            if found.image_url.is_some() {
+                return found.image_url.clone();
+            }
+            let provider = &self.providers.discographies[*place];
+            if let Outcome::Results(details) = provider.artist(&found.artist_id).await
+                && details.image_url.is_some()
+            {
+                return details.image_url;
+            }
+        }
+        None
     }
 
     async fn save_status(&self, id: i64, done: bool, errors: Vec<String>) -> Result<(), DbError> {
