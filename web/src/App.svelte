@@ -7,7 +7,9 @@
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
   import Artists from "./pages/Artists.svelte";
+  import Downloads from "./pages/Downloads.svelte";
   import Files from "./pages/Files.svelte";
+  import Settings from "./pages/Settings.svelte";
 
   let library = $state.raw<Library>();
   let unreachable = $state(false);
@@ -39,7 +41,12 @@
     await refresh();
   }
 
-  const links = { artists: "Artists", albums: "Albums" };
+  const links = {
+    artists: "Artists",
+    albums: "Albums",
+    downloads: "Downloads",
+    settings: "Settings",
+  };
   const isProblem = (name: string): name is Problem =>
     ["missing", "unreadable", "untagged"].includes(name);
 </script>
@@ -84,10 +91,18 @@
         {/key}
       {:else if route.page === "album"}
         {#key route.argument}
-          <Album id={Number(route.argument)} {version} />
+          <Album
+            id={Number(route.argument)}
+            {version}
+            canDownload={library?.can_download ?? false}
+          />
         {/key}
       {:else if route.page === "files" && isProblem(route.argument)}
         <Files problem={route.argument} {version} />
+      {:else if route.page === "downloads"}
+        <Downloads />
+      {:else if route.page === "settings"}
+        <Settings {library} />
       {:else}
         <p>This page does not exist.</p>
       {/if}

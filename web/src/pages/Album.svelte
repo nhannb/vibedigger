@@ -1,13 +1,22 @@
 <script lang="ts">
-  import { get, send, type AlbumDetail } from "../lib/api.ts";
+  import { call, get, send, type AlbumDetail } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
+  import Find from "../lib/Find.svelte";
   import { count, length, number, quality, year } from "../lib/format.ts";
 
-  let { id, version }: { id: number; version: number } = $props();
+  interface Props {
+    id: number;
+    version: number;
+    canDownload: boolean;
+  }
+  let { id, version, canDownload }: Props = $props();
 
   let album = $state.raw<AlbumDetail>();
   let error = $state("");
   let reading = $state(false);
+  /** The track that is being looked for. */
+  let finding = $state<number>();
+  let started = $state("");
 
   async function load() {
     try {
@@ -33,6 +42,16 @@
     try {
       await send(method, `albums/${edition}/target`);
       await load();
+    } catch (reason) {
+      error = (reason as Error).message;
+    }
+  }
+
+  async function complete() {
+    try {
+      const { songs } = await call<{ songs: number }>("POST", `albums/${id}/complete`);
+      started =
+        songs === 0 ? "There is nothing to get." : `Getting ${count(songs, "song")}, one by one.`;
     } catch (reason) {
       error = (reason as Error).message;
     }
@@ -74,6 +93,11 @@
             ? `You have all ${count(total, "song")}`
             : `You have ${number(owned)} of ${count(total, "song")}`}
         </p>
+        {#if started}
+          <p role="status">{started} <a href="#/downloads">Show downloads</a></p>
+        {:else if canDownload && owned < total}
+          <p><button type="button" onclick={complete}>Get the missing songs</button></p>
+        {/if}
       {/if}
     </div>
   </div>
@@ -133,6 +157,7 @@
             {#if manyArtists}<th>Artist</th>{/if}
             <th class="number">Length</th>
             <th>Quality</th>
+            {#if canDownload}<th></th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -152,7 +177,33 @@
                   {quality(song)}{song.missing ? " (missing)" : ""}
                 {/if}
               </td>
+              {#if canDownload}
+                <td class="number">
+                  {#if song.path === null && song.elsewhere?.unsure !== false}
+                    <button
+                      type="button"
+                      aria-label="Find {song.title}"
+                      disabled={finding === song.track_id}
+                      onclick={() => (finding = song.track_id)}
+                    >
+                      Find
+                    </button>
+                  {/if}
+                </td>
+              {/if}
             </tr>
+            {#if finding === song.track_id && song.path === null}
+              <tr class="find">
+                <td colspan={manyArtists ? 6 : 5}>
+                  <Find
+                    track={song.track_id}
+                    title={song.title}
+                    arrived={load}
+                    close={() => (finding = undefined)}
+                  />
+                </td>
+              </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
@@ -182,5 +233,8 @@
   }
   .absent {
     color: var(--quiet);
+  }
+  .find:hover {
+    background: none;
   }
 </style>

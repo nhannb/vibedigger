@@ -118,6 +118,10 @@ export interface Library extends Record<Problem, number> {
   albums: number;
   tracks: number;
   files: number;
+  downloading: number;
+  quarantined: number;
+  can_download: boolean;
+  can_identify: boolean;
   scan: {
     running: boolean;
     done: number;
@@ -127,10 +131,93 @@ export interface Library extends Record<Problem, number> {
   };
 }
 
+export type DownloadState =
+  | "queued"
+  | "searching"
+  | "choosing"
+  | "transferring"
+  | "checking"
+  | "importing"
+  | "done"
+  | "quarantined"
+  | "failed"
+  | "cancelled";
+
+export interface Download {
+  id: number;
+  track_id: number | null;
+  album_id: number | null;
+  title: string;
+  artist: string;
+  reason: "missing" | "upgrade" | "manual";
+  state: DownloadState;
+  size: number | null;
+  done_bytes: number;
+  queue_place: number | null;
+  user: string | null;
+  file: string | null;
+  error: string | null;
+  updated_at: number;
+}
+
+export interface Quality {
+  format: string;
+  bitrate: number | null;
+  sample_rate: number | null;
+  bit_depth: number | null;
+}
+
+/** A file that somebody shares, and why it is of no use if so. */
+export interface Offer {
+  user: string;
+  path: string;
+  size: number;
+  quality: Quality;
+  seconds: number | null;
+  is_locked: boolean;
+  has_free_slot: boolean;
+  queue: number;
+  speed: number;
+  refusal: string | null;
+}
+
+export type DownloadDetail = Download & { candidates: Offer[] };
+
+/** A file in the quarantine or the recycle bin. */
+export interface PutAside {
+  id: number;
+  title: string;
+  artist: string;
+  reason: string;
+  size: number;
+  source: string | null;
+  created_at: number;
+}
+
+export interface Target {
+  label: string;
+  format: string | null;
+  bit_depth: number | null;
+  min_sample_rate: number | null;
+  max_sample_rate: number | null;
+  min_bitrate: number | null;
+}
+
+export type Task = "rename" | "retag" | "duplicates" | "merge";
+
+export interface Preferences {
+  targets: Target[];
+  good_enough: number;
+  upgrade: boolean;
+  template: string;
+  automatic: Record<Task, boolean>;
+}
+
 async function ask(path: string, options?: RequestInit) {
   const answer = await fetch(`/api/${path}`, options);
   if (answer.status === 404) throw new Error("This does not exist.");
   if (answer.status === 502) throw new Error(`The service did not answer: ${await answer.text()}.`);
+  if (answer.status === 409) throw new Error(`${await answer.text()}.`);
   if (!answer.ok) throw new Error("The app could not answer. Its log says why.");
   return answer;
 }
@@ -155,6 +242,16 @@ export async function send(method: "POST" | "PUT" | "DELETE", path: string, body
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/** The same for a request that answers something. */
+export async function call<T>(method: "POST" | "PUT", path: string, body?: unknown): Promise<T> {
+  const answer = await ask(path, {
+    method,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return answer.json();
 }
 
 export async function startScan(acceptMissing: boolean) {

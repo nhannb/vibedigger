@@ -1,4 +1,4 @@
-import type { Album, Song } from "./api.ts";
+import type { Album, Quality, Song } from "./api.ts";
 
 export const number = (value: number) => value.toLocaleString("en");
 
@@ -18,14 +18,23 @@ export function length(ms: number | null) {
 
 export function quality(song: Song) {
   if (song.path === null) return "Not in the library";
-  const rate = song.sample_rate ? `${song.sample_rate / 1000} kHz` : "";
-  const detail = song.bit_depth
-    ? `${song.bit_depth}-bit ${rate}`
-    : song.bitrate
-      ? `${song.bitrate} kbit/s`
-      : rate;
-  return `${song.format?.toUpperCase()} ${detail}`;
+  return sound({ ...song, format: song.format ?? "" });
 }
+
+export function sound(quality: Quality) {
+  const rate = quality.sample_rate ? `${quality.sample_rate / 1000} kHz` : "";
+  const detail = quality.bit_depth
+    ? `${quality.bit_depth}-bit ${rate}`
+    : quality.bitrate
+      ? `${quality.bitrate} kbit/s`
+      : rate;
+  return `${quality.format.toUpperCase()} ${detail}`;
+}
+
+export const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+/** The name at the end of a path from any system. */
+export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 export function ago(seconds: number) {
   const hours = Math.floor((Date.now() / 1000 - seconds) / 3600);
