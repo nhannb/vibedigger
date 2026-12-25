@@ -10,8 +10,9 @@ use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
-use vibedigger::jobs::ScanJob;
+use vibedigger::jobs::{DiscographyJob, ScanJob};
 use vibedigger::library::scan::{self, Progress};
+use vibedigger::providers::Providers;
 use vibedigger::web::{self, App};
 use vibedigger::{APP_NAME, APP_VERSION};
 
@@ -133,10 +134,17 @@ fn serve() -> anyhow::Result<ExitCode> {
         };
         let scan = ScanJob::new(db.clone(), config.library.music_dir);
         tokio::spawn(Arc::clone(&scan).run_hourly());
-        axum::serve(listener, web::router(App { db, scan }))
+        let discography = DiscographyJob::new(db.clone(), Providers::new(&config.metadata)?);
+        tokio::spawn(Arc::clone(&discography).watch_followed());
+        let app = App {
+            db,
+            scan,
+            discography,
+        };
+        axum::serve(listener, web::router(app))
             .with_graceful_shutdown(stop)
             .await?;
-        // A scan saves its work in small steps, so it can be dropped here.
+        // The jobs save their work in small steps, so they can be dropped here.
         std::process::exit(0)
     })
 }
