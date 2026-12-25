@@ -465,3 +465,36 @@ async fn a_surplus_copy_leaves_its_lyrics_to_the_one_that_stays() {
     walk(&work, &work, &mut found);
     assert!(found.is_empty(), "{found:?}");
 }
+
+/// One album listed twice by a provider: the files stay where they are.
+#[tokio::test]
+async fn files_do_not_move_between_two_equal_editions() {
+    let world = World::new().await;
+    world
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO artist (id, name, name_key) VALUES (2, 'Lân', 'lân');
+                 INSERT INTO album (id, artist_id, title, title_key, kind, release_date,
+                                    track_count, source, source_id, songs_checked_at)
+                 VALUES (5, 2, 'Đôi Bờ', 'đôi bờ', 'ep', '2020-01-01', 1, 'x', '5', 1),
+                        (6, 2, 'Đôi Bờ', 'đôi bờ', 'ep', '2019-07-25', 1, 'x', '6', 1);
+                 INSERT INTO track (id, album_id, artist_credit, title, number, duration_ms)
+                 VALUES (51, 5, 'Lân', 'Đôi Bờ', 1, 10000),
+                        (61, 6, 'Lân', 'Đôi Bờ', 1, 10000);",
+            )?;
+            catalogue::link_songs(tx, 2)?;
+            catalogue::choose_targets(tx, 2)
+        })
+        .await
+        .unwrap();
+    // On the edition that is listed second.
+    world.file("ten.mp3", "Lân/a.mp3", 61).await;
+    world
+        .db
+        .write(|tx| catalogue::choose_targets(tx, 2))
+        .await
+        .unwrap();
+    let plan = world.plan(Task::Merge).await;
+    assert!(world.changes(plan).await.is_empty());
+}
