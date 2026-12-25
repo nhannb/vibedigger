@@ -115,6 +115,8 @@ pub fn router(app: App) -> Router {
         .route("/api/files/{id}/audio", get(album::audio))
         .route("/api/files", get(library::problem_files))
         .route("/api/scan", post(library::start_scan))
+        .route("/api/check", get(library::check_status))
+        .route("/api/check", post(library::start_check))
         .fallback(page_file)
         .layer(middleware::from_fn(refuse_other_sites))
         .layer(middleware::from_fn_with_state(

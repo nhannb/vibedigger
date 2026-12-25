@@ -7,7 +7,7 @@
 
   const titles: Record<Problem, string> = {
     missing: "Missing files",
-    unreadable: "Files that cannot be read",
+    unreadable: "Files that are damaged or cannot be read",
     untagged: "Files without a title or artist tag",
   };
 </script>

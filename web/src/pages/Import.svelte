@@ -83,6 +83,9 @@
                     {album.matched_title} <span class="quiet">{album.matched_artist}</span>
                     <br /><span class="quiet">
                       {number(album.matched)} of {count(album.files, "file")} matched
+                      {#if album.score !== null}
+                        · {album.score < 85 ? "doubtful, " : ""}{album.score}% sure
+                      {/if}
                     </span>
                   {:else if album.looked}
                     No match found

@@ -8,9 +8,10 @@ use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag, TagExt};
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt, TagItem};
 use rusqlite::{Connection, OptionalExtension};
 
+use super::measure::Gain;
 use super::tags::SongTags;
 use crate::rules::naming::{self, Names};
 
@@ -82,6 +83,14 @@ impl Sheet {
         )
     }
 
+    fn is_named_by(&self, tag: &Tag) -> bool {
+        let album = tag.album();
+        album.is_some_and(|album| album.trim().to_lowercase() == self.album.to_lowercase())
+            && self.number.is_some()
+            && tag.track() == self.number
+            && tag.disk().unwrap_or(1) == self.disc
+    }
+
     /// Each tag that differs, as its name, what the file says, and what it
     /// should say. Tags that the database does not know are left alone.
     pub fn differences(&self, tags: &SongTags) -> Vec<(&'static str, String, String)> {
@@ -146,7 +155,45 @@ pub struct Cover(pub Vec<u8>);
 /// A copy is changed and then takes the file's place, so a crash leaves
 /// either the old file or the new one.
 pub fn write_tags(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(), String> {
-    change_copy(path, |tag| fill_in(tag, sheet, cover))
+    change_copy(path, |tag| fill_in(tag, sheet, cover, false))
+}
+
+/// The same for a file of the user's own. Its release ids stay when its tags
+/// name this album and this song already, as after another tagger.
+pub fn write_own_tags(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(), String> {
+    change_copy(path, |tag| {
+        let is_same = sheet.is_named_by(tag);
+        fill_in(tag, sheet, cover, is_same);
+    })
+}
+
+/// Tags beyond what names a song, each only if the user asked for it.
+#[derive(Debug, Clone, Default)]
+pub struct Extras {
+    /// The artist's genres, the most used first.
+    pub genres: Vec<String>,
+    pub gain: Option<Gain>,
+}
+
+impl Extras {
+    pub fn is_empty(&self) -> bool {
+        self.genres.is_empty() && self.gain.is_none()
+    }
+}
+
+/// Writes the extras. A genre that the file has stays.
+pub fn write_extras(path: &Path, extras: &Extras) -> Result<(), String> {
+    change_copy(path, |tag| {
+        if tag.genre().is_none() {
+            for genre in &extras.genres {
+                tag.push(TagItem::new(ItemKey::Genre, ItemValue::Text(genre.clone())));
+            }
+        }
+        if let Some(Gain { gain, peak }) = extras.gain {
+            tag.insert_text(ItemKey::ReplayGainTrackGain, format!("{gain:.2} dB"));
+            tag.insert_text(ItemKey::ReplayGainTrackPeak, format!("{peak:.6}"));
+        }
+    })
 }
 
 /// Writes only these tags, each as its name, the old value and the new one.
@@ -220,7 +267,7 @@ fn change(path: &Path, edit: impl Fn(&mut Tag)) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>) {
+fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>, keeps_ids: bool) {
     tag.set_title(sheet.title.clone());
     tag.set_artist(sheet.artist.clone());
     tag.set_album(sheet.album.clone());
@@ -252,8 +299,10 @@ fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>) {
             tag.insert_text(key, value.to_owned());
         }
     }
-    for key in OTHER_RELEASE {
-        tag.remove_key(key);
+    if !keeps_ids {
+        for key in OTHER_RELEASE {
+            tag.remove_key(key);
+        }
     }
     if tag.picture_count() == 0
         && let Some(cover) = cover
@@ -275,5 +324,38 @@ fn image_kind(bytes: &[u8]) -> Option<MimeType> {
         Some(MimeType::Png)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lofty::tag::TagType;
+
+    use super::*;
+
+    #[test]
+    fn release_ids_stay_only_on_a_file_that_names_this_song() {
+        let sheet = Sheet {
+            title: "Sexy Boy".into(),
+            album: "Moon Safari".into(),
+            disc: 1,
+            number: Some(2),
+            ..Sheet::default()
+        };
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.set_album("moon safari".into());
+        tag.set_track(2);
+        assert!(sheet.is_named_by(&tag));
+        tag.insert_text(ItemKey::MusicBrainzReleaseId, "theirs".into());
+        fill_in(&mut tag, &sheet, None, true);
+        assert_eq!(
+            tag.get_string(ItemKey::MusicBrainzReleaseId),
+            Some("theirs")
+        );
+
+        tag.set_track(3);
+        assert!(!sheet.is_named_by(&tag));
+        fill_in(&mut tag, &sheet, None, false);
+        assert_eq!(tag.get_string(ItemKey::MusicBrainzReleaseId), None);
     }
 }

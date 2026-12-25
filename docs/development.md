@@ -31,7 +31,7 @@ flowchart LR
 ```
 
 The diagram shows the main services. vibedigger also uses AcoustID, LRCLIB, ListenBrainz,
-TheAudioDB, and Wikipedia.
+TheAudioDB, Wikipedia, and optionally Discogs.
 
 ### Background jobs
 

@@ -116,14 +116,16 @@ If Soulseek has no acceptable file, vibedigger can search for a torrent of the a
 source.
 
 - vibedigger selects the best quality on your list, then the most seeders. It downloads only the files
-  for the songs that you want.
+  for the songs that you want, unless you turn on downloading every file in **Settings**. Only the wanted
+  songs are added to your library.
 - Each file passes the same checks as other downloads. If a file fails, or a torrent receives no data
   for six hours, vibedigger tries another torrent, up to three per song.
 - If a file already has the correct tags and cover, vibedigger links it into the library, which uses no
   extra space. Otherwise it copies the file and tags the copy. The shared file does not change. You can
   turn off links in **Settings**.
-- vibedigger removes a torrent and its files at a share ratio of 1.0, or 72 hours after the last wanted
-  song arrived. The song in your library remains.
+- By default, vibedigger removes a torrent and its files at a share ratio of 1.0, or 72 hours after the
+  last wanted song arrived. You can change both limits in **Settings**. An empty field means no limit.
+  If both are empty, the torrent stays until you remove it. The song in your library remains.
 - Each torrent gets its own tag, such as `vibedigger-1766650000-12`, and a folder with that name.
   vibedigger does not change torrents without its tags. If you already have a torrent in qBittorrent,
   vibedigger leaves it and selects another.
@@ -140,7 +142,8 @@ the qBittorrent folder `/data/music` is `/mnt/torrents/music` for vibedigger.
 1. Put albums or songs in the import folder (default: `/data/import`). It must not be inside the music
    or downloads folder. On the same volume, files are moved without copying.
 2. Open **Import**. vibedigger proposes a release for each album from its tags, or from its folder and
-   file names. If nothing matches, it proposes nothing.
+   file names. If nothing matches, it proposes nothing. The list shows how sure each match is and marks a
+   match below 85% as doubtful.
 3. Review the match. You can select another release, search for one, change the song for a file, or
    leave a file out.
 4. Review the destination of each file and any copy that you already have. No file has moved yet.
@@ -153,6 +156,32 @@ Note the following:
 - A song that you already have is not selected. If you select it, the old file moves to the recycle bin.
 - Another file with the same name is not replaced. The new file gets the suffix "(2)".
 - You cannot import an album that no metadata service lists.
+- A file keeps its MusicBrainz release IDs if its tags already name the album and track number that it is
+  imported as. vibedigger removes these IDs from downloaded files, because each sharer may have tagged a
+  different release.
+
+### Match specific releases with Discogs
+
+To use Discogs for imports, set `discogs.token`. Get a token from
+[your Discogs developer settings](https://www.discogs.com/settings/developers).
+
+- A catalog number in your tags finds that exact release.
+- In **Settings**, you can set a preferred medium and country.
+- Without a catalog number or a preference, vibedigger asks Discogs only if no other service knows the
+  album.
+
+Discogs support has not been tested with the real service.
+
+## Extra tags
+
+**Settings** has two options that add tags to each new song. Both are off by default.
+
+| Option | Result |
+| --- | --- |
+| ReplayGain | Adds loudness information that players can use to even out volume. It is measured per song, not per album, and is not available for Opus files. |
+| Genres | Adds the artist's genres from MusicBrainz if the file has no genre. |
+
+Files that are already in your library are not changed.
 
 ## Lyrics
 
@@ -179,6 +208,10 @@ changed after the list was made is skipped.
 
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
+
+To find damaged files, use **Check all files** on the **Tidy up** page. vibedigger decodes each file and
+lists the files that are damaged or incomplete, with the reason. It changes nothing. A file stays on the
+list until it changes on disk.
 
 ## Discover
 
@@ -229,6 +262,7 @@ variables take priority. To see detailed logs, set `VIBEDIGGER_LOG=debug`.
 | `metadata.country`, the iTunes store to ask first | `VIBEDIGGER_METADATA_COUNTRY` | `US` |
 | `metadata.contact`, see below | `VIBEDIGGER_METADATA_CONTACT` | none |
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
+| `discogs.token` | `VIBEDIGGER_DISCOGS_TOKEN` | |
 
 vibedigger reads releases from Deezer, iTunes, and MusicBrainz, biographies from TheAudioDB and
 Wikipedia, similar artists from ListenBrainz, and lyrics from LRCLIB. None of these require a key.

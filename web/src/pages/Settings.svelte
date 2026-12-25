@@ -131,6 +131,23 @@
       New downloads get this name. For files that you have, open “Tidy up”.
     </p>
 
+    <h2>Extra tags</h2>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.replaygain} />
+        Write how loud each new song is (ReplayGain, per song)
+      </label>
+    </p>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.genres} />
+        Write the artist’s genres to new songs that have none
+      </label>
+    </p>
+    <p class="quiet">
+      A torrent’s file is copied first, so it takes space twice while the torrent is shared.
+    </p>
+
     <h2>Lyrics</h2>
     <p>
       <label>
@@ -154,6 +171,48 @@
       A linked file takes no extra space while its torrent is shared. A file that needs other tags
       or a cover is copied first, so the torrent’s own file never changes. So is every file if the
       library is on another disk.
+    </p>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.whole_albums} />
+        Download every file of a torrent, not only the songs you want
+      </label>
+    </p>
+    <p class="quiet">
+      Only the songs you want go into the library. Private trackers may need this.
+    </p>
+    <p>
+      <label>
+        Remove a torrent at this ratio
+        <input type="number" min="0" step="any" bind:value={preferences.seed_ratio} />
+      </label>
+    </p>
+    <p>
+      <label>
+        Or after this many hours
+        <input type="number" min="0" step="1" bind:value={preferences.seed_hours} />
+      </label>
+    </p>
+    <p class="quiet">
+      Whichever comes first. An empty field sets no limit; with both empty, torrents are kept.
+    </p>
+
+    <h2>Imports</h2>
+    <p>
+      <label>
+        Preferred medium
+        <input type="text" bind:value={preferences.preferred_media} placeholder="CD or Vinyl" />
+      </label>
+    </p>
+    <p>
+      <label>
+        Preferred country
+        <input type="text" bind:value={preferences.preferred_country} placeholder="Japan" />
+      </label>
+    </p>
+    <p class="quiet">
+      Of pressings that fit your files, these come first. Only Discogs says which is which, and it
+      needs a token in the settings file.
     </p>
 
     <h2>Without asking</h2>

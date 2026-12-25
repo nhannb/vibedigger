@@ -268,7 +268,11 @@ impl QBittorrent {
         Ok(Some(Torrent {
             state: state(&info.state),
             // It says -1 for one that is too large to tell.
-            has_shared: info.ratio >= 1.0 || info.ratio < 0.0,
+            ratio: if info.ratio < 0.0 {
+                f64::INFINITY
+            } else {
+                info.ratio
+            },
             folders: places
                 .map(|path| self.ours(path))
                 .collect::<Result<_, _>>()?,

@@ -13,6 +13,7 @@ use vibedigger::contracts::{
 use vibedigger::providers::acoustid::AcoustId;
 use vibedigger::providers::audiodb::AudioDb;
 use vibedigger::providers::deezer::Deezer;
+use vibedigger::providers::discogs::Discogs;
 use vibedigger::providers::itunes::Itunes;
 use vibedigger::providers::listenbrainz::{ListenBrainz, Plays};
 use vibedigger::providers::lrclib::Lrclib;
@@ -891,7 +892,7 @@ async fn qbittorrent_logs_in_and_sees_only_our_torrent() {
     let client = qbittorrent(&server);
     let found = results(client.find("v-1").await);
     assert_eq!(found.state, TorrentState::Stopped);
-    assert!(found.has_shared);
+    assert!((found.ratio - 1.5).abs() < f64::EPSILON);
     let folders = ["/srv/torrents/music", "/srv/torrents/part"];
     assert_eq!(found.folders, folders.map(std::path::PathBuf::from));
     // Another one has a tag that starts the same.
@@ -1076,4 +1077,44 @@ async fn deezer_has_clips() {
         .await;
     let answer = deezer.clip(&wanted).await;
     assert!(matches!(answer, Outcome::AccessError(_)), "{answer:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discogs_finds_a_catalog_number_and_reads_the_pressing() {
+    let server = MockServer::start().await;
+    let hit = json!({"id": 7, "title": "Air (2) - Moon Safari", "year": "1998",
+        "country": "France", "format": ["Vinyl", "LP"], "label": ["Virgin"], "catno": "V 2848"});
+    answer(&server, "/database/search", json!({"results": [hit]})).await;
+    let whole = json!({"id": 7, "title": "Moon Safari", "released": "1998-01-00",
+        "country": "France", "artists": [{"id": 3, "name": "Air (2)"}],
+        "formats": [{"name": "Vinyl", "descriptions": ["LP"]}],
+        "labels": [{"name": "Virgin", "catno": "V 2848"}],
+        "tracklist": [
+            {"type_": "heading", "position": "", "title": "Side A"},
+            {"type_": "track", "position": "A1", "title": "La femme d'argent", "duration": "7:08"},
+            {"type_": "track", "position": "A2", "title": "Sexy Boy", "duration": ""}]});
+    answer(&server, "/releases/7", whole).await;
+    let discogs = Discogs::new(client(), &server.uri(), "secret");
+
+    let Outcome::Results(found) = discogs.find_catalog_number("V 2848").await else {
+        panic!("nothing found");
+    };
+    assert_eq!(found[0].artist, "Air");
+    let edition = Some("Vinyl, LP · France · Virgin V 2848");
+    assert_eq!(found[0].edition.as_deref(), edition);
+    let Outcome::Results(release) = discogs.release("7").await else {
+        panic!("no release");
+    };
+    assert_eq!(
+        (release.artist_id.as_str(), release.release.tracks),
+        ("3", Some(2))
+    );
+    assert_eq!(release.release.date.as_deref(), Some("1998-01"));
+    let Outcome::Results(songs) = discogs.songs("7").await else {
+        panic!("no songs");
+    };
+    assert_eq!((songs[0].number, songs[0].duration_ms), (1, Some(428_000)));
+    assert_eq!((songs[1].number, songs[1].artist.as_str()), (2, "Air"));
+    let sent = &server.received_requests().await.unwrap()[0];
+    assert_eq!(sent.headers["authorization"], "Discogs token=secret");
 }

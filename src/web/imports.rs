@@ -39,13 +39,15 @@ struct Card {
     matched: i64,
     looked: bool,
     error: Option<String>,
+    /// How sure the proposal is, from 0 to 100.
+    score: Option<u8>,
 }
 
 const CARD: &str = "SELECT id, folder, artist, title,
         (SELECT count(*) FROM import_file WHERE import_album_id = import_album.id),
         match ->> '$.album.artist', match ->> '$.album.release.title',
         (SELECT count(song) FROM import_file WHERE import_album_id = import_album.id),
-        looked_at IS NOT NULL, error
+        looked_at IS NOT NULL, error, score
     FROM import_album";
 
 fn card(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
@@ -60,6 +62,7 @@ fn card(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         matched: row.get(7)?,
         looked: row.get(8)?,
         error: row.get(9)?,
+        score: row.get(10)?,
     })
 }
 
@@ -176,9 +179,9 @@ pub async fn one(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Det
     let (found, plan) = made.unzip();
     let (release, songs) = found.map(|found| (found.album, found.songs)).unzip();
     let others = others.and_then(|text| serde_json::from_str(&text).ok());
-    let services = &app.discography.providers().discographies;
+    let services = app.discography.providers().catalogues();
     Ok(Json(Detail {
-        services: services.iter().map(|one| named(one.as_ref())).collect(),
+        services: services.map(|one| named(one.as_ref())).collect(),
         card,
         looking: app.imports.is_running(),
         release,

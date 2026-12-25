@@ -47,6 +47,7 @@ const ENV: &[(&str, &str, &str)] = &[
     ("VIBEDIGGER_METADATA_CONTACT", "metadata", "contact"),
     ("VIBEDIGGER_ACOUSTID_APP_KEY", "acoustid", "app_key"),
     ("VIBEDIGGER_ACOUSTID_USER_KEY", "acoustid", "user_key"),
+    ("VIBEDIGGER_DISCOGS_TOKEN", "discogs", "token"),
 ];
 const PREFIX: &str = "VIBEDIGGER_";
 /// Read elsewhere: the settings file's path, and the log level.
@@ -69,6 +70,14 @@ pub struct Config {
     pub listening: Listening,
     pub metadata: Metadata,
     pub acoustid: Option<Acoustid>,
+    /// Pressings, labels and catalog numbers for the Import page.
+    pub discogs: Option<Discogs>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discogs {
+    pub token: Secret,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -215,6 +224,7 @@ impl Default for Config {
             listening: Listening::default(),
             metadata: Metadata::default(),
             acoustid: None,
+            discogs: None,
         }
     }
 }

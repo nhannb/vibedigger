@@ -68,14 +68,14 @@ To set up downloads, follow [Install with Docker Compose](docs/user-guide.md#ins
 ## Compare with SoulSync and beets
 
 [SoulSync](https://github.com/Nezreka/SoulSync) and [beets](https://github.com/beetbox/beets) can do
-many things that vibedigger cannot. The table lists those things. It is based on the README and plugin
+many things that vibedigger cannot, or cannot do as fully. The table lists those things. It is based on the README and plugin
 list of each project on 25 December 2026.
 
 | Feature | vibedigger | SoulSync | beets |
 | --- | --- | --- | --- |
 | Long history of use with real libraries | No | Yes | Yes |
-| Uses Discogs for metadata | No | Yes | Yes, with a plugin |
-| Writes genre and ReplayGain tags | No | Yes | Yes, with plugins |
+| Uses Discogs for metadata | For imports only, with a token. Not tested with the real service. | Yes | Yes, with a plugin |
+| Writes genre and ReplayGain tags | Optional, for new songs. Artist genres and per-song gain only. | Yes | Yes, with plugins |
 | Converts audio files to other formats | No | When streaming | Yes, with a plugin |
 | Manages playlists | No | Yes | Yes, with plugins |
 | Notifies Jellyfin or Navidrome of new songs | No | Yes | Yes, with plugins |

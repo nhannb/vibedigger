@@ -202,6 +202,7 @@ async fn an_album_is_proposed_previewed_and_imported() {
     world.put(&good, "Air - Moon Safari (1998) [FLAC]/cover notes.txt");
     let album = world.album().await;
     assert_eq!(album["matched_title"], "Moon Safari");
+    assert!(album["score"].as_i64().unwrap() >= 75, "{}", album["score"]);
     assert_eq!((&album["files_in_folder"].as_array().unwrap().len()), &1);
     let step = &album["plan"]["files"][0];
     assert_eq!(
