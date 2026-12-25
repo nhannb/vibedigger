@@ -252,6 +252,24 @@ fn joined(releases: &[Release], groups: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
     albums
 }
 
+/// Whether two albums of one source and title are one that came out again. That
+/// `songs` of the smaller one's `of` are also on the other one says so, whatever
+/// the years. Of Weezer's albums called "Weezer", none share their songs.
+pub fn is_reissue(a: &Release, b: &Release, songs: usize, of: usize) -> bool {
+    let group = |release: &Release| match release.kind {
+        ReleaseKind::Compilation => ReleaseKind::Album,
+        kind => kind,
+    };
+    let title = |release: &Release| plain(&family_key(&release.title));
+    // One song in five may be another recording.
+    of > 0
+        && songs * 5 >= of * 4
+        && group(a) == group(b)
+        && a.also == b.also
+        && !clearly_other_size(a, b)
+        && title(a) == title(b)
+}
+
 /// With this many songs, the same number of them is no coincidence.
 const LONG_ENOUGH: u32 = 5;
 

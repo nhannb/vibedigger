@@ -246,8 +246,8 @@ fn link_albums(db: &Db, artists: HashSet<i64>) -> Result<(), DbError> {
         let few = few.to_vec();
         db.write_blocking(move |tx| {
             few.iter().try_for_each(|&artist| {
-                catalogue::choose_targets(tx, artist)?;
-                catalogue::link_songs(tx, artist)
+                catalogue::link_songs(tx, artist)?;
+                catalogue::choose_targets(tx, artist)
             })
         })?;
     }

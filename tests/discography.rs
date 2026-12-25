@@ -397,3 +397,32 @@ async fn a_biography_and_similar_artists_are_read_and_kept() {
     assert_eq!(site.send("POST", "artists", new).await, added);
     assert_eq!(site.page().await["similar"][0]["id"], added["id"]);
 }
+
+#[tokio::test]
+async fn an_album_that_came_out_again_is_shown_once() {
+    let songs = |start: u64, count: u64| -> Vec<(String, u64)> {
+        (0..count)
+            .map(|n| (format!("Song {}", start + n), 200 + start + n))
+            .collect()
+    };
+    let releases = [
+        ("Romanza", "1997-01-01", songs(1, 4)),
+        ("Romanza", "2012-01-01", songs(1, 5)),
+        // One title for two albums, as Weezer does it.
+        ("Air", "1994-01-01", songs(20, 6)),
+        ("Air", "2001-01-01", songs(40, 7)),
+    ];
+    let listed = { releases.iter() }
+        .map(|(title, date, songs)| (*title, *date, songs.len() as u32))
+        .collect::<Vec<_>>();
+    let mut shelf = Shelf::new("first").artist("air", "Air", &listed);
+    for (title, _, songs) in &releases {
+        let songs: Vec<(&str, u64)> = songs.iter().map(|(t, s)| (t.as_str(), *s)).collect();
+        shelf = shelf.songs(&format!("air/{title}/{}", songs.len()), &songs);
+    }
+    let site = Site::new(&[&Arc::new(shelf)], Links::default()).await;
+    let page = site.read().await;
+    let count = |title: &str| titles(&page).iter().filter(|t| **t == title).count();
+    assert_eq!((count("Romanza"), count("Air")), (1, 2));
+    assert_eq!(card(&page, "Romanza")["songs"], 5);
+}

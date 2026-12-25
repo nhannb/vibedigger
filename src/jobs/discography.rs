@@ -484,8 +484,8 @@ impl DiscographyJob {
             }
             self.db
                 .write(move |tx| {
-                    catalogue::choose_targets(tx, artist)?;
-                    catalogue::link_songs(tx, artist)
+                    catalogue::link_songs(tx, artist)?;
+                    catalogue::choose_targets(tx, artist)
                 })
                 .await?;
         }
@@ -537,8 +537,8 @@ impl DiscographyJob {
         if answer.is_ok() {
             self.db
                 .write(move |tx| {
-                    catalogue::choose_targets(tx, artist)?;
-                    catalogue::link_songs(tx, artist)
+                    catalogue::link_songs(tx, artist)?;
+                    catalogue::choose_targets(tx, artist)
                 })
                 .await?;
         }
