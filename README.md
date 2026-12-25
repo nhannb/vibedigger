@@ -190,6 +190,9 @@ ticked. A file that changed since the list was made is left alone.
 - **Lyrics** lists the songs without lyrics, and looks for those that you leave ticked. They arrive one
   after the other, one or two a second.
 
+The same page can **check all files** for damage: each one is decoded, and those that are damaged or
+cut off are listed with why. Nothing is changed. A file is listed until it changes on disk.
+
 The settings page can let each task run on its own after every scan. The quarantine and the recycle
 bin are emptied of what is older than 30 days.
 

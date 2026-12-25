@@ -440,3 +440,11 @@ export async function call<T>(method: "POST" | "PUT", path: string, body?: unkno
 export async function startScan(acceptMissing: boolean) {
   await fetch(`/api/scan?accept_missing=${acceptMissing}`, { method: "POST" });
 }
+
+/** The check for damaged files. */
+export interface Health {
+  running: boolean;
+  done: number;
+  total: number;
+  damaged: number;
+}

@@ -18,6 +18,7 @@ mod backup;
 mod discography;
 mod discovery;
 mod downloads;
+mod health;
 mod imports;
 mod lyrics;
 mod notices;
@@ -28,6 +29,7 @@ pub use backup::back_up_daily;
 pub use discography::DiscographyJob;
 pub use discovery::{Discovery, DiscoveryJob};
 pub use downloads::{DownloadJob, Patience, Refused};
+pub use health::{HealthJob, HealthStatus};
 pub use imports::{ImportJob, Tick};
 pub use lyrics::LyricsJob;
 pub use notices::NoticeJob;
@@ -43,6 +45,7 @@ pub struct ScanJob {
     running: AtomicBool,
     progress: Progress,
     finished: Notify,
+    health: Arc<HealthJob>,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +75,7 @@ impl ScanJob {
             running: AtomicBool::new(false),
             progress: Progress::default(),
             finished: Notify::new(),
+            health: Arc::default(),
         })
     }
 
@@ -168,6 +172,15 @@ impl ScanJob {
             self.finished.notify_one();
         }
         Ok(())
+    }
+
+    /// Decodes every file, unless that is going on already.
+    pub fn check_files(&self) -> bool {
+        self.health.start(self.db.clone(), self.music_dir.clone())
+    }
+
+    pub fn health(&self) -> HealthStatus {
+        self.health.status()
     }
 
     /// Waits for the next scan that went through.
