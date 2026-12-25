@@ -7,6 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run check && npm run build
+        working-directory: web
       - run: rustup toolchain install 1.97 --profile minimal --component rustfmt,clippy && rustup default 1.97
       - uses: actions/cache@v6
         with:
@@ -26,3 +35,4 @@ jobs:
         run: |
           docker run -d --name app -p 8077:8077 vibedigger
           curl --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8077/api/health
+          curl --fail http://127.0.0.1:8077/ | grep /assets/

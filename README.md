@@ -9,7 +9,11 @@ never changes, moves or deletes a music file yet.
 
 ## Run it
 
+The pages are written in Svelte. Build them once, and again after changing them. Node is needed
+only for this.
+
 ```sh
+npm --prefix web ci && npm --prefix web run build
 cargo run              # http://127.0.0.1:8077
 cargo run -- check     # are the folders and the database set up?
 cargo run -- scan      # index the music folder once, without the web page
@@ -36,6 +40,9 @@ probably offline. The scan then stops and changes nothing. If the files are real
 has a button to say so.
 
 Hidden files, linked folders and Synology's `@eaDir` are skipped.
+
+For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
+change.
 
 ## Settings
 

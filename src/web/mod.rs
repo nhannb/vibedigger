@@ -18,7 +18,9 @@ use crate::{APP_NAME, APP_VERSION};
 mod library;
 
 #[derive(RustEmbed)]
-#[folder = "web/"]
+#[folder = "web/dist/"]
+// So that Rust work does not need Node. The page then says what to do.
+#[allow_missing = true]
 struct PageFiles;
 
 #[derive(Clone)]
@@ -113,7 +115,18 @@ async fn page_file(uri: Uri) -> Response {
         path => path,
     };
     let Some(file) = PageFiles::get(path) else {
+        if path == "index.html" {
+            let hint =
+                "The pages are not built. Run: npm --prefix web ci && npm --prefix web run build";
+            return (StatusCode::SERVICE_UNAVAILABLE, hint).into_response();
+        }
         return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    // The build puts a hash of the content into the names of these files.
+    let caching = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
     };
     let kind = match path.rsplit_once('.').map(|(_, ending)| ending) {
         Some("html") => "text/html; charset=utf-8",
@@ -122,5 +135,12 @@ async fn page_file(uri: Uri) -> Response {
         Some("svg") => "image/svg+xml",
         _ => "application/octet-stream",
     };
-    ([(header::CONTENT_TYPE, kind)], file.data).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, caching),
+        ],
+        file.data,
+    )
+        .into_response()
 }

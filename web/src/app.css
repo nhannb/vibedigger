@@ -1,0 +1,98 @@
+:root {
+  color-scheme: light dark;
+  --line: light-dark(#d9d5cc, #38352f);
+  --quiet: light-dark(#6a655b, #a39d90);
+  --accent: light-dark(#a3420f, #f0a36b);
+  --paper: light-dark(#fbfaf7, #191816);
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  background: var(--paper);
+}
+body {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 0 1rem 4rem;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+}
+header nav {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+}
+.name {
+  font-weight: 700;
+  color: inherit;
+  text-decoration: none;
+}
+a {
+  color: var(--accent);
+}
+nav a[aria-current] {
+  color: inherit;
+  text-decoration-thickness: 2px;
+}
+.status,
+.quiet {
+  color: var(--quiet);
+}
+.status {
+  font-size: 0.9rem;
+}
+.status button {
+  margin-left: 0.5rem;
+}
+h1 {
+  font-size: 1.5rem;
+  margin: 1.5rem 0 0.25rem;
+  text-wrap: balance;
+}
+input[type="search"] {
+  width: min(24rem, 100%);
+  box-sizing: border-box;
+  margin: 1rem 0;
+}
+input,
+button {
+  font: inherit;
+  padding: 0.3rem 0.7rem;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.45rem 0.75rem 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+th {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--quiet);
+}
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pages {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-top: 1rem;
+}
+.path {
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,76 @@
+<script lang="ts">
+  import { get, startScan, type Library, type Problem } from "./lib/api.ts";
+  import { follow, route } from "./lib/route.svelte.ts";
+  import Status from "./lib/Status.svelte";
+  import Album from "./pages/Album.svelte";
+  import Albums from "./pages/Albums.svelte";
+  import Artists from "./pages/Artists.svelte";
+  import Files from "./pages/Files.svelte";
+
+  let library = $state.raw<Library>();
+  let unreachable = $state(false);
+  /** Goes up when a scan ends, so that open lists are read again. */
+  let version = $state(0);
+  let timer: ReturnType<typeof setTimeout>;
+
+  async function refresh() {
+    clearTimeout(timer);
+    const wasRunning = library?.scan.running;
+    try {
+      library = await get<Library>("library");
+      unreachable = false;
+      if (wasRunning && !library.scan.running) version += 1;
+    } catch {
+      unreachable = true;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(refresh, library?.scan.running ? 1_000 : 30_000);
+  }
+  $effect(() => {
+    void refresh();
+    return () => clearTimeout(timer);
+  });
+
+  async function scanNow() {
+    await startScan(false);
+    await refresh();
+  }
+
+  const links = { artists: "Artists", albums: "Albums" };
+  const isProblem = (name: string): name is Problem =>
+    ["missing", "unreadable", "untagged"].includes(name);
+</script>
+
+<svelte:window onhashchange={follow} />
+
+<header>
+  <a class="name" href="#/artists">vibedigger</a>
+  <nav>
+    {#each Object.entries(links) as [page, text] (page)}
+      <a href="#/{page}" aria-current={route.page === page ? "page" : undefined}>{text}</a>
+    {/each}
+  </nav>
+  <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
+</header>
+
+{#if unreachable}
+  <p class="status" role="status">The app is not answering.</p>
+{:else}
+  <Status {library} {refresh} />
+{/if}
+
+<main>
+  {#if route.page === "artists"}
+    <Artists {version} />
+  {:else if route.page === "albums"}
+    <Albums {version} />
+  {:else if route.page === "artist"}
+    <Albums artist={Number(route.argument)} {version} />
+  {:else if route.page === "album"}
+    <Album id={Number(route.argument)} {version} />
+  {:else if route.page === "files" && isProblem(route.argument)}
+    <Files problem={route.argument} {version} />
+  {:else}
+    <p>This page does not exist.</p>
+  {/if}
+</main>

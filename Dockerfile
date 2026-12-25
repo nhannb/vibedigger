@@ -1,3 +1,10 @@
+FROM node:24-slim AS pages
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web .
+RUN npm run build
+
 FROM rust:1.97-slim-trixie AS build
 WORKDIR /src
 # Build the libraries on their own first, so a code change does not rebuild them.
@@ -5,7 +12,7 @@ COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
     && cargo build --release --locked && rm -r src
 COPY src src
-COPY web web
+COPY --from=pages /web/dist web/dist
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:trixie-slim

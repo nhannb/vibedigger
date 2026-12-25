@@ -4,3 +4,5 @@
 !NOTICE
 !src
 !web
+web/dist
+web/node_modules
