@@ -55,9 +55,18 @@ pub struct Service {
     client: Client,
     url: String,
     manners: Manners,
-    /// When the next request may start.
-    next: Mutex<Instant>,
+    pace: Mutex<Pace>,
 }
+
+struct Pace {
+    /// When the next request may start.
+    next: Instant,
+    /// The time between two requests. It grows while the service refuses.
+    gap: Duration,
+}
+
+/// The gap grows to at most this many times the agreed one.
+const SLOWEST: u32 = 4;
 
 enum Failed {
     /// Asking again may help.
@@ -70,8 +79,11 @@ impl Service {
         Self {
             client,
             url: url.trim_end_matches('/').to_owned(),
+            pace: Mutex::new(Pace {
+                next: Instant::now(),
+                gap: manners.gap,
+            }),
             manners,
-            next: Mutex::new(Instant::now()),
         }
     }
 
@@ -85,7 +97,12 @@ impl Service {
         loop {
             self.wait_for_turn().await;
             let (error, wait) = match self.ask(path, query).await {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => {
+                    // Back to the agreed pace, little by little.
+                    let mut pace = self.pace.lock().await;
+                    pace.gap = pace.gap.mul_f64(0.99).max(self.manners.gap);
+                    return Ok(answer);
+                }
                 Err(Failed::ForGood(error)) => return Err(error),
                 Err(Failed::Now(error, wait)) => (error, wait),
             };
@@ -93,8 +110,12 @@ impl Service {
             if error == ProviderError::RateLimited {
                 // For every request to this service, not only this one.
                 let rest = wait.unwrap_or(self.manners.rest).min(LONGEST_WAIT);
-                let mut next = self.next.lock().await;
-                *next = (*next).max(Instant::now() + rest);
+                let mut pace = self.pace.lock().await;
+                pace.gap = pace.gap.mul_f64(1.25).min(self.manners.gap * SLOWEST);
+                // MusicBrainz asks for a rest of no time at all, and then
+                // refuses again.
+                let rest = rest.max(pace.gap * 2 * attempt);
+                pace.next = pace.next.max(Instant::now() + rest);
             } else if attempt < ATTEMPTS {
                 sleep(self.manners.gap * attempt).await;
             }
@@ -107,9 +128,9 @@ impl Service {
 
     async fn wait_for_turn(&self) {
         let turn = {
-            let mut next = self.next.lock().await;
-            let turn = (*next).max(Instant::now());
-            *next = turn + self.manners.gap;
+            let mut pace = self.pace.lock().await;
+            let turn = pace.next.max(Instant::now());
+            pace.next = turn + pace.gap;
             turn
         };
         sleep_until(turn).await;

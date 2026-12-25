@@ -193,7 +193,7 @@ pub fn same_release(a: &Release, b: &Release) -> bool {
 }
 
 /// A title-track single and its album share a title and a year, but not a size.
-fn clearly_other_size(a: &Release, b: &Release) -> bool {
+pub fn clearly_other_size(a: &Release, b: &Release) -> bool {
     match (a.tracks.unwrap_or(0), b.tracks.unwrap_or(0)) {
         (0, _) | (_, 0) => false,
         (a, b) => a.min(b) <= 3 && a.max(b) >= 6,
