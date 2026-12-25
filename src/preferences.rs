@@ -29,6 +29,11 @@ pub struct Preferences {
     /// Link files of a torrent into the library where that is possible, and
     /// copy only those that need other tags.
     pub links: bool,
+    /// Of releases that fit imported files, those on this medium come first,
+    /// such as "CD" or "Vinyl". Only Discogs says.
+    pub preferred_media: String,
+    /// The same for the country of the pressing, such as "Japan".
+    pub preferred_country: String,
     /// The library tasks that run on their own after each scan.
     pub automatic: Automatic,
 }
@@ -58,6 +63,8 @@ impl Default for Preferences {
             template: naming::DEFAULT.into(),
             lyrics: true,
             links: true,
+            preferred_media: String::new(),
+            preferred_country: String::new(),
             automatic: Automatic::default(),
         }
     }
@@ -91,6 +98,18 @@ impl Preferences {
             return Some("The list of qualities is not valid.".into());
         }
         naming::problem(&self.template)
+    }
+
+    /// How many of the wishes a pressing meets.
+    pub fn wishes_met(&self, edition: Option<&str>) -> usize {
+        let edition = edition.unwrap_or_default().to_lowercase();
+        let parts: Vec<&str> = edition.split(" · ").collect();
+        let has = |wish: &str| {
+            let wish = wish.trim().to_lowercase();
+            !wish.is_empty()
+                && (parts.iter().take(2)).any(|part| part.split(", ").any(|word| word == wish))
+        };
+        usize::from(has(&self.preferred_media)) + usize::from(has(&self.preferred_country))
     }
 
     /// Whether the file should be left as it is.
@@ -128,6 +147,21 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wished_medium_and_country_are_counted() {
+        let preferences = Preferences {
+            preferred_media: "cd".into(),
+            preferred_country: "Japan".into(),
+            ..Preferences::default()
+        };
+        assert_eq!(
+            preferences.wishes_met(Some("CD, Album · Japan · Toshiba X")),
+            2
+        );
+        assert_eq!(preferences.wishes_met(Some("Vinyl, LP · France")), 0);
+        assert_eq!(preferences.wishes_met(None), 0);
+    }
 
     #[test]
     fn lossless_is_good_enough_by_default() {

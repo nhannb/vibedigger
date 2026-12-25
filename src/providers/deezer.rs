@@ -146,6 +146,7 @@ fn found_album(mut album: Album) -> Option<FoundAlbum> {
         artist_id: artist.id.to_string(),
         artist: artist.name,
         release: release(album),
+        edition: None,
     })
 }
 

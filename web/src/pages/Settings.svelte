@@ -156,6 +156,24 @@
       library is on another disk.
     </p>
 
+    <h2>Imports</h2>
+    <p>
+      <label>
+        Preferred medium
+        <input type="text" bind:value={preferences.preferred_media} placeholder="CD or Vinyl" />
+      </label>
+    </p>
+    <p>
+      <label>
+        Preferred country
+        <input type="text" bind:value={preferences.preferred_country} placeholder="Japan" />
+      </label>
+    </p>
+    <p class="quiet">
+      Of pressings that fit your files, these come first. Only Discogs says which is which, and it
+      needs a token in the settings file.
+    </p>
+
     <h2>Without asking</h2>
     <p class="quiet">
       These run on their own after each scan. While they are off, “Tidy up” shows what they would

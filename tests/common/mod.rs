@@ -106,6 +106,7 @@ impl Shelf {
                 artist_id: artist.id.clone(),
                 artist: artist.name.clone(),
                 release: release.clone(),
+                edition: None,
             })
         });
         albums.collect()
@@ -301,6 +302,7 @@ impl Clips for Painter {
 pub fn no_providers() -> Providers {
     Providers {
         discographies: Vec::new(),
+        editions: Vec::new(),
         registry: Arc::new(Links::default()),
         biographers: Vec::new(),
         similar: Arc::new(Reader::default()),

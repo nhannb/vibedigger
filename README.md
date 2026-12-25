@@ -153,9 +153,12 @@ copied.
 
 1. Each album gets a proposed match, by its tags or else by its folder and file names. If none fits,
    it says so and proposes nothing.
-2. You can pick another release, search for one, and change the song of any file or leave it out.
-3. The page shows where each file would go, and which file you have already. Nothing has moved yet.
-4. The files that you tick get the same checks as downloads, then their tags, cover and name.
+2. With a Discogs token, set as `discogs.token`, a catalog number in your tags finds the exact
+   pressing, and **Settings** can put a medium or country first. Without a number or a wish, Discogs
+   is only asked when nobody else knows the album.
+3. You can pick another release, search for one, and change the song of any file or leave it out.
+4. The page shows where each file would go, and which file you have already. Nothing has moved yet.
+5. The files that you tick get the same checks as downloads, then their tags, cover and name.
 
 A file that fails goes to the quarantine, and its original stays in the import folder. An original is
 removed only once its song is in the library. Other files, such as booklets, stay.
@@ -257,6 +260,7 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `metadata.country`, the iTunes store to ask first | `VIBEDIGGER_METADATA_COUNTRY` | `US` |
 | `metadata.contact`, see below | `VIBEDIGGER_METADATA_CONTACT` | none |
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
+| `discogs.token` | `VIBEDIGGER_DISCOGS_TOKEN` | |
 
 Releases are looked up at Deezer, iTunes and MusicBrainz, biographies at TheAudioDB and Wikipedia,
 similar artists at ListenBrainz and lyrics at LRCLIB. None needs a key. MusicBrainz asks every app
