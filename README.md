@@ -4,8 +4,8 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** milestone 1 of 8. It indexes a music folder and lists its artists, albums and songs. It
-never changes, moves or deletes a music file yet.
+**Status:** milestone 2 of 8. It indexes a music folder and shows what each artist released, next to
+what you have. It never changes, moves or deletes a music file yet.
 
 ## Run it
 
@@ -15,7 +15,7 @@ only for this.
 ```sh
 npm --prefix web ci && npm --prefix web run build
 cargo run              # http://127.0.0.1:8077
-cargo run -- check     # are the folders and the database set up?
+cargo run -- check     # are the folders, database and services in order?
 cargo run -- scan      # index the music folder once, without the web page
 ```
 
@@ -44,6 +44,19 @@ has a button to say so.
 
 Hidden files, linked folders and Synology's `@eaDir` are skipped.
 
+## Discographies
+
+Opening an artist's page reads what they released, if the list is over 12 hours old. The lists of
+artists you follow are read every day. The first of Deezer, iTunes and MusicBrainz that knows the
+artist gives the main list, and the others fill its gaps. If a service does not answer, the page
+says so and keeps what it had.
+
+Editions of one album share a card. Its song count is that of the most complete edition, and a song
+you have on any edition counts. On the album's page you can pick another edition.
+
+If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
+the right artist.
+
 For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
 change.
 
@@ -64,7 +77,13 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `media_server.music_path`, as it sees it | `VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH` | same as here |
 | `listening.provider`: `owned`, `listenbrainz` | `VIBEDIGGER_LISTENING` | `owned` |
 | `listening.user`, `.token` | `VIBEDIGGER_LISTENING_USER`, `_TOKEN` | |
+| `metadata.country`, the iTunes store to ask first | `VIBEDIGGER_METADATA_COUNTRY` | `US` |
+| `metadata.contact`, see below | `VIBEDIGGER_METADATA_CONTACT` | none |
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
+
+Releases are looked up at Deezer, iTunes and MusicBrainz, which need no key. MusicBrainz asks every
+app for a web address or email to write to, and may block one without it. Put yours in
+`metadata.contact`. It is sent to all three with each request.
 
 `VIBEDIGGER_LOG` sets the log level, for example `debug`.
 

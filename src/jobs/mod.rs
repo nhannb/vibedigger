@@ -11,6 +11,10 @@ use serde::Serialize;
 use crate::db::{Db, DbError};
 use crate::library::scan::{self, Progress, unix_now};
 
+mod discography;
+
+pub use discography::DiscographyJob;
+
 const SCAN: &str = "scan";
 const SCAN_EVERY: Duration = Duration::from_secs(60 * 60);
 

@@ -10,7 +10,7 @@ fn run(command: &str, root: &std::path::Path) -> (bool, String) {
         stdout,
         stderr,
     } = Command::new(env!("CARGO_BIN_EXE_vibedigger"))
-        .arg(command)
+        .args(command.split(' '))
         .env("VIBEDIGGER_DATA_DIR", root.join("data"))
         .env("VIBEDIGGER_MUSIC_DIR", root.join("music"))
         .env("VIBEDIGGER_DOWNLOADS_DIR", root.join("downloads"))
@@ -30,12 +30,12 @@ fn check_and_scan_report_what_they_find() {
         !good && text.contains("cannot open the music folder"),
         "{text}"
     );
-    assert!(!run("check", root.path()).0);
+    assert!(!run("check --offline", root.path()).0);
 
     fs::create_dir(root.path().join("music")).unwrap();
     fs::create_dir(root.path().join("downloads")).unwrap();
     fs::write(root.path().join("music/a.mp3"), "not music").unwrap();
-    assert!(run("check", root.path()).0);
+    assert!(run("check --offline", root.path()).0);
     let (good, text) = run("scan", root.path());
     assert!(good && text.contains("\"unreadable\": 1"), "{text}");
     assert!(!run("dance", root.path()).0);

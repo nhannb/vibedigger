@@ -10,8 +10,9 @@ use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
-use vibedigger::jobs::ScanJob;
+use vibedigger::jobs::{DiscographyJob, ScanJob};
 use vibedigger::library::scan::{self, Progress};
+use vibedigger::providers::Providers;
 use vibedigger::web::{self, App};
 use vibedigger::{APP_NAME, APP_VERSION};
 
@@ -20,7 +21,8 @@ Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
   scan       Compare the music folder with the library once
-  check      Check the settings, folders and database
+  check      Check the settings, folders, database and outside services
+             (--offline leaves out the services)
   version    Print the version
 
 Settings come from the file named in VIBEDIGGER_CONFIG and from the
@@ -57,7 +59,11 @@ fn load_config() -> anyhow::Result<Config> {
 }
 
 fn run_check() -> anyhow::Result<ExitCode> {
-    let findings = check::run(&load_config()?);
+    let config = load_config()?;
+    let mut findings = check::run(&config);
+    if std::env::args().nth(2).as_deref() != Some("--offline") {
+        findings.extend(runtime()?.block_on(check::run_online(&config)));
+    }
     for finding in &findings {
         println!("{finding}");
     }
@@ -128,10 +134,17 @@ fn serve() -> anyhow::Result<ExitCode> {
         };
         let scan = ScanJob::new(db.clone(), config.library.music_dir);
         tokio::spawn(Arc::clone(&scan).run_hourly());
-        axum::serve(listener, web::router(App { db, scan }))
+        let discography = DiscographyJob::new(db.clone(), Providers::new(&config.metadata)?);
+        tokio::spawn(Arc::clone(&discography).watch_followed());
+        let app = App {
+            db,
+            scan,
+            discography,
+        };
+        axum::serve(listener, web::router(app))
             .with_graceful_shutdown(stop)
             .await?;
-        // A scan saves its work in small steps, so it can be dropped here.
+        // The jobs save their work in small steps, so they can be dropped here.
         std::process::exit(0)
     })
 }

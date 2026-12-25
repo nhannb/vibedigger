@@ -6,15 +6,18 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Serialize;
 
+use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
-use crate::jobs::ScanJob;
+use crate::jobs::{DiscographyJob, ScanJob};
 use crate::{APP_NAME, APP_VERSION};
 
+mod album;
+mod artist;
 mod library;
 
 #[derive(RustEmbed)]
@@ -27,6 +30,7 @@ struct PageFiles;
 pub struct App {
     pub db: Db,
     pub scan: Arc<ScanJob>,
+    pub discography: Arc<DiscographyJob>,
 }
 
 pub fn router(app: App) -> Router {
@@ -34,8 +38,23 @@ pub fn router(app: App) -> Router {
         .route("/api/health", get(health))
         .route("/api/library", get(library::overview))
         .route("/api/artists", get(library::artists))
+        .route("/api/artists/{id}", get(artist::page))
+        .route("/api/artists/{id}/releases", post(artist::read_releases))
+        .route("/api/artists/{id}/followed", put(artist::follow))
+        .route("/api/artists/{id}/candidates", get(artist::candidates))
+        .route(
+            "/api/artists/{id}/matches/{source}",
+            put(artist::pick_match),
+        )
+        .route(
+            "/api/artists/{id}/matches/{source}",
+            delete(artist::undo_match),
+        )
         .route("/api/albums", get(library::albums))
-        .route("/api/albums/{id}", get(library::album))
+        .route("/api/albums/{id}", get(album::page))
+        .route("/api/albums/{id}/songs", post(album::read_songs))
+        .route("/api/albums/{id}/target", put(album::lock_edition))
+        .route("/api/albums/{id}/target", delete(album::unlock_edition))
         .route("/api/files", get(library::problem_files))
         .route("/api/scan", post(library::start_scan))
         .fallback(page_file)
@@ -46,6 +65,7 @@ pub fn router(app: App) -> Router {
 enum Failure {
     NotFound,
     Database(DbError),
+    Provider(ProviderError),
 }
 
 impl From<DbError> for Failure {
@@ -58,6 +78,7 @@ impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
             Self::NotFound => (StatusCode::NOT_FOUND, "not found").into_response(),
+            Self::Provider(error) => (StatusCode::BAD_GATEWAY, error.to_string()).into_response(),
             Self::Database(error) => {
                 tracing::error!(%error, "request failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()

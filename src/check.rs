@@ -6,7 +6,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::config::Config;
+use crate::contracts::Outcome;
 use crate::db::Db;
+use crate::providers::Providers;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -54,6 +56,32 @@ pub fn run(config: &Config) -> Vec<Finding> {
                        copy. Mount their common parent folder once instead"
                     .into(),
             }
+        });
+    }
+    findings
+}
+
+/// Asks each metadata provider about an artist that all of them know.
+pub async fn run_online(config: &Config) -> Vec<Finding> {
+    let providers = match Providers::new(&config.metadata) {
+        Ok(providers) => providers,
+        Err(error) => return vec![bad(format!("metadata providers: {error}"))],
+    };
+    let mut findings = Vec::new();
+    for provider in &providers.discographies {
+        let name = provider.name();
+        findings.push(match provider.search_artists("Radiohead").await {
+            Outcome::Results(_) => good(format!("{name} answers")),
+            Outcome::Empty => bad(format!("{name} answers, but does not know Radiohead")),
+            Outcome::AccessError(error) => bad(format!("{name}: {error}")),
+        });
+    }
+    if config.metadata.contact.is_none() {
+        findings.push(Finding {
+            verdict: Verdict::Warning,
+            text: "no [metadata] contact is set. MusicBrainz asks for a web address or email, \
+                   and may block an app without one"
+                .into(),
         });
     }
     findings

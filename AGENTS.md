@@ -6,8 +6,7 @@ Before pushing: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 - `src/rules/` holds pure decisions translated from SoulSync. They do no I/O and must match the
   recorded answers in `tests/golden/`. If a test there fails, fix the Rust. Never edit an answer
   file by hand: see `tools/golden/README.md`.
-- In translated patterns use `text::WORD` and `text::SPACE`, not `\w` and `\s`. Rust and Python
-  disagree on them.
+- Compile translated patterns with `text::pattern`, which keeps Python's meaning of `\w` and `\s`.
 - Only `src/providers/` may name an outside service such as Plex or ListenBrainz. Everything else
   uses the traits in `src/contracts.rs`.
 - Paths in the database are `LibraryPath`: relative to the music folder.

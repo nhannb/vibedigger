@@ -14,6 +14,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 use tokio::runtime::Handle;
 
+use super::catalogue;
 use super::index::{self, ReadFile};
 use super::tags;
 use crate::contracts::LibraryPath;
@@ -233,6 +234,7 @@ fn read_files(
     files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     progress.total.store(files.len(), Ordering::Relaxed);
     let mut unreadable = 0;
+    let mut artists: HashSet<i64> = HashSet::new();
     let mut files = files.into_iter().peekable();
     while files.peek().is_some() {
         let mut batch = Vec::with_capacity(BATCH);
@@ -242,14 +244,32 @@ fn read_files(
             batch.push(file);
             progress.done.fetch_add(1, Ordering::Relaxed);
         }
-        index.write(move |tx| {
+        let touched = index.write(move |tx| {
             batch
                 .iter()
-                .try_for_each(|file| index::store_file(tx, file, now))
+                .map(|file| index::store_file(tx, file, now))
+                .collect::<rusqlite::Result<Vec<_>>>()
         })?;
+        artists.extend(touched.into_iter().flatten());
     }
     index.write(index::remove_empty)?;
+    link_albums(index, artists)?;
     Ok(unreadable)
+}
+
+/// Finds the editions and shared songs among the albums of these artists.
+fn link_albums(index: &Index<'_>, artists: HashSet<i64>) -> Result<(), DbError> {
+    let artists: Vec<i64> = artists.into_iter().collect();
+    for few in artists.chunks(BATCH) {
+        let few = few.to_vec();
+        index.write(move |tx| {
+            few.iter().try_for_each(|&artist| {
+                catalogue::choose_targets(tx, artist)?;
+                catalogue::link_songs(tx, artist)
+            })
+        })?;
+    }
+    Ok(())
 }
 
 fn read_file(music_dir: &Path, found: Found) -> ReadFile {

@@ -30,6 +30,8 @@ const ENV: &[(&str, &str, &str)] = &[
     ("VIBEDIGGER_LISTENING", "listening", "provider"),
     ("VIBEDIGGER_LISTENING_USER", "listening", "user"),
     ("VIBEDIGGER_LISTENING_TOKEN", "listening", "token"),
+    ("VIBEDIGGER_METADATA_COUNTRY", "metadata", "country"),
+    ("VIBEDIGGER_METADATA_CONTACT", "metadata", "contact"),
     ("VIBEDIGGER_ACOUSTID_APP_KEY", "acoustid", "app_key"),
     ("VIBEDIGGER_ACOUSTID_USER_KEY", "acoustid", "user_key"),
 ];
@@ -47,6 +49,7 @@ pub struct Config {
     pub slskd: Option<Slskd>,
     pub media_server: Option<MediaServer>,
     pub listening: Listening,
+    pub metadata: Metadata,
     pub acoustid: Option<Acoustid>,
 }
 
@@ -100,6 +103,17 @@ pub enum ListeningKind {
     ListenBrainz,
 }
 
+/// Where artists and releases are looked up. No service here needs a key.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Metadata {
+    /// The store to look in first, as two letters.
+    pub country: String,
+    /// A web address or email that is sent with each request. MusicBrainz asks
+    /// for one, to write to when an app misbehaves instead of blocking it.
+    pub contact: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Acoustid {
@@ -134,7 +148,17 @@ impl Default for Config {
             slskd: None,
             media_server: None,
             listening: Listening::default(),
+            metadata: Metadata::default(),
             acoustid: None,
+        }
+    }
+}
+
+impl Default for Metadata {
+    fn default() -> Self {
+        Self {
+            country: "US".into(),
+            contact: None,
         }
     }
 }

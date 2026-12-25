@@ -1,9 +1,9 @@
 //! The library pages: artists, albums and files that need attention.
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 
 use super::{App, Failure};
@@ -19,7 +19,6 @@ pub struct ListQuery {
     page: u32,
     #[serde(default)]
     search: String,
-    artist: Option<i64>,
 }
 
 impl ListQuery {
@@ -81,8 +80,12 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
     let scan = app.scan.status().await?;
     let overview = app.db.read(|c| {
         c.query_row(
-            "SELECT (SELECT count(*) FROM artist), (SELECT count(*) FROM album),
-                    (SELECT count(*) FROM track),
+            "SELECT (SELECT count(*) FROM artist
+                     WHERE id IN (SELECT artist_id FROM album JOIN track ON album_id = album.id
+                                  JOIN file ON file.track_id = track.id)),
+                    (SELECT count(DISTINCT album_id) FROM track
+                     JOIN file ON file.track_id = track.id),
+                    (SELECT count(DISTINCT track_id) FROM file),
                     (SELECT count(*) FROM file WHERE missing_since IS NULL),
                     (SELECT count(*) FROM file WHERE missing_since IS NOT NULL),
                     (SELECT count(*) FROM file WHERE read_error IS NOT NULL),
@@ -111,28 +114,44 @@ pub struct ArtistRow {
     name: String,
     albums: i64,
     tracks: i64,
+    followed: bool,
 }
+
+/// Lists show what has files. What only a provider lists is on its artist's page.
+const ALBUM_HAS_FILES: &str = "EXISTS (SELECT 1 FROM track JOIN file ON file.track_id = track.id
+    WHERE album_id = album.id)";
 
 pub async fn artists(
     State(app): State<App>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<ArtistRow>>, Failure> {
     let rows = app.db.read(move |c| {
+        let filter = format!(
+            "WHERE name_key LIKE ?1 ESCAPE '\\' AND (followed = 1 OR EXISTS
+                 (SELECT 1 FROM album WHERE artist_id = artist.id AND {ALBUM_HAS_FILES}))"
+        );
         page(
             c,
-            "SELECT count(*) FROM artist WHERE name_key LIKE ?1 ESCAPE '\\'",
-            "SELECT id, name, (SELECT count(*) FROM album WHERE artist_id = artist.id),
-                    (SELECT count(*) FROM track JOIN album ON album.id = track.album_id
-                     WHERE album.artist_id = artist.id)
-             FROM artist WHERE name_key LIKE ?1 ESCAPE '\\' ORDER BY name_key, id",
+            &format!("SELECT count(*) FROM artist {filter}"),
+            &format!(
+                "SELECT id, name, followed,
+                        (SELECT count(DISTINCT album.id) FROM album
+                         JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
+                         WHERE artist_id = artist.id),
+                        (SELECT count(DISTINCT track.id) FROM album
+                         JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
+                         WHERE artist_id = artist.id)
+                 FROM artist {filter} ORDER BY name_key, id"
+            ),
             params![query.pattern()],
             query.offset(),
             |row| {
                 Ok(ArtistRow {
                     id: row.get(0)?,
                     name: row.get(1)?,
-                    albums: row.get(2)?,
-                    tracks: row.get(3)?,
+                    followed: row.get(2)?,
+                    albums: row.get(3)?,
+                    tracks: row.get(4)?,
                 })
             },
         )
@@ -142,20 +161,22 @@ pub async fn artists(
 
 #[derive(Serialize)]
 pub struct AlbumRow {
-    id: i64,
-    title: String,
-    kind: String,
-    release_date: Option<String>,
-    artist_id: i64,
-    artist: String,
-    tracks: i64,
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub release_date: Option<String>,
+    pub artist_id: i64,
+    pub artist: String,
+    /// The songs that have a file.
+    pub tracks: i64,
 }
 
-const ALBUM: &str = "SELECT album.id, title, kind, release_date, artist_id, artist.name,
-        (SELECT count(*) FROM track WHERE album_id = album.id)
+pub const ALBUM: &str = "SELECT album.id, title, kind, release_date, artist_id, artist.name,
+        (SELECT count(DISTINCT track.id) FROM track JOIN file ON file.track_id = track.id
+         WHERE album_id = album.id)
     FROM album JOIN artist ON artist.id = artist_id";
 
-fn album_row(row: &Row<'_>) -> rusqlite::Result<AlbumRow> {
+pub fn album_row(row: &Row<'_>) -> rusqlite::Result<AlbumRow> {
     Ok(AlbumRow {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -172,87 +193,17 @@ pub async fn albums(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<AlbumRow>>, Failure> {
     let rows = app.db.read(move |c| {
-        // One artist's albums go newest first, and all albums by title.
-        let (filter, order) = match query.artist {
-            Some(_) => (
-                "artist_id = ?2 AND",
-                "release_date DESC, title_key, album.id",
-            ),
-            None => ("?2 IS NULL AND", "title_key, album.id"),
-        };
-        let filter = format!("WHERE {filter} title_key LIKE ?1 ESCAPE '\\'");
+        let filter = format!("WHERE title_key LIKE ?1 ESCAPE '\\' AND {ALBUM_HAS_FILES}");
         page(
             c,
             &format!("SELECT count(*) FROM album {filter}"),
-            &format!("{ALBUM} {filter} ORDER BY {order}"),
-            params![query.pattern(), query.artist],
+            &format!("{ALBUM} {filter} ORDER BY title_key, album.id"),
+            params![query.pattern()],
             query.offset(),
             album_row,
         )
     });
     Ok(Json(rows.await?))
-}
-
-#[derive(Serialize)]
-pub struct AlbumDetail {
-    #[serde(flatten)]
-    album: AlbumRow,
-    /// One row for each file, or one without a file.
-    songs: Vec<Song>,
-}
-
-#[derive(Serialize)]
-pub struct Song {
-    track_id: i64,
-    disc: i64,
-    number: Option<i64>,
-    title: String,
-    artist: String,
-    path: Option<String>,
-    format: Option<String>,
-    bitrate: Option<i64>,
-    sample_rate: Option<i64>,
-    bit_depth: Option<i64>,
-    duration_ms: Option<i64>,
-    missing: bool,
-}
-
-pub async fn album(
-    State(app): State<App>,
-    Path(id): Path<i64>,
-) -> Result<Json<AlbumDetail>, Failure> {
-    let found = app.db.read(move |c| {
-        let album = c
-            .prepare_cached(&format!("{ALBUM} WHERE album.id = ?1"))?
-            .query_row([id], album_row)
-            .optional()?;
-        let songs = c
-            .prepare_cached(
-                "SELECT track.id, disc, number, title, artist_credit, path, format, bitrate,
-                        sample_rate, bit_depth, file.duration_ms, missing_since IS NOT NULL
-                 FROM track LEFT JOIN file ON file.track_id = track.id
-                 WHERE album_id = ?1 ORDER BY disc, number, track.id, path",
-            )?
-            .query_map([id], |row| {
-                Ok(Song {
-                    track_id: row.get(0)?,
-                    disc: row.get(1)?,
-                    number: row.get(2)?,
-                    title: row.get(3)?,
-                    artist: row.get(4)?,
-                    path: row.get(5)?,
-                    format: row.get(6)?,
-                    bitrate: row.get(7)?,
-                    sample_rate: row.get(8)?,
-                    bit_depth: row.get(9)?,
-                    duration_ms: row.get(10)?,
-                    missing: row.get(11)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
-        Ok(album.map(|album| AlbumDetail { album, songs }))
-    });
-    found.await?.map(Json).ok_or(Failure::NotFound)
 }
 
 #[derive(Deserialize)]

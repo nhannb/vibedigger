@@ -1,13 +1,18 @@
 //! The web API over a small library.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use std::sync::Arc;
+
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use vibedigger::db::Db;
-use vibedigger::jobs::ScanJob;
+use vibedigger::jobs::{DiscographyJob, ScanJob};
+use vibedigger::providers::Providers;
 use vibedigger::web::{App, router};
 
 async fn app(sql: &'static str) -> (tempfile::TempDir, Db, Router) {
@@ -15,7 +20,17 @@ async fn app(sql: &'static str) -> (tempfile::TempDir, Db, Router) {
     let db = Db::open(&folder.path().join("test.db")).unwrap();
     db.write(move |t| t.execute_batch(sql)).await.unwrap();
     let scan = ScanJob::new(db.clone(), folder.path().join("music"));
-    (folder, db.clone(), router(App { db, scan }))
+    let providers = Providers {
+        discographies: Vec::new(),
+        registry: Arc::new(common::Links::default()),
+    };
+    let discography = DiscographyJob::new(db.clone(), providers);
+    let app = App {
+        db: db.clone(),
+        scan,
+        discography,
+    };
+    (folder, db, router(app))
 }
 
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, String) {
@@ -36,7 +51,8 @@ async fn json(router: &Router, path: &str) -> Value {
 }
 
 const LIBRARY: &str = "
-    INSERT INTO artist (id, name, name_key) VALUES (1, 'AC/DC', 'ac dc'), (2, 'Air', 'air');
+    INSERT INTO artist (id, name, name_key, followed) VALUES
+        (1, 'AC/DC', 'ac dc', 1), (2, 'Air', 'air', 0);
     INSERT INTO album (id, artist_id, title, title_key, kind, release_date) VALUES
         (1, 1, 'Powerage', 'powerage', 'album', '1978'),
         (2, 2, 'Moon Safari', 'moon safari', 'album', '1998-01-16'),
@@ -74,6 +90,7 @@ async fn lists_search_and_filter() {
             .collect()
     };
     let artists = json(&router, "/api/artists").await;
+    // AC/DC has no files, but is followed. Air's second album has none.
     assert_eq!(
         (&artists["total"], names(&artists, "name")),
         (&json!(2), vec![json!("AC/DC"), json!("Air")])
@@ -83,7 +100,7 @@ async fn lists_search_and_filter() {
             &artists["items"][1]["albums"],
             &artists["items"][1]["tracks"]
         ),
-        (&json!(2), &json!(2))
+        (&json!(1), &json!(1))
     );
 
     assert_eq!(
@@ -98,11 +115,7 @@ async fn lists_search_and_filter() {
         (&json!(2), 0)
     );
 
-    assert_eq!(names(&json(&router, "/api/albums").await, "id"), [2, 1, 3]);
-    assert_eq!(
-        names(&json(&router, "/api/albums?artist=2").await, "id"),
-        [3, 2]
-    );
+    assert_eq!(names(&json(&router, "/api/albums").await, "id"), [2]);
 }
 
 #[tokio::test]

@@ -1,0 +1,290 @@
+//! The metadata providers against made-up servers.
+#![allow(clippy::unwrap_used)]
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use vibedigger::contracts::{ArtistRegistry, Discography, Outcome, ProviderError};
+use vibedigger::providers::deezer::Deezer;
+use vibedigger::providers::itunes::Itunes;
+use vibedigger::providers::musicbrainz::MusicBrainz;
+use vibedigger::rules::discography::ReleaseKind;
+use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const AIR: &str = "cb67438a-7f50-4f2b-a6f1-2bb2729fd538";
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder().no_proxy().build().unwrap()
+}
+
+fn ok(body: Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(body)
+}
+
+async fn answer(server: &MockServer, at: &str, body: Value) {
+    let mock = Mock::given(method("GET")).and(path(at));
+    mock.respond_with(ok(body)).mount(server).await;
+}
+
+fn results<T>(outcome: Outcome<T>) -> T {
+    match outcome {
+        Outcome::Results(value) => value,
+        Outcome::Empty => panic!("nothing was found"),
+        Outcome::AccessError(error) => panic!("{error}"),
+    }
+}
+
+fn deezer_albums(ids: std::ops::Range<u64>, next: Option<&str>) -> Value {
+    let albums = ids.map(|id| {
+        json!({"id": id, "title": format!("Album {id}"), "release_date": "1998-01-16",
+               "record_type": "ep", "explicit_lyrics": false})
+    });
+    json!({"data": albums.collect::<Vec<_>>(), "next": next})
+}
+
+#[tokio::test]
+async fn deezer_reads_every_page_of_releases() {
+    let server = MockServer::start().await;
+    for (index, body) in [
+        ("0", deezer_albums(0..100, Some("more"))),
+        ("100", deezer_albums(100..130, None)),
+    ] {
+        Mock::given(path("/artist/27/albums"))
+            .and(query_param("index", index))
+            .respond_with(ok(body))
+            .mount(&server)
+            .await;
+    }
+    let deezer = Deezer::new(client(), &server.uri());
+    let releases = results(deezer.releases("27").await);
+    assert_eq!(releases.len(), 130);
+    assert_eq!(
+        (releases[129].id.as_str(), releases[129].kind),
+        ("129", ReleaseKind::Ep)
+    );
+    assert_eq!(
+        (releases[0].tracks, releases[0].explicit),
+        (None, Some(false))
+    );
+    // A Spotify id that starts with a digit is not asked about.
+    assert_eq!(deezer.releases("5bPOuhK95").await, Outcome::Empty);
+}
+
+#[tokio::test]
+async fn half_a_discography_is_an_error_and_not_a_list() {
+    let server = MockServer::start().await;
+    Mock::given(query_param("index", "0"))
+        .respond_with(ok(deezer_albums(0..100, Some("more"))))
+        .mount(&server)
+        .await;
+    let deezer = Deezer::new(client(), &server.uri());
+    assert!(matches!(
+        deezer.releases("27").await,
+        Outcome::AccessError(_)
+    ));
+}
+
+#[tokio::test]
+async fn deezers_errors_come_with_status_200() {
+    let error = |code: u32| json!({"error": {"type": "x", "message": "x", "code": code}});
+    let server = MockServer::start().await;
+    answer(&server, "/artist/1", error(800)).await;
+    // The quota is used up once, and the second try works.
+    Mock::given(path("/artist/2"))
+        .respond_with(ok(error(4)))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    answer(&server, "/artist/2", json!({"id": 2, "name": "Air"})).await;
+
+    let deezer = Deezer::new(client(), &server.uri());
+    assert_eq!(deezer.artist("1").await, Outcome::Empty);
+    let start = Instant::now();
+    assert_eq!(results(deezer.artist("2").await).name, "Air");
+    assert!(start.elapsed() >= Duration::from_secs(5), "did not wait");
+}
+
+#[tokio::test]
+async fn deezer_songs() {
+    let server = MockServer::start().await;
+    let song = json!({"title": "Sexy Boy", "duration": 298, "track_position": 2, "disk_number": 1,
+                      "isrc": "FRZ119700491", "artist": {"name": "Air"}});
+    answer(&server, "/album/7/tracks", json!({"data": [song]})).await;
+    let songs = results(Deezer::new(client(), &server.uri()).songs("7").await);
+    assert_eq!((songs[0].number, songs[0].duration_ms), (2, Some(298_000)));
+    assert_eq!(songs[0].isrc.as_deref(), Some("FRZ119700491"));
+}
+
+#[tokio::test]
+async fn an_unreachable_service_is_an_outage() {
+    // Nothing listens on port 1.
+    let outcome = Deezer::new(client(), "http://127.0.0.1:1")
+        .artist("1")
+        .await;
+    assert!(
+        matches!(outcome, Outcome::AccessError(ProviderError::Unreachable(_))),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn itunes_reads_types_from_titles_and_tries_other_stores() {
+    let server = MockServer::start().await;
+    Mock::given(path("/lookup"))
+        .and(query_param("country", "VN"))
+        .respond_with(ok(
+            json!({"results": [{"wrapperType": "artist", "artistId": 5}]}),
+        ))
+        .mount(&server)
+        .await;
+    let collection = |id: u32, name: &str, how: &str| {
+        json!({"wrapperType": "collection", "collectionId": id, "collectionName": name,
+               "collectionType": "Album", "trackCount": 3, "collectionExplicitness": how,
+               "releaseDate": "1998-01-16T08:00:00Z",
+               "artworkUrl100": "https://x/100x100bb.jpg"})
+    };
+    let albums = json!({"results": [
+        {"wrapperType": "artist", "artistId": 5, "artistName": "Air"},
+        collection(1, "Sexy Boy - Single", "notExplicit"),
+        collection(2, "Premiers symptômes - EP", "explicit"),
+        collection(3, "Moon Safari", "cleaned"),
+    ]});
+    Mock::given(path("/lookup"))
+        .and(query_param("country", "US"))
+        .respond_with(ok(albums))
+        .mount(&server)
+        .await;
+    let itunes = Itunes::new(client(), &server.uri(), "vn");
+    let releases = results(itunes.releases("5").await);
+    let shape: Vec<_> = releases
+        .iter()
+        .map(|r| (r.title.as_str(), r.kind, r.explicit))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("Sexy Boy", ReleaseKind::Single, Some(false)),
+            ("Premiers symptômes", ReleaseKind::Ep, Some(true)),
+            ("Moon Safari", ReleaseKind::Album, Some(false)),
+        ]
+    );
+    assert_eq!(releases[0].date.as_deref(), Some("1998-01-16"));
+    assert_eq!(
+        releases[0].cover_url.as_deref(),
+        Some("https://x/300x300bb.jpg")
+    );
+}
+
+#[tokio::test]
+async fn musicbrainz_completes_the_largest_official_edition_that_is_no_box_set() {
+    let server = MockServer::start().await;
+    let edition = |id: &str, status: &str, media: Value| json!({"id": id, "title": "Nevermind", "status": status, "date": "1991", "media": media});
+    let cd = |tracks: u32| json!({"format": "CD", "track-count": tracks});
+    let editions = json!({"releases": [
+        edition("standard", "Official", json!([cd(13)])),
+        edition("with-film", "Official", json!([cd(13), {"format": "DVD-Video", "track-count": 30}])),
+        edition("deluxe", "Official", json!([cd(20), cd(20)])),
+        edition("box", "Official", json!([cd(70)])),
+        edition("bootleg", "Bootleg", json!([cd(50)])),
+    ]});
+    answer(&server, "/release", editions).await;
+    let track = |title: &str| {
+        json!({"position": 1, "title": title, "length": 301_000,
+               "artist-credit": [{"name": "Nirvana", "joinphrase": " feat. "}, {"name": "Someone"}],
+               "recording": {"id": "r", "isrcs": ["USGF19942501"]}})
+    };
+    let deluxe = json!({"id": "deluxe", "title": "Nevermind", "media": [
+        {"format": "CD", "position": 1, "track-count": 1, "tracks": [track("Lithium")]},
+        {"format": "CD", "position": 2, "track-count": 1, "tracks": [track("Aneurysm")]},
+    ]});
+    answer(&server, "/release/deluxe", deluxe).await;
+    let songs = results(MusicBrainz::new(client(), &server.uri()).songs(AIR).await);
+    let second = &songs[1];
+    assert_eq!(
+        (second.disc, second.title.as_str(), second.artist.as_str()),
+        (2, "Aneurysm", "Nirvana feat. Someone")
+    );
+    assert_eq!(second.recording_mbid.as_deref(), Some("r"));
+}
+
+#[tokio::test]
+async fn musicbrainz_lists_releases_and_knows_the_artist_elsewhere() {
+    let server = MockServer::start().await;
+    Mock::given(path("/release-group"))
+        .and(query_param("offset", "0"))
+        .and(query_param("release-group-status", "website-default"))
+        .respond_with(ok(json!({"release-group-count": 2, "release-groups": [
+            {"id": "a", "title": "Moon Safari", "primary-type": "Album", "first-release-date": "1998-01-16"},
+            {"id": "b", "title": "Late Night Tales", "primary-type": "Album",
+             "secondary-types": ["Compilation", "DJ-mix"], "first-release-date": ""},
+        ]})))
+        .mount(&server)
+        .await;
+    let artist = json!({"id": AIR, "name": "Air",
+    "genres": [{"name": "pop", "count": 1}, {"name": "downtempo", "count": 9}],
+    "relations": [
+        {"url": {"resource": "https://www.deezer.com/artist/27"}},
+        {"url": {"resource": "https://old.example"}, "ended": true},
+        {"type": "no address"},
+    ]});
+    answer(&server, &format!("/artist/{AIR}"), artist).await;
+
+    let musicbrainz = MusicBrainz::new(client(), &server.uri());
+    let releases = results(musicbrainz.releases(AIR).await);
+    assert_eq!(releases[1].kind, ReleaseKind::Compilation);
+    assert_eq!(releases[1].also, ["Compilation", "DJ-mix"]);
+    assert_eq!(releases[1].date, None);
+
+    let record = results(musicbrainz.look_up(AIR).await);
+    assert_eq!(record.genres, ["downtempo", "pop"]);
+    assert_eq!(record.links.len(), 2);
+    assert_eq!(
+        musicbrainz.artist_id_in(&record.links[0]).as_deref(),
+        Some(AIR)
+    );
+    let deezer = Deezer::new(client(), "");
+    assert_eq!(deezer.artist_id_in(&record.links[1]).as_deref(), Some("27"));
+}
+
+#[tokio::test]
+async fn a_busy_service_is_left_alone_as_long_as_it_asks() {
+    let server = MockServer::start().await;
+    Mock::given(query_param_is_missing("nothing"))
+        .respond_with(ResponseTemplate::new(503).insert_header("retry-after", "2"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    answer(
+        &server,
+        &format!("/artist/{AIR}"),
+        json!({"id": AIR, "name": "Air"}),
+    )
+    .await;
+    let start = Instant::now();
+    let artist = MusicBrainz::new(client(), &server.uri()).artist(AIR).await;
+    assert_eq!(results(artist).name, "Air");
+    let waited = start.elapsed();
+    assert!((2.0..3.5).contains(&waited.as_secs_f64()), "{waited:?}");
+}
+
+#[test]
+fn artist_addresses_are_recognised() {
+    let itunes = Itunes::new(client(), "", "US");
+    for (url, id) in [
+        ("https://music.apple.com/us/artist/air/5", Some("5")),
+        ("https://itunes.apple.com/us/artist/id5", Some("5")),
+        ("https://music.apple.com/us/album/5", None),
+        ("https://evil.example/artist/5", None),
+    ] {
+        assert_eq!(itunes.artist_id_in(url).as_deref(), id, "{url}");
+    }
+    let deezer = Deezer::new(client(), "");
+    for (url, id) in [
+        ("https://www.deezer.com/en/artist/27", Some("27")),
+        ("https://www.deezer.com/artist/27?x=1", Some("27")),
+        ("https://www.deezer.com/album/27", None),
+    ] {
+        assert_eq!(deezer.artist_id_in(url).as_deref(), id, "{url}");
+    }
+}

@@ -1,0 +1,255 @@
+//! One album: its songs, its editions, and where else its songs are.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
+
+use super::library::{ALBUM, AlbumRow, album_row};
+use super::{App, Failure};
+use crate::library::catalogue;
+use crate::rules::songs::{Same, Track, same_song};
+
+#[derive(Serialize)]
+pub struct AlbumPage {
+    #[serde(flatten)]
+    album: AlbumRow,
+    cover_url: Option<String>,
+    /// The provider's list of songs was not read yet.
+    needs_songs: bool,
+    /// The oldest first. Only one for most albums.
+    editions: Vec<Edition>,
+    /// One row for each file, or one without a file.
+    songs: Vec<Song>,
+}
+
+#[derive(Serialize)]
+struct Edition {
+    id: i64,
+    title: String,
+    release_date: Option<String>,
+    songs: Option<u32>,
+    source: Option<&'static str>,
+    has_files: bool,
+    /// The one that downloads complete.
+    is_target: bool,
+    /// The user chose it.
+    is_locked: bool,
+}
+
+#[derive(Serialize)]
+struct Song {
+    track_id: i64,
+    disc: i64,
+    number: Option<i64>,
+    title: String,
+    artist: String,
+    path: Option<String>,
+    format: Option<String>,
+    bitrate: Option<i64>,
+    sample_rate: Option<i64>,
+    bit_depth: Option<i64>,
+    duration_ms: Option<i64>,
+    missing: bool,
+    /// For a song without a file: an album that has it.
+    elsewhere: Option<Elsewhere>,
+}
+
+#[derive(Serialize, Clone)]
+struct Elsewhere {
+    album_id: i64,
+    album: String,
+    /// It may be another recording. The user has to decide.
+    unsure: bool,
+}
+
+pub async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<AlbumPage>, Failure> {
+    let providers = app.discography.providers().discographies.clone();
+    let name = move |source: &str| {
+        let provider = providers.iter().find(|provider| provider.id() == source);
+        provider.map(|provider| provider.name())
+    };
+    let found = app.db.read(move |c| {
+        let album = c
+            .prepare_cached(&format!("{ALBUM} WHERE album.id = ?1"))?
+            .query_row([id], album_row)
+            .optional()?;
+        let Some(album) = album else {
+            return Ok(None);
+        };
+        let mut rows = catalogue::albums(c, album.artist_id)?;
+        let Some(this) = rows.iter().find(|row| row.id == id) else {
+            return Ok(None);
+        };
+        let family = this.family;
+        let cover_url = this.release.cover_url.clone();
+        let needs_songs = !this.songs_checked && !this.release.source.is_empty();
+        rows.retain(|row| row.id == id || (family.is_some() && row.family == family));
+        rows.sort_by(|a, b| a.release.date.cmp(&b.release.date));
+        let editions = rows.into_iter().map(|row| Edition {
+            id: row.id,
+            title: row.release.title,
+            release_date: row.release.date,
+            songs: row.release.tracks,
+            source: name(&row.release.source),
+            has_files: row.has_files,
+            is_target: row.is_target,
+            is_locked: row.is_locked,
+        });
+        let editions = editions.collect();
+        let mut songs = songs(c, id)?;
+        find_elsewhere(c, &album, &mut songs)?;
+        Ok(Some(AlbumPage {
+            album,
+            cover_url,
+            needs_songs,
+            editions,
+            songs,
+        }))
+    });
+    found.await?.map(Json).ok_or(Failure::NotFound)
+}
+
+fn songs(c: &Connection, album: i64) -> rusqlite::Result<Vec<Song>> {
+    c.prepare_cached(
+        "SELECT track.id, disc, number, title, artist_credit, path, format, bitrate, sample_rate,
+                bit_depth, coalesce(file.duration_ms, track.duration_ms),
+                missing_since IS NOT NULL
+         FROM track LEFT JOIN file ON file.track_id = track.id
+         WHERE album_id = ?1 ORDER BY disc, number, track.id, path",
+    )?
+    .query_map([album], |row| {
+        Ok(Song {
+            track_id: row.get(0)?,
+            disc: row.get(1)?,
+            number: row.get(2)?,
+            title: row.get(3)?,
+            artist: row.get(4)?,
+            path: row.get(5)?,
+            format: row.get(6)?,
+            bitrate: row.get(7)?,
+            sample_rate: row.get(8)?,
+            bit_depth: row.get(9)?,
+            duration_ms: row.get(10)?,
+            missing: row.get(11)?,
+            elsewhere: None,
+        })
+    })?
+    .collect()
+}
+
+/// Looks for the songs without a file among the artist's other files.
+fn find_elsewhere(c: &Connection, album: &AlbumRow, songs: &mut [Song]) -> rusqlite::Result<()> {
+    struct Owned {
+        song: Option<i64>,
+        title: String,
+        artist: String,
+        duration_ms: Option<u64>,
+        place: Elsewhere,
+    }
+    if songs.iter().all(|song| song.path.is_some()) {
+        return Ok(());
+    }
+    let owned: Vec<Owned> = c
+        .prepare_cached(
+            "SELECT DISTINCT song_id, track.title, artist_credit, file.duration_ms, album.id,
+                    album.title
+             FROM album JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
+             WHERE artist_id = ?1 AND album.id != ?2 AND missing_since IS NULL
+             ORDER BY album.id",
+        )?
+        .query_map([album.artist_id, album.id], |row| {
+            let duration_ms: Option<i64> = row.get(3)?;
+            Ok(Owned {
+                song: row.get(0)?,
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                duration_ms: duration_ms.and_then(|ms| u64::try_from(ms).ok()),
+                place: Elsewhere {
+                    album_id: row.get(4)?,
+                    album: row.get(5)?,
+                    unsure: false,
+                },
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut song_of = c.prepare_cached("SELECT song_id FROM track WHERE id = ?1")?;
+    for song in songs.iter_mut().filter(|song| song.path.is_none()) {
+        let group: Option<i64> = song_of.query_row([song.track_id], |row| row.get(0))?;
+        let same = owned
+            .iter()
+            .find(|other| group.is_some() && other.song == group);
+        song.elsewhere = same.map(|other| other.place.clone()).or_else(|| {
+            let this = Track {
+                title: &song.title,
+                artist: &song.artist,
+                duration_ms: song.duration_ms.and_then(|ms| u64::try_from(ms).ok()),
+                recording_mbid: None,
+                isrc: None,
+            };
+            let unclear = owned.iter().find(|other| {
+                let other = Track {
+                    title: &other.title,
+                    artist: &other.artist,
+                    duration_ms: other.duration_ms,
+                    recording_mbid: None,
+                    isrc: None,
+                };
+                same_song(&this, &other) == Same::Unclear
+            });
+            unclear.map(|other| Elsewhere {
+                unsure: true,
+                ..other.place.clone()
+            })
+        });
+    }
+    Ok(())
+}
+
+/// Reads the provider's list of songs, if that was not done yet.
+pub async fn read_songs(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Failure> {
+    match app.discography.open_album(id).await? {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(error) => Err(Failure::Provider(error)),
+    }
+}
+
+/// Makes this the edition to complete, whatever the rules say.
+pub async fn lock_edition(app: State<App>, id: Path<i64>) -> Result<StatusCode, Failure> {
+    set_lock(app, id, true).await
+}
+
+/// Leaves the choice of the edition to the rules again.
+pub async fn unlock_edition(app: State<App>, id: Path<i64>) -> Result<StatusCode, Failure> {
+    set_lock(app, id, false).await
+}
+
+async fn set_lock(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    locked: bool,
+) -> Result<StatusCode, Failure> {
+    let changed = app.db.write(move |tx| {
+        let sql = "SELECT artist_id FROM album WHERE id = ?1";
+        let artist: Option<i64> = tx.query_row(sql, [id], |row| row.get(0)).optional()?;
+        let Some(artist) = artist else {
+            return Ok(false);
+        };
+        tx.execute(
+            "UPDATE album SET edition_locked = (id = ?1 AND ?2)
+             WHERE id = ?1 OR family_id = (SELECT family_id FROM album WHERE id = ?1)",
+            rusqlite::params![id, locked],
+        )?;
+        catalogue::choose_targets(tx, artist)?;
+        Ok(true)
+    });
+    if changed.await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Failure::NotFound)
+    }
+}

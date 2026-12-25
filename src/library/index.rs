@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use super::tags::{AudioInfo, SongTags, release_year};
 use crate::contracts::LibraryPath;
 use crate::rules::discography::{ReleaseKind, name_key};
+use crate::rules::songs::song_key;
 
 /// A file as found on disk, with what reading it gave.
 pub struct ReadFile {
@@ -14,15 +15,19 @@ pub struct ReadFile {
     pub content: Result<(AudioInfo, SongTags), String>,
 }
 
-/// Adds or updates a file, and links it to its track.
-pub fn store_file(tx: &Transaction<'_>, file: &ReadFile, now: i64) -> rusqlite::Result<()> {
+/// Adds or updates a file, and links it to its track. Returns the artist.
+pub fn store_file(
+    tx: &Transaction<'_>,
+    file: &ReadFile,
+    now: i64,
+) -> rusqlite::Result<Option<i64>> {
     let (info, tags, error) = match &file.content {
         Ok((info, tags)) => (Some(info), Some(tags), None),
         Err(error) => (None, None, Some(error)),
     };
-    let track = match tags {
-        Some(tags) => find_or_add_track(tx, tags, &file.path)?,
-        None => None,
+    let (artist, track) = match tags {
+        Some(tags) => find_or_add_track(tx, tags, &file.path)?.unzip(),
+        None => (None, None),
     };
     tx.prepare_cached(
         "INSERT INTO file (path, size, mtime_ns, track_id, format, bitrate, sample_rate, bit_depth,
@@ -48,7 +53,7 @@ pub fn store_file(tx: &Transaction<'_>, file: &ReadFile, now: i64) -> rusqlite::
         error,
         now,
     ])?;
-    Ok(())
+    Ok(artist)
 }
 
 /// Removes tracks, albums and artists that a retag or a delete left without
@@ -64,12 +69,13 @@ pub fn remove_empty(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     )
 }
 
-/// A song without a title or an artist is left unfiled, not guessed at.
+/// The ids of the artist and the track. A song without a title or an artist is
+/// left unfiled, not guessed at.
 fn find_or_add_track(
     tx: &Transaction<'_>,
     tags: &SongTags,
     path: &LibraryPath,
-) -> rusqlite::Result<Option<i64>> {
+) -> rusqlite::Result<Option<(i64, i64)>> {
     let Some(title) = &tags.title else {
         return Ok(None);
     };
@@ -80,7 +86,8 @@ fn find_or_add_track(
     let album_id = find_or_add_album(tx, artist_id, title, tags, path)?;
 
     let disc = tags.disc.unwrap_or(1);
-    let title_key = name_key(title);
+    // "Song" and "Song (Remastered)" at one place are one track.
+    let title_key = song_key(title);
     let mut found = None;
     let mut statement = tx.prepare_cached(
         "SELECT id, title, number, recording_mbid FROM track
@@ -94,7 +101,7 @@ fn find_or_add_track(
         }
         let recording: Option<String> = row.get(3)?;
         let same_recording = recording.is_some() && recording == tags.recording_mbid;
-        if same_recording || name_key(row.get_ref(1)?.as_str()?) == title_key {
+        if same_recording || song_key(row.get_ref(1)?.as_str()?) == title_key {
             found = Some(row.get(0)?);
             break;
         }
@@ -106,7 +113,7 @@ fn find_or_add_track(
              WHERE id = ?1",
         )?
         .execute(params![id, tags.number, tags.recording_mbid, tags.isrc])?;
-        return Ok(found);
+        return Ok(Some((artist_id, id)));
     }
     tx.prepare_cached(
         "INSERT INTO track (album_id, artist_credit, title, disc, number, recording_mbid, isrc)
@@ -122,9 +129,8 @@ fn find_or_add_track(
             tags.recording_mbid,
             tags.isrc,
         ],
-        |row| row.get(0),
+        |row| Ok(Some((artist_id, row.get(0)?))),
     )
-    .map(Some)
 }
 
 fn find_or_add_artist(
@@ -178,7 +184,8 @@ fn find_or_add_album(
 
     let same_title: Vec<(i64, Option<i64>)> = tx
         .prepare_cached(
-            "SELECT id, release_date FROM album WHERE artist_id = ?1 AND title_key = ?2 ORDER BY id",
+            "SELECT id, release_date FROM album WHERE artist_id = ?1 AND title_key = ?2
+             ORDER BY is_target DESC, id",
         )?
         .query_map(params![artist_id, title_key], |row| {
             let date: Option<String> = row.get(1)?;

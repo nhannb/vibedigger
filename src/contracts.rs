@@ -7,6 +7,10 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
+
+use crate::rules::discography::ReleaseKind;
+
 /// An async answer from a provider that was chosen at run time.
 pub type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -34,9 +38,119 @@ pub enum ProviderError {
     BadResponse(String),
 }
 
-/// Where the user's listening history is kept.
-pub trait ListeningHistory: Send + Sync {
+/// An outside service, whatever it is used for.
+///
+/// Each use has a trait of its own that builds on this one, such as
+/// [`Discography`] or [`MediaServer`]. A service implements those that it can
+/// serve, and the app only ever sees the traits.
+pub trait Provider: Send + Sync {
+    /// A short id that is stored in the database, so it must never change.
     fn id(&self) -> &'static str;
+    /// The name that the user sees.
+    fn name(&self) -> &'static str;
+}
+
+/// One edition of an album, EP or single, as a provider lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    /// The provider, and the release's id there.
+    pub source: String,
+    pub id: String,
+    pub title: String,
+    pub kind: ReleaseKind,
+    /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+    pub date: Option<String>,
+    pub tracks: Option<u32>,
+    /// `None` when the provider does not say.
+    pub explicit: Option<bool>,
+    pub cover_url: Option<String>,
+    /// Such as "Live" or "Remix". Empty for a studio release, and always empty
+    /// from a provider that does not tell them apart.
+    pub also: Vec<String>,
+}
+
+/// One song of a release, in the order of the release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSong {
+    pub disc: u32,
+    pub number: u32,
+    pub title: String,
+    pub artist: String,
+    pub duration_ms: Option<u64>,
+    pub recording_mbid: Option<String>,
+    pub isrc: Option<String>,
+}
+
+/// An artist as a provider knows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundArtist {
+    /// The id at this provider.
+    pub id: String,
+    pub name: String,
+    pub image_url: Option<String>,
+    /// Tells artists of one name apart: a genre, a country, a remark.
+    pub note: Option<String>,
+    /// How much this provider has of the artist. Among artists of one name,
+    /// the largest is nearly always the one that is meant.
+    pub weight: u64,
+}
+
+/// Lists what an artist has released.
+///
+/// Every list is complete. When only a part could be read, the answer is an
+/// `AccessError`.
+pub trait Discography: Provider {
+    /// Whether its artist ids are MusicBrainz ids, which an [`ArtistRegistry`]
+    /// can look up.
+    fn uses_mbids(&self) -> bool {
+        false
+    }
+    fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>>;
+    fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>>;
+    fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>>;
+    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>>;
+    /// Where a person can look at the artist.
+    fn artist_page(&self, artist_id: &str) -> String;
+    /// The artist's id, if the address is of an artist at this provider.
+    fn artist_id_in(&self, url: &str) -> Option<String>;
+}
+
+/// Knows an artist by MusicBrainz id, and where else to find them.
+pub trait ArtistRegistry: Provider {
+    fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtistRecord {
+    /// The most fitting first.
+    pub genres: Vec<String>,
+    /// The artist's pages elsewhere, checked by people.
+    pub links: Vec<String>,
+}
+
+impl<T> Outcome<Vec<T>> {
+    /// A list, where no items means that there is nothing.
+    pub fn list(answer: Result<Option<Vec<T>>, ProviderError>) -> Self {
+        match answer {
+            Ok(Some(items)) if !items.is_empty() => Self::Results(items),
+            Ok(_) => Self::Empty,
+            Err(error) => Self::AccessError(error),
+        }
+    }
+}
+
+impl<T> From<Result<Option<T>, ProviderError>> for Outcome<T> {
+    fn from(answer: Result<Option<T>, ProviderError>) -> Self {
+        match answer {
+            Ok(Some(value)) => Self::Results(value),
+            Ok(None) => Self::Empty,
+            Err(error) => Self::AccessError(error),
+        }
+    }
+}
+
+/// Where the user's listening history is kept.
+pub trait ListeningHistory: Provider {
     /// The most played artists of the period, most played first.
     fn top_artists(&self, period: Period, limit: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>>;
 }
@@ -56,8 +170,7 @@ pub struct PlayedArtist {
 }
 
 /// Which artists sound like a given one.
-pub trait SimilarArtists: Send + Sync {
-    fn id(&self) -> &'static str;
+pub trait SimilarArtists: Provider {
     /// Similar artists, most similar first.
     fn similar_to<'a>(
         &'a self,
@@ -84,8 +197,7 @@ pub struct SimilarArtist {
 ///
 /// It is told about changes and is never asked before one: an import must
 /// succeed while it is switched off.
-pub trait MediaServer: Send + Sync {
-    fn id(&self) -> &'static str;
+pub trait MediaServer: Provider {
     fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
     /// Files inside these library folders were added, replaced or removed.
     fn folders_changed<'a>(
@@ -198,10 +310,17 @@ mod tests {
     /// provider is only known at run time.
     struct FakeHistory(Outcome<Vec<PlayedArtist>>);
 
-    impl ListeningHistory for FakeHistory {
+    impl Provider for FakeHistory {
         fn id(&self) -> &'static str {
             "fake"
         }
+
+        fn name(&self) -> &'static str {
+            "Fake"
+        }
+    }
+
+    impl ListeningHistory for FakeHistory {
         fn top_artists(&self, _: Period, _: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>> {
             Box::pin(async { self.0.clone() })
         }

@@ -1,0 +1,70 @@
+<!-- A cover that is grey where songs are missing. Colour rises with each song. -->
+<script lang="ts">
+  interface Props {
+    url: string | null;
+    title: string;
+    /** From 0 to 1. */
+    share: number;
+  }
+  let { url, title, share }: Props = $props();
+
+  let failed = $state<string>();
+</script>
+
+<span class="cover" style:--share={share}>
+  {#if url && url !== failed}
+    <img
+      class="grey"
+      src={url}
+      alt=""
+      loading="lazy"
+      referrerpolicy="no-referrer"
+      onerror={() => (failed = url)}
+    />
+    {#if share > 0}
+      <img class="owned" src={url} alt="" loading="lazy" referrerpolicy="no-referrer" />
+    {/if}
+  {:else}
+    <span class="blank" aria-hidden="true">{title}</span>
+  {/if}
+</span>
+
+<style>
+  .cover {
+    display: block;
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    background: var(--line);
+  }
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .grey {
+    filter: grayscale(1) contrast(0.7);
+    opacity: 0.55;
+  }
+  .owned {
+    clip-path: inset(calc(100% * (1 - var(--share))) 0 0 0);
+  }
+  .blank {
+    position: absolute;
+    inset: 0;
+    padding: 0.75rem;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: 1.1rem;
+    line-height: 1.2;
+    font-weight: 700;
+    color: var(--quiet);
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--accent) 35%, var(--line)) calc(100% * var(--share)),
+      var(--line) 0
+    );
+  }
+</style>
