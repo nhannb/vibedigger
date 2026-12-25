@@ -400,6 +400,8 @@ export interface Preferences {
   whole_albums: boolean;
   preferred_media: string;
   preferred_country: string;
+  replaygain: boolean;
+  genres: boolean;
   automatic: Record<Task, boolean>;
 }
 

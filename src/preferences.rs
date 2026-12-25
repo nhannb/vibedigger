@@ -42,6 +42,10 @@ pub struct Preferences {
     pub preferred_media: String,
     /// The same for the country of the pressing, such as "Japan".
     pub preferred_country: String,
+    /// Write how loud each new song is, as ReplayGain.
+    pub replaygain: bool,
+    /// Give a new song its artist's genres, if it has none.
+    pub genres: bool,
     /// The library tasks that run on their own after each scan.
     pub automatic: Automatic,
 }
@@ -76,6 +80,8 @@ impl Default for Preferences {
             whole_albums: false,
             preferred_media: String::new(),
             preferred_country: String::new(),
+            replaygain: false,
+            genres: false,
             automatic: Automatic::default(),
         }
     }

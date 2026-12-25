@@ -91,6 +91,42 @@ pub async fn decode(file: &Path) -> Result<f64, MeasureError> {
     Ok(micros.unwrap_or(0.0) / 1_000_000.0)
 }
 
+/// The level that ReplayGain 2 brings every song to.
+const REFERENCE_LUFS: f64 = -18.0;
+
+/// What ReplayGain says about a song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gain {
+    /// In dB, to reach the reference level.
+    pub gain: f64,
+    /// The highest sample, where 1.0 is full scale.
+    pub peak: f64,
+}
+
+/// Measures the whole file by EBU R 128. `None` for silence.
+pub async fn replay_gain(file: &Path) -> Result<Option<Gain>, MeasureError> {
+    let filter = "ebur128=peak=true:framelog=verbose";
+    let output = ffmpeg(&[], file, &["-af", filter, "-f", "null", "-"]).await?;
+    Ok(summary(&output.log))
+}
+
+/// Reads the summary at the end of what ebur128 writes.
+fn summary(log: &str) -> Option<Gain> {
+    let last = |name: &str, unit: &str| {
+        log.lines().rev().find_map(|line| {
+            let value = line.trim().strip_prefix(name)?.trim();
+            value.strip_suffix(unit)?.trim().parse::<f64>().ok()
+        })
+    };
+    let loudness = last("I:", "LUFS")?;
+    let peak = last("Peak:", "dBFS")?;
+    // It says -70 for what it cannot hear.
+    (loudness > -70.0 && peak.is_finite()).then(|| Gain {
+        gain: REFERENCE_LUFS - loudness,
+        peak: 10f64.powf(peak / 20.0),
+    })
+}
+
 /// How loud the middle and the top of the sound are in three parts of it.
 ///
 /// Empty when the file is too short or cannot hold the top.
@@ -148,4 +184,25 @@ pub async fn fingerprint(file: &Path) -> Result<String, MeasureError> {
     let then = ["-f", "chromaprint", "-fp_format", "base64", "-"];
     let output = ffmpeg(&args, file, &then).await?;
     Ok(output.out.trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gain_brings_a_song_to_the_reference() {
+        let log = "  Integrated loudness:\n    I:         -12.0 LUFS\n    Threshold: -22.0 LUFS\n  True peak:\n    Peak:        0.0 dBFS\n";
+        assert_eq!(
+            summary(log),
+            Some(Gain {
+                gain: -6.0,
+                peak: 1.0
+            })
+        );
+        assert_eq!(
+            summary("    I:         -70.0 LUFS\n    Peak:  -inf dBFS"),
+            None
+        );
+    }
 }

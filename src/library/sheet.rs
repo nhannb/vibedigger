@@ -8,9 +8,10 @@ use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag, TagExt};
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt, TagItem};
 use rusqlite::{Connection, OptionalExtension};
 
+use super::measure::Gain;
 use super::tags::SongTags;
 use crate::rules::naming::{self, Names};
 
@@ -163,6 +164,35 @@ pub fn write_own_tags(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Resu
     change_copy(path, |tag| {
         let is_same = sheet.is_named_by(tag);
         fill_in(tag, sheet, cover, is_same);
+    })
+}
+
+/// Tags beyond what names a song, each only if the user asked for it.
+#[derive(Debug, Clone, Default)]
+pub struct Extras {
+    /// The artist's genres, the most used first.
+    pub genres: Vec<String>,
+    pub gain: Option<Gain>,
+}
+
+impl Extras {
+    pub fn is_empty(&self) -> bool {
+        self.genres.is_empty() && self.gain.is_none()
+    }
+}
+
+/// Writes the extras. A genre that the file has stays.
+pub fn write_extras(path: &Path, extras: &Extras) -> Result<(), String> {
+    change_copy(path, |tag| {
+        if tag.genre().is_none() {
+            for genre in &extras.genres {
+                tag.push(TagItem::new(ItemKey::Genre, ItemValue::Text(genre.clone())));
+            }
+        }
+        if let Some(Gain { gain, peak }) = extras.gain {
+            tag.insert_text(ItemKey::ReplayGainTrackGain, format!("{gain:.2} dB"));
+            tag.insert_text(ItemKey::ReplayGainTrackPeak, format!("{peak:.6}"));
+        }
     })
 }
 

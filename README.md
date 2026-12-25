@@ -174,6 +174,16 @@ A song that you have already is not ticked. If you tick it, the old file goes to
 Any other file that has the name is left alone, and the new one gets a "(2)". An album that no service
 lists cannot be imported.
 
+## Extra tags
+
+Two switches in **Settings**, both off at first, add to the tags of each new song:
+
+- **ReplayGain**, so that players can even out how loud songs are. It is measured per song, not per
+  album, and not for Opus files.
+- **Genres** of the artist, from MusicBrainz, if the file has none.
+
+Files that you have already are left as they are.
+
 ## Lyrics
 
 After a song is imported, the app looks for its lyrics at [LRCLIB](https://lrclib.net) and saves them
