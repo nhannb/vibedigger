@@ -3,7 +3,14 @@
 //! These are translated from SoulSync and tested against its recorded answers
 //! in `tests/golden/`.
 
+mod credit;
 pub mod discography;
 pub mod editions;
+pub mod lossless;
+pub mod quality;
+pub mod recommend;
+pub mod retry;
 pub mod songs;
 pub mod text;
+pub mod verify;
+pub mod version;
