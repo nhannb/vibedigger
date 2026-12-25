@@ -43,6 +43,7 @@
     <ImportAlbum id={Number(route.argument)} />
   {/key}
 {:else}
+  <p class="kicker">Manage / From a folder</p>
   <h1>Import</h1>
   {#if list}
     <p class="quiet">
@@ -67,7 +68,7 @@
     </p>
     {#if list.total > 0}
       <div class="scroll">
-        <table>
+        <table class="stack">
           <thead><tr><th>In the folder</th><th>Match</th><th></th></tr></thead>
           <tbody>
             {#each list.items as album (album.id)}

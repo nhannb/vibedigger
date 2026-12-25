@@ -6,6 +6,7 @@
   let { version }: { version: number } = $props();
 </script>
 
+<p class="kicker">Library / Browse</p>
 <h1>Artists</h1>
 <List source="artists" empty="No music has been found yet." searchable {version}>
   {#snippet head()}

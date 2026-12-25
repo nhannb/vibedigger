@@ -88,13 +88,14 @@
       .join(", ");
 </script>
 
+<p class="kicker">Manage / Search</p>
 <h1>Add music</h1>
 <form onsubmit={submit}>
   <label>
     <span class="quiet">Artist or album</span>
     <input type="search" bind:value={text} />
   </label>
-  <button type="submit" disabled={isBusy || !text.trim()}>Search</button>
+  <button type="submit" class="primary" disabled={isBusy || !text.trim()}>Search</button>
 </form>
 
 {#if question}
@@ -198,7 +199,6 @@
     margin: 0;
   }
   h2 {
-    font-size: 1.1rem;
     margin: 2rem 0 0.75rem;
   }
   .others {

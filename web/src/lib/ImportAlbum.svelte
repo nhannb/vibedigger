@@ -235,7 +235,7 @@
   {#if error}<p role="alert">{error}</p>{/if}
 
   <div class="scroll">
-    <table>
+    <table class="stack">
       <thead>
         <tr>
           {#if release}<th class="tick"></th>{/if}
@@ -323,7 +323,12 @@
   </div>
   {#if release && !album.plan?.is_undecided}
     <p class="start">
-      <button type="button" class="go" disabled={isBusy || chosen.length === 0} onclick={start}>
+      <button
+        type="button"
+        class="primary go"
+        disabled={isBusy || chosen.length === 0}
+        onclick={start}
+      >
         Import {count(chosen.length, "file")}{replacing > 0 ? `, replacing ${replacing}` : ""}
       </button>
       <span class="quiet">
@@ -395,11 +400,5 @@
   }
   .go {
     margin-right: 0.75rem;
-    color: var(--on-accent);
-    background: var(--accent-fill);
-    border-color: var(--accent-fill);
-  }
-  .go:hover:not(:disabled) {
-    background: var(--accent-fill-hover);
   }
 </style>

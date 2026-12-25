@@ -12,6 +12,7 @@
   };
 </script>
 
+<p class="kicker">Library / Needs attention</p>
 <h1>{titles[problem]}</h1>
 <List source="files?problem={problem}" empty="None." {version}>
   {#snippet head()}
