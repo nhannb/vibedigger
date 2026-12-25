@@ -3,12 +3,16 @@
 
 mod common;
 
+use std::fs;
+use std::time::Duration;
+
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use vibedigger::db::Db;
+use vibedigger::jobs::ScanJob;
 use vibedigger::web::router;
 
 async fn app(sql: &'static str) -> (tempfile::TempDir, Db, Router) {
@@ -282,4 +286,37 @@ async fn a_file_is_sent_whole_or_in_parts() {
         (&song["path"], &song["file_id"]),
         (&json!("a.flac"), &json!(2))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_lists_the_damaged_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = Db::open(&folder.path().join("test.db")).unwrap();
+    let music = folder.path().join("music");
+    fs::create_dir(&music).unwrap();
+    let good = common::noise(folder.path(), "good.flac", &[]);
+    fs::copy(&good, music.join("good.flac")).unwrap();
+    fs::write(music.join("bad.flac"), b"no sound at all").unwrap();
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO file (path, size, mtime_ns, added_at) VALUES
+                 ('good.flac', 1, 0, 0), ('bad.flac', 1, 0, 0), ('gone.flac', 1, 0, 0);",
+        )
+    })
+    .await
+    .unwrap();
+    let scan = ScanJob::new(db.clone(), music);
+    assert!(scan.check_files());
+    for _ in 0..500 {
+        if !scan.health().running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(scan.health().damaged, 1);
+    let bad = db.read(|c| {
+        let sql = "SELECT group_concat(path) FROM file WHERE read_error IS NOT NULL";
+        c.query_row(sql, [], |row| row.get::<_, String>(0))
+    });
+    assert_eq!(bad.await.unwrap(), "bad.flac");
 }
