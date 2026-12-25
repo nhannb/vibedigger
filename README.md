@@ -5,17 +5,6 @@ each artist has released, and downloads the songs that you are missing through
 [slskd](https://github.com/slskd/slskd) (Soulseek) or torrents. It checks each downloaded file before
 adding it to your library. It is designed for small, low-cost home servers.
 
-## Memory use
-
-| State | Memory |
-| --- | --- |
-| Idle | 24 MB |
-| 24 clients reading lists | 26 MB |
-| Scanning, searching, and importing | 38 MB at most |
-
-Measured with a generated library of 100,000 songs on x86-64. These figures do not include ffmpeg,
-slskd, or your media server. See the [benchmark](docs/development.md#memory-benchmark).
-
 ![An artist page that shows how many songs of each album are in the library](docs/images/artist.png)
 
 <details>
@@ -36,6 +25,17 @@ The artists, albums, and covers in the screenshots are fictional.
 - **The project is new.** It has had little use with large, real music libraries.
 - **The published Docker image supports x86-64 only.** For other processors, you must build the image
   yourself.
+
+## Memory use
+
+| State | Memory |
+| --- | --- |
+| Idle | 24 MB |
+| 24 clients reading lists | 26 MB |
+| Scanning, searching, and importing | 38 MB at most |
+
+Measured with a generated library of 100,000 songs on x86-64. These figures do not include ffmpeg,
+slskd, or your media server. See the [benchmark](docs/development.md#memory-benchmark).
 
 ## What vibedigger does
 
