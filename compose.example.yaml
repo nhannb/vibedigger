@@ -5,6 +5,7 @@
 #
 #   /srv/data/downloads   slskd writes here, and vibedigger takes from here
 #   /srv/data/music       the library: vibedigger writes, Plex reads
+#   /srv/data/import      your own files, for the Import page. It is optional
 #
 # Put the secrets into a file named .env next to this one:
 #

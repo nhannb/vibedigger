@@ -17,6 +17,7 @@ const ENV: &[(&str, &str, &str)] = &[
     ("VIBEDIGGER_DATA_DIR", "", "data_dir"),
     ("VIBEDIGGER_MUSIC_DIR", "library", "music_dir"),
     ("VIBEDIGGER_DOWNLOADS_DIR", "library", "downloads_dir"),
+    ("VIBEDIGGER_IMPORT_DIR", "library", "import_dir"),
     ("VIBEDIGGER_SLSKD_URL", "slskd", "url"),
     ("VIBEDIGGER_SLSKD_API_KEY", "slskd", "api_key"),
     ("VIBEDIGGER_MEDIA_SERVER", "media_server", "provider"),
@@ -61,6 +62,8 @@ pub struct Library {
     pub music_dir: PathBuf,
     /// Where slskd's finished downloads appear, as this app sees them.
     pub downloads_dir: PathBuf,
+    /// Files of the user's own that the Import page offers. It need not exist.
+    pub import_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -169,6 +172,7 @@ impl Default for Library {
         Self {
             music_dir: "/data/music".into(),
             downloads_dir: "/data/downloads".into(),
+            import_dir: "/data/import".into(),
         }
     }
 }

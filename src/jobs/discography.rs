@@ -194,11 +194,37 @@ impl DiscographyJob {
         let mut errors = Vec::new();
         self.follow_links(&mut artist, &mut errors).await;
 
+        // A pick of the user says who it is, also to the providers before it.
+        let mut picked = HashMap::new();
+        let mut known = artist.albums.clone();
+        for provider in &self.providers.discographies {
+            let own = artist.matches.get(provider.id());
+            if !own.is_some_and(|own| own.basis == "user" && own.id.is_some()) {
+                continue;
+            }
+            match find(provider.as_ref(), &artist, &known, true).await {
+                Outcome::Results(found) => {
+                    known.extend(found.releases.iter().map(album_key));
+                    picked.insert(provider.id(), found);
+                }
+                Outcome::Empty => {}
+                Outcome::AccessError(error) => {
+                    errors.push(format!("{}: {error}", provider.name()));
+                    return self.save_status(id, false, errors).await;
+                }
+            }
+        }
+        let name_is_enough = picked.is_empty();
+
         // An outage stops here. Going on would make another provider the base
         // for a day, and turn the page upside down.
         let mut base = None;
         for provider in &self.providers.discographies {
-            match find(provider.as_ref(), &artist, &artist.albums, true).await {
+            let found = match picked.remove(provider.id()) {
+                Some(found) => Outcome::Results(found),
+                None => find(provider.as_ref(), &artist, &known, name_is_enough).await,
+            };
+            match found {
                 Outcome::Results(found) => {
                     base = Some((provider, found));
                     break;
@@ -220,7 +246,6 @@ impl DiscographyJob {
         if !artist.is_listed {
             self.show_first(id, &base).await?;
         }
-        let mut known = artist.albums.clone();
         known.extend(base.releases.iter().map(album_key));
         let mut others: Vec<_> = (self.providers.discographies.iter().enumerate())
             .filter(|(_, provider)| provider.id() != base_provider.id())
@@ -231,7 +256,11 @@ impl DiscographyJob {
         let mut found_at = vec![(place, base)];
         let mut silent = Vec::new();
         for (place, provider) in others {
-            match find(provider.as_ref(), &artist, &known, false).await {
+            let found = match picked.remove(provider.id()) {
+                Some(found) => Outcome::Results(found),
+                None => find(provider.as_ref(), &artist, &known, false).await,
+            };
+            match found {
                 Outcome::Results(found) => {
                     if provider.uses_mbids() && self.mbid(&artist).is_none() {
                         artist.mbid = Some(found.artist_id.clone());

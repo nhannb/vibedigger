@@ -72,7 +72,7 @@ pub struct Release {
 }
 
 /// One song of a release, in the order of the release.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseSong {
     pub disc: u32,
     pub number: u32,
@@ -97,6 +97,15 @@ pub struct FoundArtist {
     pub weight: u64,
 }
 
+/// A release, and the artist it is listed under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundAlbum {
+    /// The id at this provider.
+    pub artist_id: String,
+    pub artist: String,
+    pub release: Release,
+}
+
 /// Lists what an artist has released.
 ///
 /// Every list is complete. When only a part could be read, the answer is an
@@ -108,7 +117,16 @@ pub trait Discography: Provider {
         false
     }
     fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>>;
+    /// Finds releases by title. Without an `artist`, the title can be any words
+    /// that a person typed. What it finds can lack details, such as the date.
+    fn search_albums<'a>(
+        &'a self,
+        title: &'a str,
+        artist: Option<&'a str>,
+    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>>;
     fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>>;
+    /// One release with all details.
+    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>>;
     fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>>;
     fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>>;
     /// Where a person can look at the artist.

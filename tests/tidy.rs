@@ -59,6 +59,7 @@ impl World {
         let folders = Folders {
             music: root.path().join("music"),
             downloads: root.path().join("downloads"),
+            import: root.path().join("import"),
         };
         Self { root, db, folders }
     }

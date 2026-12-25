@@ -25,17 +25,39 @@ const RECYCLED: &str = "recycled";
 /// Marks a copy that is not complete. Hidden, so that no scan sees it.
 const PART: &str = ".vibedigger-part-";
 
-/// The two folders that the app moves files between.
+/// The folders that the app moves files between.
 #[derive(Debug, Clone)]
 pub struct Folders {
     pub music: PathBuf,
     pub downloads: PathBuf,
+    /// Files that the user put there to be imported.
+    pub import: PathBuf,
 }
 
 impl Folders {
     /// The app's own files: unfinished, quarantined and recycled ones.
     pub fn work(&self) -> PathBuf {
         self.downloads.join(WORK)
+    }
+
+    /// Why nothing can be imported from the import folder.
+    pub fn import_problem(&self) -> Option<String> {
+        let Ok(import) = self.import.canonicalize() else {
+            let folder = self.import.display();
+            return Some(format!(
+                "There is no folder {folder}, or it cannot be opened"
+            ));
+        };
+        for (other, name) in [(&self.music, "music"), (&self.downloads, "downloads")] {
+            let Ok(other) = other.canonicalize() else {
+                continue;
+            };
+            if import.starts_with(&other) || other.starts_with(&import) {
+                let text = "The import folder and the NAME folder must not be inside each other";
+                return Some(text.replace("NAME", name));
+            }
+        }
+        None
     }
 
     pub fn full(&self, spot: &Spot) -> PathBuf {
@@ -287,11 +309,14 @@ fn finish(db: &Db, folders: &Folders, id: i64, step: Move) -> Result<(), MoveErr
             Kind::Quarantine => {
                 tx.execute(
                     "INSERT INTO quarantine (track_id, title, artist, path, source, size, reason,
-                                             created_at)
+                                             created_at, import_path, import_size, import_mtime_ns,
+                                             import_replaces)
                      SELECT track_id, title, artist, ?2,
-                            candidates ->> ('$[' || place || '].user') || ': '
-                                || (candidates ->> ('$[' || place || '].path')),
-                            ?3, ?4, ?5
+                            coalesce('Import folder: ' || import_path,
+                                     candidates ->> ('$[' || place || '].user') || ': '
+                                         || (candidates ->> ('$[' || place || '].path'))),
+                            ?3, ?4, ?5, import_path, import_size, import_mtime_ns,
+                            iif(import_path IS NULL, NULL, existing_file_id)
                      FROM download WHERE id = ?1",
                     params![
                         step.download,
@@ -422,7 +447,7 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Copies a file and reads both back to compare them.
-fn copy_checked(from: &Path, to: &Path) -> io::Result<()> {
+pub fn copy_checked(from: &Path, to: &Path) -> io::Result<()> {
     fs::copy(from, to)?;
     let copy = File::open(to)?;
     copy.sync_all()?;
@@ -450,11 +475,18 @@ fn copy_checked(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Removes the folders that the move left empty.
 fn clean_up_after(folders: &Folders, from: &Spot) {
-    let Spot::Music(path) = from else { return };
-    let mut folder = path.as_str();
+    if let Spot::Music(path) = from {
+        remove_empty_folders(&folders.music, path.as_str());
+    }
+}
+
+/// Removes the folders above a file that is gone, up to `root`, if they are
+/// empty.
+pub fn remove_empty_folders(root: &Path, path: &str) {
+    let mut folder = path;
     while let Some((parent, _)) = folder.rsplit_once('/') {
         // Fails on the first one that still holds something, which is meant.
-        if fs::remove_dir(folders.music.join(parent)).is_err() {
+        if fs::remove_dir(root.join(parent)).is_err() {
             return;
         }
         folder = parent;
@@ -473,6 +505,19 @@ fn spare(folders: &Folders, group: &str, name: &str) -> Result<Spot, MoveError> 
         }
         count += 1;
     }
+}
+
+/// The path itself, or with "(2)" if another file has it.
+pub fn free_place(folders: &Folders, path: &LibraryPath, ending: &str) -> Result<Spot, MoveError> {
+    let bare = path.as_str().strip_suffix(ending).unwrap_or(path.as_str());
+    let bare = bare.trim_end_matches('.');
+    let mut spot = Spot::Music(path.clone());
+    let mut count = 2;
+    while folders.full(&spot).symlink_metadata().is_ok() {
+        spot = Spot::music(&format!("{bare} ({count}).{ending}"))?;
+        count += 1;
+    }
+    Ok(spot)
 }
 
 /// Puts a library file into the recycle bin.

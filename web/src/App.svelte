@@ -10,6 +10,8 @@
   import Discover from "./pages/Discover.svelte";
   import Downloads from "./pages/Downloads.svelte";
   import Files from "./pages/Files.svelte";
+  import Import from "./pages/Import.svelte";
+  import Search from "./pages/Search.svelte";
   import Settings from "./pages/Settings.svelte";
   import Tidy from "./pages/Tidy.svelte";
 
@@ -47,6 +49,8 @@
     artists: "Artists",
     albums: "Albums",
     discover: "Discover",
+    search: "Add music",
+    import: "Import",
     downloads: "Downloads",
     tidy: "Tidy up",
     settings: "Settings",
@@ -105,6 +109,10 @@
         <Files problem={route.argument} {version} />
       {:else if route.page === "discover"}
         <Discover />
+      {:else if route.page === "search"}
+        <Search />
+      {:else if route.page === "import"}
+        <Import />
       {:else if route.page === "downloads"}
         <Downloads />
       {:else if route.page === "tidy"}

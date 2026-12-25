@@ -5,18 +5,19 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use vibedigger::contracts::{
     Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Discography,
-    FileSharing, FoundArtist, Outcome, Pictures, Provider, ProviderError, RecordingRegistry,
-    Release, ReleaseSong, SimilarArtist, SimilarArtists, SoundRegistry, Transfer, TransferState,
+    FileSharing, FoundAlbum, FoundArtist, Outcome, Pictures, Provider, ProviderError,
+    RecordingRegistry, Release, ReleaseSong, SimilarArtist, SimilarArtists, SoundRegistry,
+    Transfer, TransferState,
 };
 use vibedigger::db::Db;
 use vibedigger::jobs::{
-    DiscographyJob, DiscoveryJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob,
+    DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, NoticeJob, Patience, ScanJob, TidyJob,
 };
 use vibedigger::library::moves::Folders;
 use vibedigger::providers::Providers;
@@ -37,6 +38,8 @@ pub struct Shelf {
     pub is_down: Mutex<bool>,
     /// Does not answer until this is false.
     pub is_stuck: Arc<AtomicBool>,
+    /// How often albums were searched for.
+    pub searched: AtomicUsize,
 }
 
 impl Shelf {
@@ -96,6 +99,18 @@ impl Shelf {
         *self.is_down.lock().unwrap() = is_down;
     }
 
+    fn albums(&self) -> Vec<FoundAlbum> {
+        let artists = self.artists.iter();
+        let albums = artists.flat_map(|(artist, releases)| {
+            releases.iter().map(|release| FoundAlbum {
+                artist_id: artist.id.clone(),
+                artist: artist.name.clone(),
+                release: release.clone(),
+            })
+        });
+        albums.collect()
+    }
+
     fn answer<T: Send + 'static>(&self, found: Option<T>) -> Answer<'_, Outcome<T>> {
         let answer = if *self.is_down.lock().unwrap() {
             Outcome::AccessError(ProviderError::RateLimited)
@@ -130,6 +145,21 @@ impl Discography for Shelf {
     fn search_artists<'a>(&'a self, _name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
         let artists: Vec<_> = self.artists.iter().map(|(a, _)| a.clone()).collect();
         self.answer(Some(artists).filter(|list| !list.is_empty()))
+    }
+
+    /// Finds every album, too.
+    fn search_albums<'a>(
+        &'a self,
+        _title: &'a str,
+        _artist: Option<&'a str>,
+    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
+        self.searched.fetch_add(1, Ordering::Relaxed);
+        self.answer(Some(self.albums()).filter(|list| !list.is_empty()))
+    }
+
+    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
+        let mut albums = self.albums().into_iter();
+        self.answer(albums.find(|album| album.release.id == release_id))
     }
 
     fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>> {
@@ -276,6 +306,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
     let folders = Folders {
         music: root.join("music"),
         downloads: root.join("downloads"),
+        import: root.join("import"),
     };
     let notices = NoticeJob::new(db.clone(), None);
     let patience = Patience::default();
@@ -287,6 +318,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         patience,
     );
     let discovery = DiscoveryJob::new(db.clone(), providers.clone());
+    let imports = ImportJob::new(db.clone(), providers.clone(), Arc::clone(&downloads));
     let discography = DiscographyJob::new(db.clone(), providers);
     App {
         db: db.clone(),
@@ -296,6 +328,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         password: None,
         discovery,
         downloads,
+        imports,
     }
 }
 

@@ -257,12 +257,21 @@ fn link_albums(db: &Db, artists: HashSet<i64>) -> Result<(), DbError> {
 /// Reads one file of the library as a scan would.
 pub fn look_at(music_dir: &Path, path: LibraryPath) -> io::Result<ReadFile> {
     let details = fs::metadata(music_dir.join(path.as_str()))?;
+    let (size, mtime_ns) = stamp(&details);
     let found = Found {
         path,
-        size: i64::try_from(details.len()).unwrap_or(i64::MAX),
-        mtime_ns: details.modified().map(unix_nanos).unwrap_or(0),
+        size,
+        mtime_ns,
     };
     Ok(read_file(music_dir, found))
+}
+
+/// Size and time of a file. If they are the same, so is the file.
+pub fn stamp(details: &fs::Metadata) -> (i64, i64) {
+    (
+        i64::try_from(details.len()).unwrap_or(i64::MAX),
+        details.modified().map(unix_nanos).unwrap_or(0),
+    )
 }
 
 fn read_file(music_dir: &Path, found: Found) -> ReadFile {

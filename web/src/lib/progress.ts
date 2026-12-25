@@ -15,6 +15,7 @@ const words = {
 
 /** What a download is doing, in words. */
 export function progress(download: Download): string {
+  if (download.is_import && download.state === "failed") return "Not imported";
   if (download.state !== "transferring") return words[download.state];
   if (download.queue_place !== null) return `Number ${download.queue_place} in the queue`;
   if (download.done_bytes === 0) return "Waiting for the other side";
@@ -22,5 +23,5 @@ export function progress(download: Download): string {
   return download.size ? `${done} of ${megabytes(download.size)}` : done;
 }
 
-export const isRunning = (download: Download) =>
+export const isRunning = (download: Pick<Download, "state">) =>
   ["queued", "searching", "transferring", "checking", "importing"].includes(download.state);

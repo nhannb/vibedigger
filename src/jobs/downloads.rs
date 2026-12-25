@@ -3,6 +3,8 @@
 //! Every step is saved in the `download` table before the next one starts. A
 //! worker reads the row, does the step that its state names, and goes on until
 //! the row is done, so after a restart it simply goes on.
+//!
+//! A file from the import folder is a row too. It starts at the check.
 
 use std::collections::HashSet;
 use std::fs;
@@ -18,7 +20,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use super::notices::NoticeJob;
 use crate::contracts::{FileSharing, LibraryPath, Outcome, ProviderError, Transfer, TransferState};
 use crate::db::{Db, DbError};
-use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, holding};
+use crate::library::incoming::{self, Original};
+use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, free_place, holding};
 use crate::library::scan::unix_now;
 use crate::library::sheet::{Cover, Sheet, write_tags};
 use crate::library::{catalogue, home, measure, tags};
@@ -32,6 +35,9 @@ use crate::rules::{lossless, text};
 
 /// Downloads that run at once.
 const WORKERS: usize = 3;
+/// Files from the import folder that are worked on at once. They need no
+/// network, so they do not wait for the downloads.
+const IMPORTERS: usize = 2;
 const LOOK_AT_WANTED: Duration = Duration::from_secs(30 * 60);
 /// Songs taken from the list of wanted ones each time.
 const WANTED_AT_ONCE: usize = 60;
@@ -42,6 +48,7 @@ const TRIES: usize = 5;
 const MISSING_WAIT: f64 = 1.0;
 /// Days until a better file is searched for again.
 const UPGRADE_WAIT: f64 = 7.0;
+const HAVE_IT: &str = "You have this song already. Pick it on the Import page to replace the file";
 
 /// The states in which a worker has something to do.
 const WORKING: &str = "('queued', 'searching', 'transferring', 'checking', 'importing')";
@@ -81,6 +88,7 @@ pub struct DownloadJob {
     notices: Arc<NoticeJob>,
     patience: Patience,
     slots: Arc<Semaphore>,
+    import_slots: Arc<Semaphore>,
     /// The downloads that have a worker.
     active: Mutex<HashSet<i64>>,
     /// Decoding takes memory and the whole processor, so one at a time.
@@ -152,17 +160,27 @@ struct Row {
     transfer: Option<String>,
     held: Option<String>,
     existing: Option<i64>,
+    original: Option<Original>,
 }
 
 fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
     c.prepare_cached(
         "SELECT id, track_id, reason, state, is_picked, search_id, candidates, place, asked_at,
-                transfer_id, held_path, existing_file_id
+                transfer_id, held_path, existing_file_id, import_path, import_size, import_mtime_ns
          FROM download WHERE id = ?1",
     )?
     .query_row([id], |row| {
         let candidates: Option<String> = row.get(6)?;
+        let original = match row.get(12)? {
+            Some(path) => Some(Original {
+                path,
+                size: row.get(13)?,
+                mtime_ns: row.get(14)?,
+            }),
+            None => None,
+        };
         Ok(Row {
+            original,
             id: row.get(0)?,
             track: row.get(1)?,
             reason: row.get(2)?,
@@ -256,6 +274,32 @@ fn insert(
     Ok(id.map(|id| (id, true)))
 }
 
+/// Lets the file go through the checks and into the library, in place of
+/// `replaces` if the user agreed to that. Answers false if the song is being
+/// downloaded right now. Call [`DownloadJob::wake`] afterwards.
+pub fn insert_import(
+    tx: &Transaction<'_>,
+    track: i64,
+    original: &Original,
+    replaces: Option<i64>,
+) -> rusqlite::Result<bool> {
+    let Some((id, true)) = insert(tx, track, "manual", true, replaces)? else {
+        return Ok(false);
+    };
+    tx.execute(
+        "UPDATE download SET import_path = ?2, size = ?3, import_size = ?3, import_mtime_ns = ?4
+         WHERE id = ?1",
+        params![id, original.path, original.size, original.mtime_ns],
+    )?;
+    Ok(true)
+}
+
+/// Whether the track has a file that is in place.
+fn has_file(c: &Connection, track: i64) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM file WHERE track_id = ?1 AND missing_since IS NULL)";
+    c.query_row(sql, [track], |row| row.get(0))
+}
+
 impl DownloadJob {
     pub fn new(
         db: Db,
@@ -271,6 +315,7 @@ impl DownloadJob {
             notices,
             patience,
             slots: Arc::new(Semaphore::new(WORKERS)),
+            import_slots: Arc::new(Semaphore::new(IMPORTERS)),
             active: Mutex::default(),
             checking: AsyncMutex::new(()),
             wake: Notify::new(),
@@ -279,6 +324,11 @@ impl DownloadJob {
 
     pub fn folders(&self) -> &Folders {
         &self.folders
+    }
+
+    /// Starts what was added to the table.
+    pub fn wake(&self) {
+        self.wake.notify_one();
     }
 
     /// Whether files can be fetched, and whether they can be recognised.
@@ -397,14 +447,20 @@ impl DownloadJob {
     /// Imports a file from the quarantine, on the user's word.
     pub async fn import_anyway(&self, quarantine: i64) -> Result<(), Refused> {
         let started = self.db.write(move |tx| {
-            let found: Option<(Option<i64>, String, String)> = tx
+            let found = tx
                 .query_row(
-                    "SELECT track_id, path, reason FROM quarantine WHERE id = ?1",
+                    "SELECT track_id, path, reason, import_path IS NOT NULL, import_replaces
+                     FROM quarantine WHERE id = ?1",
                     [quarantine],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| {
+                        let track: Option<i64> = row.get(0)?;
+                        let (path, reason): (String, String) = (row.get(1)?, row.get(2)?);
+                        let replaces: Option<i64> = row.get(4)?;
+                        Ok((track, path, reason, row.get(3)?, replaces))
+                    },
                 )
                 .optional()?;
-            let Some((track, path, reason)) = found else {
+            let Some((track, path, reason, is_import, replaces)) = found else {
                 return Ok(Err(Refused::NotFound));
             };
             let Some(track) = track else {
@@ -412,13 +468,29 @@ impl DownloadJob {
                 return Ok(Err(Refused::Because(text.into())));
             };
             let preferences = Preferences::load(tx)?;
-            let existing = best_file(tx, track, &preferences)?.map(|(id, _)| id);
+            if is_import && replaces.is_none() && has_file(tx, track)? {
+                return Ok(Err(Refused::Because(HAVE_IT.into())));
+            }
+            let existing = if is_import {
+                replaces
+            } else {
+                best_file(tx, track, &preferences)?.map(|(id, _)| id)
+            };
             match insert(tx, track, "manual", true, existing)? {
                 Some((id, true)) => {
                     tx.execute(
                         "UPDATE download SET state = 'importing', held_path = ?2,
-                             verify_state = 'unverified', verify_reason = ?3 WHERE id = ?1",
-                        params![id, path, format!("Imported on your word. {reason}")],
+                             verify_state = 'unverified', verify_reason = ?3,
+                             (import_path, import_size, import_mtime_ns) =
+                                 (SELECT import_path, import_size, import_mtime_ns
+                                  FROM quarantine WHERE id = ?4)
+                         WHERE id = ?1",
+                        params![
+                            id,
+                            path,
+                            format!("Imported on your word. {reason}"),
+                            quarantine
+                        ],
                     )?;
                     Ok(Ok(()))
                 }
@@ -563,26 +635,31 @@ impl DownloadJob {
     }
 
     async fn start_waiting(self: &Arc<Self>, workers: &mut JoinSet<()>) -> Result<(), DbError> {
-        let waiting: Vec<(i64, bool)> = self
+        let waiting: Vec<(i64, bool, bool)> = self
             .db
             .read(|c| {
                 c.prepare(&format!(
-                    "SELECT id, is_picked FROM download WHERE state IN {WORKING}
+                    "SELECT id, is_picked, import_path IS NOT NULL FROM download WHERE state IN {WORKING}
                      ORDER BY is_picked DESC, state = 'queued', reason = 'upgrade', id"
                 ))?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
                 .collect()
             })
             .await?;
-        for (id, is_picked) in waiting {
+        for (id, is_picked, is_import) in waiting {
             if self.lock().contains(&id) {
                 continue;
             }
             // Somebody is waiting for what they picked, so it needs no slot.
-            let slot = if is_picked {
+            let slot = if is_picked && !is_import {
                 None
             } else {
-                match Arc::clone(&self.slots).try_acquire_owned() {
+                let slots = if is_import {
+                    &self.import_slots
+                } else {
+                    &self.slots
+                };
+                match Arc::clone(slots).try_acquire_owned() {
                     Ok(slot) => Some(slot),
                     Err(_) => continue,
                 }
@@ -611,6 +688,7 @@ impl DownloadJob {
                 }
             };
             let done = match row.state.as_str() {
+                "queued" if row.original.is_some() => self.take_in(&row).await,
                 "queued" | "searching" => self.find_candidates(&row).await,
                 "transferring" => self.transfer(&row).await,
                 "checking" => self.check(&row).await,
@@ -676,6 +754,73 @@ impl DownloadJob {
         .await?;
         sleep(self.patience.outage).await;
         Ok(())
+    }
+
+    /// Gives a file from the import folder a second name to work on. The original
+    /// keeps its place and its content until the import is done.
+    async fn take_in(&self, row: &Row) -> Result<(), Stop> {
+        let Some(original) = row.original.clone() else {
+            return Err(Stop::Give("The file is not known".into()));
+        };
+        let id = row.id;
+        let held = original.held(id);
+        let (folders, to) = (self.folders.clone(), held.clone());
+        blocking(move || {
+            if !original.is_unchanged(&folders) {
+                return Err(MoveError::Failed(
+                    "The file was changed or removed. Look through the import folder again".into(),
+                ));
+            }
+            let from = folders.import.join(&original.path);
+            let to = folders.work().join(to);
+            let ready = to
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| {
+                    // What a crash left halfway.
+                    let _ = fs::remove_file(&to);
+                    // Not every volume can do it, and it cannot leave one.
+                    fs::hard_link(&from, &to).or_else(|_| moves::copy_checked(&from, &to))
+                });
+            ready.map_err(|error| MoveError::Failed(format!("The file cannot be read: {error}")))
+        })
+        .await?;
+        self.save(id, move |tx| {
+            tx.execute(
+                "UPDATE download SET state = 'checking', held_path = ?2 WHERE id = ?1",
+                params![id, held],
+            )
+        })
+        .await
+    }
+
+    /// Removes the original once its copy is in the library. Answers what is
+    /// wrong if it stays.
+    async fn remove_original(&self, original: Original) -> Result<Option<String>, DbError> {
+        let (folders, file) = (self.folders.clone(), original.clone());
+        let removed = tokio::task::spawn_blocking(move || {
+            if !file.is_unchanged(&folders) {
+                // Not the file that was imported, or gone already.
+                return Ok(());
+            }
+            fs::remove_file(folders.import.join(&file.path))?;
+            moves::remove_empty_folders(&folders.import, &file.path);
+            Ok::<_, std::io::Error>(())
+        });
+        let trouble = match removed.await {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!("Imported, but the original stays: {error}")),
+            Err(_) => Some("Imported, but the original stays".to_owned()),
+        };
+        if trouble.is_none() {
+            self.db
+                .write(move |tx| {
+                    tx.execute("DELETE FROM import_file WHERE path = ?1", [original.path])?;
+                    tx.execute(incoming::REMOVE_EMPTY, [])
+                })
+                .await?;
+        }
+        Ok(trouble)
     }
 
     async fn find_candidates(&self, row: &Row) -> Result<(), Stop> {
@@ -1104,8 +1249,10 @@ impl DownloadJob {
             }
         };
         let (db, folders, text) = (self.db.clone(), self.folders.clone(), bad.clone());
-        let name = row.candidate().map(|one| {
-            let name = one.offer.path.rsplit(['\\', '/']).next();
+        let path = row.original.as_ref().map(|original| &original.path);
+        let name = path.or(row.candidate().map(|one| &one.offer.path));
+        let name = name.map(|path| {
+            let name = path.rsplit(['\\', '/']).next();
             crate::rules::naming::safe_name(name.unwrap_or_default())
         });
         let name = name.unwrap_or_else(|| "file".into());
@@ -1239,11 +1386,17 @@ impl DownloadJob {
             )?;
             Ok((
                 is_moved,
+                has_file(c, track)?,
                 Sheet::of_track(c, track)?,
                 Preferences::load(c)?.template,
             ))
         });
-        let (is_moved, sheet, template) = read.await?;
+        let (is_moved, is_owned, sheet, template) = read.await?;
+        let is_import = row.original.is_some();
+        if is_import && !is_moved && is_owned && row.existing.is_none() {
+            // It came after the user saw what would happen.
+            return Err(Stop::Give(HAVE_IT.into()));
+        }
         let Some(sheet) = sheet else {
             return Err(Stop::Give("The song is no longer listed".into()));
         };
@@ -1259,7 +1412,7 @@ impl DownloadJob {
             let existing = row.existing;
             blocking(move || {
                 let song = bring_in(
-                    &db, &folders, id, track, &held, &sheet, &template, cover, existing,
+                    &db, &folders, id, track, &held, &sheet, &template, cover, existing, is_import,
                 );
                 if let Err(error) = &song
                     && !held.starts_with("quarantine/")
@@ -1274,13 +1427,17 @@ impl DownloadJob {
             })
             .await?;
         }
-        // The old file goes once the new one is there.
-        if let Some(existing) = row.existing {
+        // The old file goes once the new one is there. Asked again, because it is
+        // gone already if the new one has its name, and then the new one can
+        // have its id too.
+        let existing = self.db.read(move |c| {
+            let sql = "SELECT existing_file_id FROM download WHERE id = ?1";
+            c.query_row(sql, [id], |row| row.get::<_, Option<i64>>(0))
+        });
+        if let Some(existing) = existing.await? {
             let (db, folders) = (self.db.clone(), self.folders.clone());
-            blocking(move || {
-                moves::recycle(&db, &folders, existing, "Replaced by a better file", None)
-            })
-            .await?;
+            blocking(move || moves::recycle(&db, &folders, existing, replaced(is_import), None))
+                .await?;
         }
         self.db
             .write(move |tx| {
@@ -1293,7 +1450,11 @@ impl DownloadJob {
             })
             .await?;
         self.notices.tell();
-        self.end(row, "done", None).await?;
+        let trouble = match &row.original {
+            Some(original) => self.remove_original(original.clone()).await?,
+            None => None,
+        };
+        self.end(row, "done", trouble).await?;
         Ok(())
     }
 
@@ -1411,6 +1572,9 @@ impl DownloadJob {
             let ending = ending.map_or("", |(_, ending)| ending).to_lowercase();
             let _ = fs::remove_file(work.join(holding(&format!("{id}-{place}.{ending}"))));
         }
+        if let Some(original) = &row.original {
+            let _ = fs::remove_file(work.join(original.held(id)));
+        }
         self.db
             .write(move |tx| {
                 tx.execute(
@@ -1523,6 +1687,7 @@ fn bring_in(
     template: &str,
     cover: Option<Cover>,
     existing: Option<i64>,
+    is_import: bool,
 ) -> Result<(), MoveError> {
     let from = Spot::work(held)?;
     let file = folders.full(&from);
@@ -1545,7 +1710,7 @@ fn bring_in(
     {
         // The new file needs the old one's name. Should the app stop between
         // the two moves, it does the second one when it starts again.
-        moves::recycle(db, folders, existing, "Replaced by a better file", None)?;
+        moves::recycle(db, folders, existing, replaced(is_import), None)?;
     }
     let mut step = Move::new(Kind::Import, from, free_place(folders, &path, &ending)?);
     step.track = Some(track);
@@ -1553,17 +1718,13 @@ fn bring_in(
     moves::carry_out(db, folders, &step)
 }
 
-/// The path itself, or with "(2)" if another file has it.
-pub fn free_place(folders: &Folders, path: &LibraryPath, ending: &str) -> Result<Spot, MoveError> {
-    let bare = path.as_str().strip_suffix(ending).unwrap_or(path.as_str());
-    let bare = bare.trim_end_matches('.');
-    let mut spot = Spot::Music(path.clone());
-    let mut count = 2;
-    while folders.full(&spot).symlink_metadata().is_ok() {
-        spot = Spot::music(&format!("{bare} ({count}).{ending}"))?;
-        count += 1;
+/// Why a file is in the recycle bin.
+fn replaced(is_import: bool) -> &'static str {
+    if is_import {
+        "Replaced by a file from the import folder"
+    } else {
+        "Replaced by a better file"
     }
-    Ok(spot)
 }
 
 /// Finds a finished file by its name and exact size. Where the service puts it

@@ -14,16 +14,20 @@ use serde::Serialize;
 use crate::config::Secret;
 use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
-use crate::jobs::{DiscographyJob, DiscoveryJob, DownloadJob, Refused, ScanJob, TidyJob};
+use crate::jobs::{
+    DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, Refused, ScanJob, TidyJob,
+};
 use crate::{APP_NAME, APP_VERSION};
 
 mod album;
 mod artist;
 mod discovery;
 mod downloads;
+mod imports;
 mod library;
 mod login;
 mod preferences;
+mod search;
 mod tidy;
 
 #[derive(RustEmbed)]
@@ -39,6 +43,7 @@ pub struct App {
     pub discography: Arc<DiscographyJob>,
     pub discovery: Arc<DiscoveryJob>,
     pub downloads: Arc<DownloadJob>,
+    pub imports: Arc<ImportJob>,
     pub tidy: Arc<TidyJob>,
     /// Without one, everybody may use the app.
     pub password: Option<Secret>,
@@ -62,6 +67,8 @@ pub fn router(app: App) -> Router {
             "/api/artists/{id}/matches/{source}",
             delete(artist::undo_match),
         )
+        .route("/api/search", get(search::search))
+        .route("/api/search/open", post(search::open))
         .route("/api/albums", get(library::albums))
         .route("/api/albums/{id}", get(album::page))
         .route("/api/albums/{id}/songs", post(album::read_songs))
@@ -83,6 +90,13 @@ pub fn router(app: App) -> Router {
             "/api/quarantine/{id}/import",
             post(downloads::import_anyway),
         )
+        .route("/api/imports", get(imports::list))
+        .route("/api/imports/look", post(imports::look))
+        .route("/api/imports/{id}", get(imports::one))
+        .route("/api/imports/{id}/release", put(imports::choose))
+        .route("/api/imports/{id}/artist", put(imports::set_artist))
+        .route("/api/imports/{id}/files/{file}", put(imports::set_song))
+        .route("/api/imports/{id}/start", post(imports::start))
         .route("/api/recycled", get(downloads::recycled))
         .route("/api/recycled/{id}", delete(downloads::delete_recycled))
         .route("/api/recycled/{id}/restore", post(downloads::restore))
