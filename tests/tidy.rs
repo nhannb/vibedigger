@@ -538,6 +538,8 @@ async fn a_merge_holds_when_the_file_keeps_its_name() {
     assert_eq!(world.undo(plan).await, 0);
     assert_eq!(world.files().await[&path], 51);
     assert!(world.music(&path).is_file());
+}
+
 #[tokio::test]
 async fn undoing_an_older_run_first_takes_back_the_newer_ones() {
     let world = World::new().await;
