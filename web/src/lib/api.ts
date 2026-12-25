@@ -393,6 +393,8 @@ export interface Preferences {
   template: string;
   lyrics: boolean;
   links: boolean;
+  replaygain: boolean;
+  genres: boolean;
   automatic: Record<Task, boolean>;
 }
 

@@ -29,6 +29,10 @@ pub struct Preferences {
     /// Link files of a torrent into the library where that is possible, and
     /// copy only those that need other tags.
     pub links: bool,
+    /// Write how loud each new song is, as ReplayGain.
+    pub replaygain: bool,
+    /// Give a new song its artist's genres, if it has none.
+    pub genres: bool,
     /// The library tasks that run on their own after each scan.
     pub automatic: Automatic,
 }
@@ -58,6 +62,8 @@ impl Default for Preferences {
             template: naming::DEFAULT.into(),
             lyrics: true,
             links: true,
+            replaygain: false,
+            genres: false,
             automatic: Automatic::default(),
         }
     }

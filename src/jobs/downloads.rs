@@ -25,7 +25,7 @@ use crate::db::{Db, DbError};
 use crate::library::incoming::{self, Original};
 use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, free_place, holding};
 use crate::library::scan::unix_now;
-use crate::library::sheet::{Cover, Sheet, write_tags};
+use crate::library::sheet::{Cover, Extras, Sheet, write_extras, write_tags};
 use crate::library::{catalogue, home, lyrics, measure, tags};
 use crate::preferences::Preferences;
 use crate::providers::Providers;
@@ -1251,6 +1251,36 @@ impl DownloadJob {
         )))
     }
 
+    /// What the user asked to have written beyond the names.
+    async fn extras(
+        &self,
+        held: &str,
+        preferences: &Preferences,
+        genres: Vec<String>,
+    ) -> Result<Extras, Stop> {
+        let genres = if preferences.genres {
+            genres
+        } else {
+            Vec::new()
+        };
+        // Opus states its gain in another way, which is not written.
+        let is_measured = preferences.replaygain && !held.ends_with(".opus");
+        let gain = if is_measured {
+            let file = self.folders.work().join(held);
+            // A song without it is a good song all the same.
+            match measure::replay_gain(&file).await {
+                Ok(gain) => gain,
+                Err(error) => {
+                    tracing::warn!(held, %error, "could not measure the loudness");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Extras { genres, gain })
+    }
+
     /// Decides whether the file is the song, and good enough.
     async fn check(&self, row: &Row) -> Result<(), Stop> {
         let (Some(held), Some(track)) = (row.held.clone(), row.track) else {
@@ -1482,10 +1512,12 @@ impl DownloadJob {
                 is_moved,
                 has_file(c, track)?,
                 Sheet::of_track(c, track)?,
-                Preferences::load(c)?.template,
+                Preferences::load(c)?,
+                genres_of(c, track)?,
             ))
         });
-        let (is_moved, is_owned, sheet, template) = read.await?;
+        let (is_moved, is_owned, sheet, preferences, genres) = read.await?;
+        let template = preferences.template.clone();
         let is_import = row.original.is_some();
         if is_import && !is_moved && is_owned && row.existing.is_none() {
             // It came after the user saw what would happen.
@@ -1502,6 +1534,7 @@ impl DownloadJob {
                 },
                 None => None,
             };
+            let extras = self.extras(&held, &preferences, genres).await?;
             let (db, folders) = (self.db.clone(), self.folders.clone());
             let (existing, uses_torrents) = (row.existing, row.uses_torrents);
             blocking(move || {
@@ -1514,6 +1547,7 @@ impl DownloadJob {
                     &sheet,
                     &template,
                     cover,
+                    &extras,
                     existing,
                     is_import,
                     uses_torrents,
@@ -1828,6 +1862,7 @@ fn bring_in(
     sheet: &Sheet,
     template: &str,
     cover: Option<Cover>,
+    extras: &Extras,
     existing: Option<i64>,
     is_import: bool,
     uses_torrents: bool,
@@ -1839,10 +1874,18 @@ fn bring_in(
     }
     // Writing makes a copy, so a file that is shared with a torrent is only
     // changed if it has to be.
-    let stays = uses_torrents && is_linked(&file) && sheet.is_in(&file, cover.is_some());
+    let stays = uses_torrents
+        && extras.is_empty()
+        && is_linked(&file)
+        && sheet.is_in(&file, cover.is_some());
     if !stays && let Err(error) = write_tags(&file, sheet, cover.as_ref()) {
         // It is the right song all the same.
         tracing::warn!(held, error, "could not write the tags");
+    }
+    if !extras.is_empty()
+        && let Err(error) = write_extras(&file, extras)
+    {
+        tracing::warn!(held, error, "could not write the extra tags");
     }
     let ending = held.rsplit_once('.').map_or("", |(_, ending)| ending);
     let ending = ending.to_lowercase();
@@ -1863,6 +1906,17 @@ fn bring_in(
     step.track = Some(track);
     step.download = Some(download);
     moves::carry_out(db, folders, &step)
+}
+
+/// The genres of the artist whose album has the song.
+fn genres_of(c: &Connection, track: i64) -> rusqlite::Result<Vec<String>> {
+    let sql = "SELECT artist.genres FROM track JOIN album ON album.id = album_id
+               JOIN artist ON artist.id = artist_id WHERE track.id = ?1";
+    let text: Option<String> = c
+        .query_row(sql, [track], |row| row.get(0))
+        .optional()?
+        .flatten();
+    Ok(text.map_or_else(Vec::new, |text| catalogue::list(&text)))
 }
 
 /// Whether the file has another name somewhere.

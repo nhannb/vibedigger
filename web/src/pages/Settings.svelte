@@ -131,6 +131,23 @@
       New downloads get this name. For files that you have, open “Tidy up”.
     </p>
 
+    <h2>Extra tags</h2>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.replaygain} />
+        Write how loud each new song is (ReplayGain, per song)
+      </label>
+    </p>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.genres} />
+        Write the artist’s genres to new songs that have none
+      </label>
+    </p>
+    <p class="quiet">
+      A torrent’s file is copied first, so it takes space twice while the torrent is shared.
+    </p>
+
     <h2>Lyrics</h2>
     <p>
       <label>

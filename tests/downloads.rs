@@ -466,3 +466,30 @@ async fn a_crash_between_a_move_and_its_record_is_finished() {
         .await;
     assert_eq!(states, "done,dropped");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_song_gets_the_extra_tags_that_were_asked_for() {
+    let world = World::new().await;
+    let save = |tx: &rusqlite::Transaction<'_>| {
+        tx.execute(
+            r#"UPDATE artist SET genres = '["downtempo","electronic"]'"#,
+            [],
+        )?;
+        let mut preferences = Preferences::load(tx)?;
+        preferences.replaygain = true;
+        preferences.genres = true;
+        preferences.save(tx)
+    };
+    world.db.write(save).await.unwrap();
+    world.peers.share("ann", SEXY_BOY, &world.flac());
+    let id = world.job.search(31).await.unwrap();
+    world.until("SELECT state = 'choosing' FROM download").await;
+    world.job.pick(id, 0).await.unwrap();
+    world.until_over().await;
+
+    let file = world.root.path().join("music").join(IMPORTED);
+    let bytes = fs::read(&file).unwrap();
+    let has = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
+    assert!(has(b"REPLAYGAIN_TRACK_GAIN=") && has(b"REPLAYGAIN_TRACK_PEAK="));
+    assert!(has(b"GENRE=downtempo") && has(b"GENRE=electronic"));
+}
