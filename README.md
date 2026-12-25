@@ -126,14 +126,16 @@ torrent of its album. Set up both `[prowlarr]`, which searches, and `[qbittorren
 Without slskd, torrents are the only source.
 
 - It takes the torrent with the best quality on your list, and then the most seeders. In qBittorrent
-  only the files of songs you want are switched on.
+  only the files of songs you want are switched on, unless **Settings** says to download every file.
+  Only the wanted songs go into the library either way.
 - Each finished file gets the same checks as any other download. If one fails, or a torrent gets no
   new data for six hours, the next one is tried, up to three for a song.
 - A file is **linked** into the library if its tags and cover are right, which takes no extra space.
   Otherwise it is copied and the copy gets its tags, so the file that is being shared never changes.
   Many files need that. You can switch links off in **Settings**.
 - A torrent is removed with its files once it has shared as much as it took (ratio 1.0), or 72 hours
-  after its last wanted song arrived. The song in the library stays.
+  after its last wanted song arrived. Change both in **Settings**. An empty field sets no limit, and
+  with both empty a torrent is kept until you remove it. The song in the library stays.
 - Each torrent gets a tag of its own, such as `vibedigger-1766650000-12`, and a folder with that name
   inside the folder of its category. The app changes only torrents with its tags. A torrent that you
   have in qBittorrent already is left alone, and another one is taken.
