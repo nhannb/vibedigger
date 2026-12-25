@@ -95,6 +95,21 @@ impl Preferences {
             || (is_lossless(&quality.format) && as_flac.rank(&self.targets) <= self.good_enough)
     }
 
+    /// Sorts files by quality, the best first.
+    pub fn order(&self, quality: &Quality) -> (usize, i64) {
+        let rank = if is_lossless(&quality.format) {
+            let format = "flac".into();
+            Quality {
+                format,
+                ..quality.clone()
+            }
+            .rank(&self.targets)
+        } else {
+            quality.rank(&self.targets)
+        };
+        (rank, -(quality.score() * 1000.0) as i64)
+    }
+
     /// Whether a measured file may take the place of another.
     pub fn is_better(&self, existing: &Quality, new: &Quality) -> bool {
         may_replace(existing, new, &self.targets) && is_upgrade(existing, new, &self.targets)

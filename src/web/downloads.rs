@@ -99,7 +99,7 @@ pub struct PageQuery {
 }
 
 impl PageQuery {
-    fn offset(&self) -> i64 {
+    pub(super) fn offset(&self) -> i64 {
         i64::from(self.page) * PAGE_SIZE
     }
 }

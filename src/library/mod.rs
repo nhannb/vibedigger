@@ -8,3 +8,4 @@ pub mod moves;
 pub mod scan;
 pub mod sheet;
 pub mod tags;
+pub mod tidy;

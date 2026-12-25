@@ -10,7 +10,7 @@ use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
-use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob};
+use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob};
 use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{self, Progress};
 use vibedigger::providers::Providers;
@@ -145,18 +145,29 @@ fn serve() -> anyhow::Result<ExitCode> {
         let notices = NoticeJob::new(db.clone(), providers.media_server.clone());
         tokio::spawn(Arc::clone(&notices).run());
         let patience = Patience::default();
-        let downloads = DownloadJob::new(db.clone(), folders, providers.clone(), notices, patience);
+        let downloads = DownloadJob::new(
+            db.clone(),
+            folders.clone(),
+            providers.clone(),
+            Arc::clone(&notices),
+            patience,
+        );
         tokio::spawn(Arc::clone(&downloads).run());
         tokio::spawn(Arc::clone(&downloads).watch_wanted());
         let scan = ScanJob::new(db.clone(), config.library.music_dir.clone());
         tokio::spawn(Arc::clone(&scan).run_hourly());
         let discography = DiscographyJob::new(db.clone(), providers);
         tokio::spawn(Arc::clone(&discography).watch_followed());
+        let tidy = TidyJob::new(db.clone(), folders, Arc::clone(&discography), notices);
+        tidy.recover().await?;
+        tokio::spawn(Arc::clone(&tidy).run_after(Arc::clone(&scan)));
+        tokio::spawn(Arc::clone(&tidy).clean_daily());
         let app = App {
             db,
             scan,
             discography,
             downloads,
+            tidy,
         };
         axum::serve(listener, web::router(app))
             .with_graceful_shutdown(stop)

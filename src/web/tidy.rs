@@ -1,0 +1,168 @@
+//! The library tasks: what they would change, and doing it.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use rusqlite::{OptionalExtension, params_from_iter};
+use serde::{Deserialize, Serialize};
+
+use super::downloads::PageQuery;
+use super::library::{Page, page};
+use super::{App, Failure};
+use crate::library::tidy::{TagChange, Task};
+
+#[derive(Serialize)]
+pub struct Plan {
+    id: i64,
+    task: String,
+    state: String,
+    note: Option<String>,
+    created_at: i64,
+    applied_at: Option<i64>,
+    changes: i64,
+    chosen: i64,
+    done: i64,
+    skipped: i64,
+}
+
+/// The latest plan of each task, and the ones that can be undone.
+pub async fn plans(State(app): State<App>) -> Result<Json<Vec<Plan>>, Failure> {
+    let plans = app.db.read(|c| {
+        c.prepare_cached(
+            "SELECT plan.id, task, plan.state, plan.note, created_at, applied_at,
+                    count(plan_change.id), coalesce(sum(is_chosen), 0),
+                    coalesce(sum(plan_change.state = 'done'), 0),
+                    coalesce(sum(plan_change.state = 'skipped'), 0)
+             FROM plan LEFT JOIN plan_change ON plan_id = plan.id
+             GROUP BY plan.id ORDER BY plan.id DESC LIMIT 50",
+        )?
+        .query_map([], |row| {
+            Ok(Plan {
+                id: row.get(0)?,
+                task: row.get(1)?,
+                state: row.get(2)?,
+                note: row.get(3)?,
+                created_at: row.get(4)?,
+                applied_at: row.get(5)?,
+                changes: row.get(6)?,
+                chosen: row.get(7)?,
+                done: row.get(8)?,
+                skipped: row.get(9)?,
+            })
+        })?
+        .collect()
+    });
+    Ok(Json(plans.await?))
+}
+
+#[derive(Serialize)]
+pub struct Made {
+    id: i64,
+}
+
+pub async fn make(State(app): State<App>, Path(task): Path<Task>) -> Result<Json<Made>, Failure> {
+    let id = app.tidy.make(task).await?;
+    Ok(Json(Made { id }))
+}
+
+#[derive(Serialize)]
+pub struct Change {
+    id: i64,
+    path: String,
+    to: Option<String>,
+    tags: Vec<TagChange>,
+    /// The copy that stays.
+    keeps: Option<String>,
+    note: Option<String>,
+    chosen: bool,
+    state: String,
+    error: Option<String>,
+}
+
+pub async fn changes(
+    State(app): State<App>,
+    Path(plan): Path<i64>,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<Page<Change>>, Failure> {
+    let rows = app.db.read(move |c| {
+        page(
+            c,
+            "SELECT count(*) FROM plan_change WHERE plan_id = ?1",
+            // The ones that need a look come first.
+            "SELECT id, path, to_path, tags, keeps, note, is_chosen, state, error FROM plan_change
+             WHERE plan_id = ?1 ORDER BY state = 'skipped' DESC, id",
+            &[&plan],
+            query.offset(),
+            |row| {
+                let tags: Option<String> = row.get(3)?;
+                let tags = tags.and_then(|text| serde_json::from_str(&text).ok());
+                Ok(Change {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    to: row.get(2)?,
+                    tags: tags.unwrap_or_default(),
+                    keeps: row.get(4)?,
+                    note: row.get(5)?,
+                    chosen: row.get(6)?,
+                    state: row.get(7)?,
+                    error: row.get(8)?,
+                })
+            },
+        )
+    });
+    Ok(Json(rows.await?))
+}
+
+#[derive(Deserialize)]
+pub struct Choice {
+    chosen: bool,
+    /// All of them if this is left out.
+    #[serde(default)]
+    changes: Vec<i64>,
+}
+
+pub async fn choose(
+    State(app): State<App>,
+    Path(plan): Path<i64>,
+    Json(choice): Json<Choice>,
+) -> Result<StatusCode, Failure> {
+    let is_ready = app.db.write(move |tx| {
+        let sql = "SELECT state = 'ready' FROM plan WHERE id = ?1";
+        let is_ready: Option<bool> = tx.query_row(sql, [plan], |row| row.get(0)).optional()?;
+        if is_ready == Some(true) {
+            let marks = vec!["?"; choice.changes.len()].join(", ");
+            let which = if choice.changes.is_empty() {
+                String::new()
+            } else {
+                format!("AND id IN ({marks})")
+            };
+            let sql = format!("UPDATE plan_change SET is_chosen = ? WHERE plan_id = ? {which}");
+            let values = [i64::from(choice.chosen), plan].into_iter();
+            tx.execute(&sql, params_from_iter(values.chain(choice.changes)))?;
+        }
+        Ok(is_ready)
+    });
+    answer(is_ready.await?)
+}
+
+fn answer(is_ready: Option<bool>) -> Result<StatusCode, Failure> {
+    match is_ready {
+        Some(true) => Ok(StatusCode::NO_CONTENT),
+        Some(false) => Err(Failure::Refused("The list is not ready".into())),
+        None => Err(Failure::NotFound),
+    }
+}
+
+pub async fn apply(State(app): State<App>, Path(plan): Path<i64>) -> Result<StatusCode, Failure> {
+    answer(Some(app.tidy.apply(plan).await?))
+}
+
+pub async fn undo(State(app): State<App>, Path(plan): Path<i64>) -> Result<StatusCode, Failure> {
+    match app.tidy.undo(plan).await? {
+        Some(0) => Ok(StatusCode::NO_CONTENT),
+        Some(failed) => Err(Failure::Refused(format!(
+            "{failed} of the files could not go back, since something changed there. The others did"
+        ))),
+        None => Err(Failure::Refused("This cannot be undone".into())),
+    }
+}

@@ -8,6 +8,8 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
+use tokio::sync::Notify;
+
 use crate::db::{Db, DbError};
 use crate::library::scan::{self, Progress, unix_now};
 
@@ -15,10 +17,12 @@ mod about;
 mod discography;
 mod downloads;
 mod notices;
+mod tidy;
 
 pub use discography::DiscographyJob;
 pub use downloads::{DownloadJob, Patience, Refused};
 pub use notices::NoticeJob;
+pub use tidy::TidyJob;
 
 const SCAN: &str = "scan";
 const SCAN_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -28,6 +32,7 @@ pub struct ScanJob {
     music_dir: PathBuf,
     running: AtomicBool,
     progress: Progress,
+    finished: Notify,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,6 +61,7 @@ impl ScanJob {
             music_dir,
             running: AtomicBool::new(false),
             progress: Progress::default(),
+            finished: Notify::new(),
         })
     }
 
@@ -127,6 +133,7 @@ impl ScanJob {
             scan::scan(&job.db, &job.music_dir, accept_missing, &job.progress)
         })
         .await;
+        let is_good = matches!(outcome, Ok(Ok(_)));
         let result = match outcome {
             Ok(Ok(report)) => {
                 tracing::info!(?report, "scan finished");
@@ -147,6 +154,14 @@ impl ScanJob {
                 )
             })
             .await?;
+        if is_good {
+            self.finished.notify_one();
+        }
         Ok(())
+    }
+
+    /// Waits for the next scan that went through.
+    pub async fn next_success(&self) {
+        self.finished.notified().await;
     }
 }

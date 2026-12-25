@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
-use crate::jobs::{DiscographyJob, DownloadJob, Refused, ScanJob};
+use crate::jobs::{DiscographyJob, DownloadJob, Refused, ScanJob, TidyJob};
 use crate::{APP_NAME, APP_VERSION};
 
 mod album;
@@ -21,6 +21,7 @@ mod artist;
 mod downloads;
 mod library;
 mod preferences;
+mod tidy;
 
 #[derive(RustEmbed)]
 #[folder = "web/dist/"]
@@ -34,6 +35,7 @@ pub struct App {
     pub scan: Arc<ScanJob>,
     pub discography: Arc<DiscographyJob>,
     pub downloads: Arc<DownloadJob>,
+    pub tidy: Arc<TidyJob>,
 }
 
 pub fn router(app: App) -> Router {
@@ -80,6 +82,12 @@ pub fn router(app: App) -> Router {
         .route("/api/recycled/{id}/restore", post(downloads::restore))
         .route("/api/preferences", get(preferences::read))
         .route("/api/preferences", put(preferences::save))
+        .route("/api/tidy", get(tidy::plans))
+        .route("/api/tidy/{task}", post(tidy::make))
+        .route("/api/plans/{id}", get(tidy::changes))
+        .route("/api/plans/{id}/chosen", put(tidy::choose))
+        .route("/api/plans/{id}/apply", post(tidy::apply))
+        .route("/api/plans/{id}/undo", post(tidy::undo))
         .route("/api/files", get(library::problem_files))
         .route("/api/scan", post(library::start_scan))
         .fallback(page_file)
