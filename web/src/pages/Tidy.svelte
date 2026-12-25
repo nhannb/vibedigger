@@ -1,0 +1,215 @@
+<!-- The library tasks. Each shows what it would change before it does it. -->
+<script lang="ts">
+  import { call, get, send, type Change, type Page, type Plan, type Task } from "../lib/api.ts";
+  import { ago, count, number } from "../lib/format.ts";
+  import { address, route } from "../lib/route.svelte.ts";
+
+  const tasks: Record<Task, { name: string; about: string }> = {
+    merge: {
+      name: "Merge editions",
+      about:
+        "Moves songs from other editions and singles to the edition that is being completed, and gives them its tags.",
+    },
+    duplicates: {
+      name: "Surplus copies",
+      about:
+        "Finds songs that you have more than once, with the same length, and keeps the best file. The others go to the recycle bin. A copy on another release is not ticked, because that release would then have a gap.",
+    },
+    retag: {
+      name: "Correct tags",
+      about:
+        "Compares the tags with what the providers list. Corrected tags cannot be undone. Albums that no provider lists are left alone.",
+    },
+    rename: {
+      name: "Rename files",
+      about:
+        "Names files after the template in the settings. Other files, such as booklets, stay where they are.",
+    },
+  };
+  const task = $derived((route.argument in tasks ? route.argument : "merge") as Task);
+
+  let plans = $state.raw<Plan[]>();
+  let changes = $state.raw<Page<Change>>();
+  let error = $state("");
+  let timer: ReturnType<typeof setTimeout>;
+
+  const plan = $derived(plans?.find((one) => one.task === task));
+  const isBusy = $derived(plan?.state === "making" || plan?.state === "applying");
+  /** Earlier ones that can still be taken back. */
+  const undoable = $derived(
+    task === "retag"
+      ? []
+      : (plans ?? []).filter((one) => one.task === task && one.state === "done" && one.done > 0),
+  );
+
+  async function load(task: Task, page: number) {
+    clearTimeout(timer);
+    try {
+      const answer = await get<Plan[]>("tidy");
+      const plan = answer.find((one) => one.task === task);
+      const rows =
+        plan && plan.state !== "making" && plan.changes > 0
+          ? await get<Page<Change>>(`plans/${plan.id}?page=${page}`)
+          : undefined;
+      if (task !== currentTask() || page !== route.at) return;
+      [plans, changes, error] = [answer, rows, ""];
+      if (plan?.state === "making" || plan?.state === "applying") {
+        clearTimeout(timer);
+        timer = setTimeout(() => void load(task, page), 1_000);
+      }
+    } catch (reason) {
+      error = (reason as Error).message;
+    }
+  }
+  const currentTask = () => task;
+  $effect(() => {
+    changes = undefined;
+    void load(task, route.at);
+    return () => clearTimeout(timer);
+  });
+
+  async function run(action: Promise<unknown>) {
+    let problem = "";
+    try {
+      await action;
+    } catch (reason) {
+      problem = (reason as Error).message;
+    }
+    await load(task, route.at);
+    if (problem) error = problem;
+  }
+
+  const make = () => run(call("POST", `tidy/${task}`));
+  const act = (id: number, action: "apply" | "undo") => run(send("POST", `plans/${id}/${action}`));
+  const choose = (id: number, chosen: boolean, changes: number[] = []) =>
+    run(send("PUT", `plans/${id}/chosen`, { chosen, changes }));
+
+  const pages = $derived(changes ? Math.ceil(changes.total / changes.page_size) : 0);
+  const showsBoxes = $derived(plan?.state === "ready");
+</script>
+
+<h1>Tidy up</h1>
+<nav class="tabs" aria-label="Tasks">
+  {#each Object.entries(tasks) as [key, one] (key)}
+    <a href="#/tidy/{key}" aria-current={key === task ? "page" : undefined}>{one.name}</a>
+  {/each}
+</nav>
+<p class="quiet">{tasks[task].about}</p>
+{#if error}<p role="alert">{error}</p>{/if}
+
+{#if plans}
+  <p role="status">
+    {#if !plan}
+      Nothing changes until you have seen the list.
+    {:else if plan.state === "making"}
+      Looking through the library…
+    {:else if plan.state === "applying"}
+      Changed {number(plan.done)} of {count(plan.chosen, "file")}…
+    {:else if plan.state === "ready" && plan.changes === 0}
+      There was nothing to change {ago(plan.created_at)}.
+    {:else if plan.state === "ready"}
+      {count(plan.changes, "change")} found {ago(plan.created_at)}, {number(plan.chosen)} ticked.
+    {:else if plan.state === "undone"}
+      The files are back where they were.
+    {:else}
+      Changed {count(plan.done, "file")}
+      {ago(plan.applied_at ?? plan.created_at)}.
+      {#if plan.skipped > 0}Left {number(plan.skipped)} alone.{/if}
+    {/if}
+    {#if plan?.note}{plan.note}.{/if}
+  </p>
+  <p class="actions">
+    {#if plan?.state === "ready" && plan.changes > 0}
+      <button
+        type="button"
+        disabled={plan.chosen === 0}
+        onclick={() => plan && act(plan.id, "apply")}
+      >
+        Make {count(plan.chosen, "change")}
+      </button>
+      <button type="button" onclick={() => plan && choose(plan.id, plan.chosen < plan.changes)}>
+        {plan.chosen < plan.changes ? "Tick all" : "Untick all"}
+      </button>
+    {/if}
+    <button type="button" disabled={isBusy} onclick={make}>
+      {plan ? "Look again" : "See what would change"}
+    </button>
+    {#each undoable as one (one.id)}
+      <button type="button" disabled={isBusy} onclick={() => act(one.id, "undo")}>
+        Undo {count(one.done, "change")} from {ago(one.applied_at ?? one.created_at)}
+      </button>
+    {/each}
+  </p>
+{/if}
+
+{#if plan && changes}
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          {#if showsBoxes}<th></th>{/if}
+          <th>File</th>
+          <th>Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each changes.items as change (change.id)}
+          <tr>
+            {#if showsBoxes}
+              <td>
+                <input
+                  type="checkbox"
+                  aria-label="Change {change.path}"
+                  checked={change.chosen}
+                  onchange={(event) =>
+                    plan && choose(plan.id, event.currentTarget.checked, [change.id])}
+                />
+              </td>
+            {/if}
+            <td class="path">{change.path}</td>
+            <td class="path">
+              {#if change.to}{change.to}<br />{/if}
+              {#each change.tags as [name, is, should] (name)}
+                <span class="tag">
+                  <span class="quiet">{name}:</span>
+                  <del>{is || "nothing"}</del>
+                  {should}
+                </span>
+              {/each}
+              {#if change.note}{change.note}.<br />{/if}
+              {#if change.keeps}<span class="quiet">{change.keeps}</span>{/if}
+              {#if change.state === "skipped"}
+                <span role="note">Left alone: {change.error}.</span>
+              {:else if change.state === "done" && plan.state !== "undone"}
+                <span class="quiet">Done.</span>
+              {:else if plan.state === "done"}
+                <span class="quiet">Not ticked.</span>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+  {#if pages > 1}
+    <nav class="pages" aria-label="Pages">
+      {#if route.at > 0}<a href={address("", route.at - 1)}>Previous</a>{/if}
+      <span class="quiet">Page {number(route.at + 1)} of {number(pages)}</span>
+      {#if route.at + 1 < pages}<a href={address("", route.at + 1)}>Next</a>{/if}
+    </nav>
+  {/if}
+{/if}
+
+<style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .tag {
+    display: block;
+  }
+  del {
+    color: var(--quiet);
+  }
+</style>

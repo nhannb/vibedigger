@@ -1,0 +1,423 @@
+//! The library tasks, on small made-up folders.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use common::{app, no_providers, noise};
+use vibedigger::contracts::LibraryPath;
+use vibedigger::db::Db;
+use vibedigger::library::moves::Folders;
+use vibedigger::library::scan::{Progress, look_at, scan};
+use vibedigger::library::sheet::{Sheet, write_tags};
+use vibedigger::library::tidy::{self, Task};
+use vibedigger::library::{catalogue, index};
+
+/// Air's album in two editions, a single that shares its song, and an album
+/// that no provider lists.
+const LIBRARY: &str = "
+    INSERT INTO artist (id, name, name_key) VALUES (1, 'Air', 'air');
+    INSERT INTO album (id, artist_id, title, title_key, kind, release_date, track_count, source,
+                       source_id, songs_checked_at)
+    VALUES (1, 1, 'Moon Safari', 'moon safari', 'album', '1998-01-16', 2, 'x', '1', 1),
+           (2, 1, 'Moon Safari (Deluxe Edition)', 'moon safari (deluxe edition)', 'album',
+            '2008', 3, 'x', '2', 1),
+           (3, 1, 'Sexy Boy', 'sexy boy', 'single', '1998', 1, 'x', '3', 1),
+           (4, 1, 'Demos', 'demos', 'album', '1990', NULL, NULL, NULL, NULL);
+    INSERT INTO track (id, album_id, artist_credit, title, number, duration_ms) VALUES
+        (11, 1, 'Air', 'La femme d''argent', 1, 10000), (12, 1, 'Air', 'Sexy Boy', 2, 10000),
+        (21, 2, 'Air', 'La femme d''argent', 1, 10000), (22, 2, 'Air', 'Sexy Boy', 2, 10000),
+        (23, 2, 'Air', 'All I Need', 3, 10000), (31, 3, 'Air', 'Sexy Boy', 1, 10000),
+        (41, 4, 'Air', 'One', 1, 10000), (42, 4, 'Air', 'Two', 2, 10000);";
+
+struct World {
+    root: tempfile::TempDir,
+    db: Db,
+    folders: Folders,
+}
+
+impl World {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        for folder in ["music", "downloads"] {
+            fs::create_dir(root.path().join(folder)).unwrap();
+        }
+        noise(root.path(), "ten.flac", &[]);
+        noise(root.path(), "ten.mp3", &["-b:a", "128k"]);
+        noise(root.path(), "four.mp3", &["-t", "4"]);
+        let db = Db::open(&root.path().join("test.db")).unwrap();
+        db.write(|tx| {
+            tx.execute_batch(LIBRARY)?;
+            catalogue::choose_targets(tx, 1)?;
+            catalogue::link_songs(tx, 1)
+        })
+        .await
+        .unwrap();
+        let folders = Folders {
+            music: root.path().join("music"),
+            downloads: root.path().join("downloads"),
+        };
+        Self { root, db, folders }
+    }
+
+    fn music(&self, path: &str) -> std::path::PathBuf {
+        self.folders.music.join(path)
+    }
+
+    /// Puts a file into the library, with the tags of the track.
+    async fn file(&self, sound: &str, path: &str, track: i64) {
+        let full = self.music(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::copy(self.root.path().join(sound), &full).unwrap();
+        let sheet = self.db.read(move |c| Sheet::of_track(c, track)).await;
+        write_tags(&full, &sheet.unwrap().unwrap(), None).unwrap();
+        self.index(path, track).await;
+    }
+
+    async fn index(&self, path: &str, track: i64) {
+        let read = look_at(&self.folders.music, LibraryPath::new(path).unwrap()).unwrap();
+        self.db
+            .write(move |tx| index::store_file_as(tx, &read, Some(track), 1))
+            .await
+            .unwrap();
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        task: impl FnOnce(&Db, &Folders) -> T + Send + 'static,
+    ) -> T {
+        let (db, folders) = (self.db.clone(), self.folders.clone());
+        tokio::task::spawn_blocking(move || task(&db, &folders))
+            .await
+            .unwrap()
+    }
+
+    async fn plan(&self, task: Task) -> i64 {
+        let plan = self.db.write(move |tx| tidy::begin(tx, task)).await;
+        let plan = plan.unwrap();
+        self.blocking(move |db, folders| tidy::make(db, folders, plan, task))
+            .await
+            .unwrap();
+        plan
+    }
+
+    async fn apply(&self, plan: i64) {
+        let is_ready = self.db.write(move |tx| tidy::start_applying(tx, plan));
+        assert!(is_ready.await.unwrap());
+        self.blocking(move |db, folders| tidy::apply(db, folders, plan))
+            .await
+            .unwrap();
+    }
+
+    async fn undo(&self, plan: i64) -> usize {
+        self.blocking(move |db, folders| tidy::undo(db, folders, plan))
+            .await
+            .unwrap()
+    }
+
+    /// The listed changes: from, to or what stays, whether they are chosen,
+    /// and their state.
+    async fn changes(&self, plan: i64) -> Vec<(String, String, bool, String)> {
+        self.db
+            .read(move |c| {
+                c.prepare(
+                    "SELECT path, coalesce(to_path, keeps, tags), is_chosen, state
+                     FROM plan_change WHERE plan_id = ?1 ORDER BY path",
+                )?
+                .query_map([plan], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect()
+            })
+            .await
+            .unwrap()
+    }
+
+    /// Every file on the disk with its track in the database.
+    async fn files(&self) -> BTreeMap<String, i64> {
+        let known: BTreeMap<String, i64> = self
+            .db
+            .read(|c| {
+                c.prepare("SELECT path, track_id FROM file")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect()
+            })
+            .await
+            .unwrap();
+        let mut found = Vec::new();
+        walk(&self.folders.music, &self.folders.music, &mut found);
+        found.sort();
+        assert_eq!(found, known.keys().cloned().collect::<Vec<_>>());
+        known
+    }
+
+    async fn scan_finds_nothing_new(&self) {
+        let report = self
+            .blocking(|db, folders| scan(db, &folders.music, false, &Progress::default()).unwrap());
+        let report = report.await;
+        assert_eq!((report.added, report.changed, report.moved), (0, 0, 0));
+    }
+}
+
+fn walk(root: &Path, folder: &Path, found: &mut Vec<String>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            walk(root, &path, found);
+        } else {
+            let path = path.strip_prefix(root).unwrap();
+            found.push(path.to_str().unwrap().to_owned());
+        }
+    }
+}
+
+#[tokio::test]
+async fn renaming_does_what_the_preview_says_and_can_be_undone() {
+    let world = World::new().await;
+    // Two files with each other's names, a second copy, one that is right,
+    // and two that change before the plan is applied or are left out.
+    world
+        .file("ten.mp3", "Air/1990 - Demos/1-02 Two.mp3", 41)
+        .await;
+    world
+        .file("ten.mp3", "Air/1990 - Demos/1-01 One.mp3", 42)
+        .await;
+    world.file("ten.mp3", "x/copy.mp3", 41).await;
+    world
+        .file("ten.flac", "Air/1998 - Sexy Boy/1-01 Sexy Boy.flac", 31)
+        .await;
+    world.file("ten.mp3", "x/changes.mp3", 11).await;
+    world.file("ten.mp3", "x/stays.mp3", 12).await;
+    let before = world.files().await;
+
+    let plan = world.plan(Task::Rename).await;
+    let listed = world.changes(plan).await;
+    let listed: Vec<_> = listed.iter().map(|(a, b, ..)| (&a[..], &b[..])).collect();
+    assert_eq!(
+        listed,
+        [
+            (
+                "Air/1990 - Demos/1-01 One.mp3",
+                "Air/1990 - Demos/1-02 Two.mp3"
+            ),
+            (
+                "Air/1990 - Demos/1-02 Two.mp3",
+                "Air/1990 - Demos/1-01 One.mp3"
+            ),
+            (
+                "x/changes.mp3",
+                "Air/1998 - Moon Safari/1-01 La femme d'argent.mp3"
+            ),
+            ("x/copy.mp3", "Air/1990 - Demos/1-01 One (2).mp3"),
+            ("x/stays.mp3", "Air/1998 - Moon Safari/1-02 Sexy Boy.mp3"),
+        ]
+    );
+    // Nothing happened yet.
+    assert_eq!(world.files().await, before);
+    fs::write(world.music("x/changes.mp3"), "something else").unwrap();
+    world
+        .db
+        .write(|tx| {
+            let sql = "UPDATE plan_change SET is_chosen = 0 WHERE path = 'x/stays.mp3'";
+            tx.execute(sql, [])
+        })
+        .await
+        .unwrap();
+    world.apply(plan).await;
+
+    let states: Vec<String> = { world.changes(plan).await.into_iter() }
+        .map(|(.., state)| state)
+        .collect();
+    // Two files that want each other's names cannot both go first.
+    assert_eq!(states, ["skipped", "skipped", "skipped", "done", "planned"]);
+    let after = world.files().await;
+    assert_eq!(after["Air/1990 - Demos/1-01 One (2).mp3"], 41);
+    assert_eq!(after["x/stays.mp3"], 12);
+    assert_eq!(after["x/changes.mp3"], 11);
+    assert_eq!(world.undo(plan).await, 0);
+    assert_eq!(world.files().await, before);
+}
+
+#[tokio::test]
+async fn names_can_move_along_a_row() {
+    let world = World::new().await;
+    world
+        .file("ten.mp3", "Air/1990 - Demos/1-02 Two.mp3", 41)
+        .await;
+    world.file("ten.mp3", "a.mp3", 42).await;
+    let before = world.files().await;
+    let plan = world.plan(Task::Rename).await;
+    world.apply(plan).await;
+    let after = world.files().await;
+    assert_eq!(after["Air/1990 - Demos/1-01 One.mp3"], 41);
+    assert_eq!(after["Air/1990 - Demos/1-02 Two.mp3"], 42);
+    assert!(
+        world
+            .changes(world.plan(Task::Rename).await)
+            .await
+            .is_empty()
+    );
+    assert_eq!(world.undo(plan).await, 0);
+    assert_eq!(world.files().await, before);
+    world.scan_finds_nothing_new().await;
+}
+
+#[tokio::test]
+async fn only_surplus_copies_of_the_same_length_are_recycled() {
+    let world = World::new().await;
+    world.file("ten.mp3", "a/poor.mp3", 41).await;
+    world.file("ten.flac", "a/good.flac", 41).await;
+    world.file("four.mp3", "a/short.mp3", 41).await;
+    world.file("ten.flac", "b/album.flac", 22).await;
+    world.file("ten.mp3", "b/single.mp3", 31).await;
+    let before = world.files().await;
+    let plan = world.plan(Task::Duplicates).await;
+    let line = |path: &str, keeps: &str, chosen, state: &str| {
+        (path.to_owned(), keeps.to_owned(), chosen, state.to_owned())
+    };
+    assert_eq!(
+        world.changes(plan).await,
+        [
+            line("a/poor.mp3", "a/good.flac", true, "planned"),
+            // On another release, so the user has to decide.
+            line("b/single.mp3", "b/album.flac", false, "planned"),
+        ]
+    );
+    world.apply(plan).await;
+    let after = world.files().await;
+    assert!(!after.contains_key("a/poor.mp3") && after.contains_key("b/single.mp3"));
+    assert_eq!(world.undo(plan).await, 0);
+    assert_eq!(world.files().await, before);
+
+    // Without the good copy, the poor one stays.
+    let plan = world.plan(Task::Duplicates).await;
+    fs::remove_file(world.music("a/good.flac")).unwrap();
+    world.apply(plan).await;
+    assert_eq!(world.changes(plan).await[0].3, "skipped");
+    assert!(world.music("a/poor.mp3").is_file());
+}
+
+#[tokio::test]
+async fn editions_are_merged_into_the_one_being_completed() {
+    let world = World::new().await;
+    world.file("ten.mp3", "old/1.mp3", 11).await;
+    world.file("ten.mp3", "old/2.mp3", 12).await;
+    world.file("ten.flac", "single/1.flac", 31).await;
+    world.file("ten.mp3", "Demos/1.mp3", 41).await;
+    let before = world.files().await;
+    let plan = world.plan(Task::Merge).await;
+    let deluxe = "Air/2008 - Moon Safari (Deluxe Edition)";
+    let (first, second) = (
+        format!("{deluxe}/1-01 La femme d'argent.mp3"),
+        format!("{deluxe}/1-02 Sexy Boy.flac"),
+    );
+    let listed = world.changes(plan).await;
+    let listed: Vec<_> = { listed.into_iter() }.map(|(a, b, ..)| (a, b)).collect();
+    // Of two files for one song, the better one.
+    assert_eq!(
+        listed,
+        [
+            ("old/1.mp3".to_owned(), first.clone()),
+            ("single/1.flac".to_owned(), second.clone()),
+        ]
+    );
+    world.apply(plan).await;
+    let after = world.files().await;
+    assert_eq!((after[&first], after[&second]), (21, 22));
+    let path = LibraryPath::new(&second).unwrap();
+    let (_, tags) = look_at(&world.folders.music, path)
+        .unwrap()
+        .content
+        .unwrap();
+    assert_eq!(tags.album.unwrap(), "Moon Safari (Deluxe Edition)");
+    assert_eq!(tags.number, Some(2));
+    world.scan_finds_nothing_new().await;
+
+    assert_eq!(world.undo(plan).await, 0);
+    assert_eq!(world.files().await, before);
+    let path = LibraryPath::new("single/1.flac").unwrap();
+    let (_, tags) = look_at(&world.folders.music, path)
+        .unwrap()
+        .content
+        .unwrap();
+    assert_eq!(tags.album.unwrap(), "Sexy Boy");
+}
+
+#[tokio::test]
+async fn only_the_listed_tags_are_corrected() {
+    let world = World::new().await;
+    for (sound, path, track) in [
+        ("ten.mp3", "a.mp3", 23),
+        ("ten.flac", "b.flac", 22),
+        // No provider lists this album, so its tags are all that is known.
+        ("ten.mp3", "c.mp3", 41),
+    ] {
+        world.file(sound, path, track).await;
+        let sheet = Sheet {
+            title: "Track 7".into(),
+            artist: "Air".into(),
+            album: "Moon Safari (Deluxe Edition)".into(),
+            album_artist: "Air".into(),
+            disc: 1,
+            number: Some(7),
+            isrc: Some("MINE".into()),
+            ..Sheet::default()
+        };
+        write_tags(&world.music(path), &sheet, None).unwrap();
+        world.index(path, track).await;
+    }
+    world
+        .db
+        .write(|tx| tx.execute("UPDATE file SET verify_state = 'verified'", []))
+        .await
+        .unwrap();
+    let plan = world.plan(Task::Retag).await;
+    let listed = world.changes(plan).await;
+    assert_eq!(listed.len(), 2);
+    assert_eq!(
+        listed[0].1,
+        r#"[["Title","Track 7","All I Need"],["Song number","7","3"]]"#
+    );
+    world.apply(plan).await;
+    let path = LibraryPath::new("a.mp3").unwrap();
+    let (_, tags) = look_at(&world.folders.music, path)
+        .unwrap()
+        .content
+        .unwrap();
+    assert_eq!(tags.title.unwrap(), "All I Need");
+    assert_eq!(tags.isrc.unwrap(), "MINE");
+    assert!(
+        world
+            .changes(world.plan(Task::Retag).await)
+            .await
+            .is_empty()
+    );
+    world.scan_finds_nothing_new().await;
+    let verified = world.db.read(|c| {
+        let sql = "SELECT count(*) FROM file WHERE verify_state = 'verified'";
+        c.query_row(sql, [], |row| row.get::<_, i64>(0))
+    });
+    assert_eq!(verified.await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn tasks_run_on_their_own_only_when_they_are_switched_on() {
+    let world = World::new().await;
+    world.file("ten.mp3", "a.mp3", 41).await;
+    let app = app(&world.db, world.root.path(), no_providers());
+    app.tidy.run_automatic().await.unwrap();
+    assert!(world.files().await.contains_key("a.mp3"));
+    world
+        .db
+        .write(|tx| {
+            let mut preferences = vibedigger::preferences::Preferences::load(tx)?;
+            preferences.automatic.rename = true;
+            preferences.save(tx)
+        })
+        .await
+        .unwrap();
+    app.tidy.run_automatic().await.unwrap();
+    let files = world.files().await;
+    assert!(files.contains_key("Air/1990 - Demos/1-01 One.mp3"));
+}

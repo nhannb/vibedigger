@@ -120,6 +120,33 @@ pub struct Cover(pub Vec<u8>);
 /// A copy is changed and then takes the file's place, so a crash leaves
 /// either the old file or the new one.
 pub fn write_tags(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(), String> {
+    change_copy(path, |tag| fill_in(tag, sheet, cover))
+}
+
+/// Writes only these tags, each as its name, the old value and the new one.
+pub fn correct_tags(path: &Path, changes: &[(String, String, String)]) -> Result<(), String> {
+    change_copy(path, |tag| {
+        for (name, _, value) in changes {
+            let number = value.parse().ok();
+            match (name.as_str(), number) {
+                ("Title", _) => tag.set_title(value.clone()),
+                ("Artist", _) => tag.set_artist(value.clone()),
+                ("Album", _) => tag.set_album(value.clone()),
+                ("Album artist", _) => {
+                    tag.insert_text(ItemKey::AlbumArtist, value.clone());
+                }
+                ("Year", _) => {
+                    tag.insert_text(ItemKey::RecordingDate, value.clone());
+                }
+                ("Song number", Some(number)) => tag.set_track(number),
+                ("Disc", Some(number)) => tag.set_disk(number),
+                _ => {}
+            }
+        }
+    })
+}
+
+fn change_copy(path: &Path, edit: impl Fn(&mut Tag)) -> Result<(), String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
     let copy = path.with_file_name(format!(".vibedigger-tags-{}.{ending}", std::process::id()));
@@ -127,7 +154,7 @@ pub fn write_tags(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(
         .map_err(|error| error.to_string())
         .and_then(|_| {
             // A damaged file must not stop the app.
-            catch_unwind(AssertUnwindSafe(|| change(&copy, sheet, cover)))
+            catch_unwind(AssertUnwindSafe(|| change(&copy, &edit)))
                 .unwrap_or_else(|_| Err("the tag writer crashed on this file".into()))
         })
         .and_then(|()| {
@@ -141,7 +168,7 @@ pub fn write_tags(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(
     result
 }
 
-fn change(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(), String> {
+fn change(path: &Path, edit: impl Fn(&mut Tag)) -> Result<(), String> {
     let mut file = Probe::open(path)
         .map_err(|error| error.to_string())?
         .options(ParseOptions::new())
@@ -159,6 +186,15 @@ fn change(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(), Strin
     let Some(tag) = file.primary_tag_mut() else {
         return Err("this format cannot hold tags".into());
     };
+    edit(tag);
+    if tag.is_empty() {
+        return Err("there is nothing to write".into());
+    }
+    file.save_to_path(path, WriteOptions::default())
+        .map_err(|error| error.to_string())
+}
+
+fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>) {
     tag.set_title(sheet.title.clone());
     tag.set_artist(sheet.artist.clone());
     tag.set_album(sheet.album.clone());
@@ -209,11 +245,6 @@ fn change(path: &Path, sheet: &Sheet, cover: Option<&Cover>) -> Result<(), Strin
                 .build(),
         );
     }
-    if tag.is_empty() {
-        return Err("there is nothing to write".into());
-    }
-    file.save_to_path(path, WriteOptions::default())
-        .map_err(|error| error.to_string())
 }
 
 fn image_kind(bytes: &[u8]) -> Option<MimeType> {

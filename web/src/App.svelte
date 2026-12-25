@@ -10,6 +10,7 @@
   import Downloads from "./pages/Downloads.svelte";
   import Files from "./pages/Files.svelte";
   import Settings from "./pages/Settings.svelte";
+  import Tidy from "./pages/Tidy.svelte";
 
   let library = $state.raw<Library>();
   let unreachable = $state(false);
@@ -45,6 +46,7 @@
     artists: "Artists",
     albums: "Albums",
     downloads: "Downloads",
+    tidy: "Tidy up",
     settings: "Settings",
   };
   const isProblem = (name: string): name is Problem =>
@@ -101,6 +103,8 @@
         <Files problem={route.argument} {version} />
       {:else if route.page === "downloads"}
         <Downloads />
+      {:else if route.page === "tidy"}
+        <Tidy />
       {:else if route.page === "settings"}
         <Settings {library} />
       {:else}

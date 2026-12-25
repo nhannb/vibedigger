@@ -6,6 +6,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -74,7 +75,7 @@ impl Spot {
         }
     }
 
-    fn parse(text: &str) -> Result<Self, MoveError> {
+    pub fn parse(text: &str) -> Result<Self, MoveError> {
         match text.split_once('/') {
             Some(("music", path)) => Self::music(path),
             Some(("work", path)) => Self::work(path),
@@ -176,7 +177,7 @@ pub fn carry_out(db: &Db, folders: &Folders, step: &Move) -> Result<(), MoveErro
     if !from.is_file() {
         return Err(MoveError::Gone(step.from.path().to_string()));
     }
-    if to.symlink_metadata().is_ok() {
+    if to.symlink_metadata().is_ok() && !is_same_file(step, &from, &to) {
         return Err(MoveError::Taken(step.to.path().to_string()));
     }
     let plan = step.clone();
@@ -192,6 +193,16 @@ pub fn carry_out(db: &Db, folders: &Folders, step: &Move) -> Result<(), MoveErro
     finish(db, folders, id, step.clone())?;
     clean_up_after(folders, &step.from);
     Ok(())
+}
+
+/// Where the case of letters does not count, a file is in its own way when only
+/// that changes.
+fn is_same_file(step: &Move, from: &Path, to: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (fs::metadata(from), fs::metadata(to)) else {
+        return false;
+    };
+    let lower = |spot: &Spot| spot.text().to_lowercase();
+    lower(&step.from) == lower(&step.to) && (a.dev(), a.ino(), a.nlink()) == (b.dev(), b.ino(), 1)
 }
 
 fn write_down(tx: &Transaction<'_>, step: &Move) -> rusqlite::Result<i64> {

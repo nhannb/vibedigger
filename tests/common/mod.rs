@@ -15,7 +15,7 @@ use vibedigger::contracts::{
     Release, ReleaseSong, SimilarArtist, SimilarArtists, SoundRegistry, Transfer, TransferState,
 };
 use vibedigger::db::Db;
-use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob};
+use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob, TidyJob};
 use vibedigger::library::moves::Folders;
 use vibedigger::providers::Providers;
 use vibedigger::rules::discography::ReleaseKind;
@@ -276,11 +276,19 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
     };
     let notices = NoticeJob::new(db.clone(), None);
     let patience = Patience::default();
-    let downloads = DownloadJob::new(db.clone(), folders, providers.clone(), notices, patience);
+    let downloads = DownloadJob::new(
+        db.clone(),
+        folders.clone(),
+        providers.clone(),
+        Arc::clone(&notices),
+        patience,
+    );
+    let discography = DiscographyJob::new(db.clone(), providers);
     App {
         db: db.clone(),
         scan: ScanJob::new(db.clone(), root.join("music")),
-        discography: DiscographyJob::new(db.clone(), providers),
+        tidy: TidyJob::new(db.clone(), folders, Arc::clone(&discography), notices),
+        discography,
         downloads,
     }
 }

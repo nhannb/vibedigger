@@ -4,9 +4,9 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** milestone 5 of 8. It indexes a music folder, shows what each artist released next to what
-you have, and gets the missing songs. It changes or replaces a file you have only if you turn upgrades
-on.
+**Status:** milestone 6 of 8. It indexes a music folder, shows what each artist released next to what
+you have, gets the missing songs and tidies the files. It changes a file you have only when you say so
+on the page, or switch that task on in the settings.
 
 ## Run it
 
@@ -86,6 +86,20 @@ the **Recycle bin**.
 
 The app keeps its own files in `.vibedigger` in the downloads folder. In slskd it touches only the
 searches and transfers that it started.
+
+## Tidy up
+
+Four tasks put the library in order. Each lists every change first, and does only what you leave
+ticked. A file that changed since the list was made is left alone.
+
+- **Merge editions** moves songs from other editions and singles to the edition being completed.
+- **Surplus copies** recycles all but the best file of a song. The lengths must agree, not only the
+  tags.
+- **Correct tags** writes what the providers list. This one cannot be undone.
+- **Rename files** follows the template, `{artist}/{year} - {album}/{disc}-{track} {title}` at first.
+
+The settings page can let each task run on its own after every scan. The quarantine and the recycle
+bin are emptied of what is older than 30 days.
 
 ## Themes
 
