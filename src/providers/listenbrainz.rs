@@ -6,7 +6,7 @@ use reqwest::Client;
 use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, ArtistRef, Outcome, SimilarArtist, SimilarArtists};
+use crate::contracts::{Answer, ArtistRef, Outcome, Provider, SimilarArtist, SimilarArtists};
 
 /// An experiment of theirs, which may change without notice.
 pub const LABS_URL: &str = "https://labs.api.listenbrainz.org";
@@ -40,7 +40,7 @@ impl ListenBrainz {
     }
 }
 
-impl SimilarArtists for ListenBrainz {
+impl Provider for ListenBrainz {
     fn id(&self) -> &'static str {
         "listenbrainz"
     }
@@ -48,7 +48,9 @@ impl SimilarArtists for ListenBrainz {
     fn name(&self) -> &'static str {
         "ListenBrainz"
     }
+}
 
+impl SimilarArtists for ListenBrainz {
     fn similar_to<'a>(
         &'a self,
         artist: &'a ArtistRef,

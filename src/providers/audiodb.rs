@@ -6,7 +6,7 @@ use reqwest::Client;
 use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, Biographer, Biography, Outcome};
+use crate::contracts::{Answer, Biographer, Biography, Outcome, Provider};
 
 /// "123" is the key that they publish for everybody.
 pub const URL: &str = "https://www.theaudiodb.com/api/v1/json/123";
@@ -46,11 +46,17 @@ impl AudioDb {
     }
 }
 
-impl Biographer for AudioDb {
+impl Provider for AudioDb {
+    fn id(&self) -> &'static str {
+        "audiodb"
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }
+}
 
+impl Biographer for AudioDb {
     fn about<'a>(&'a self, mbid: &'a str, _links: &'a [String]) -> Answer<'a, Outcome<Biography>> {
         Box::pin(async move {
             let found = self.service.get("/artist-mb.php", &[("i", mbid)]).await;

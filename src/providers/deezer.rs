@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Discography, FoundArtist, Outcome, ProviderError, Release, ReleaseSong,
+    Answer, Discography, FoundArtist, Outcome, Provider, ProviderError, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 
@@ -147,7 +147,7 @@ fn release(album: Album) -> Release {
     }
 }
 
-impl Discography for Deezer {
+impl Provider for Deezer {
     fn id(&self) -> &'static str {
         ID
     }
@@ -155,7 +155,9 @@ impl Discography for Deezer {
     fn name(&self) -> &'static str {
         "Deezer"
     }
+}
 
+impl Discography for Deezer {
     fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
         Box::pin(async move {
             let query = [("q", name), ("limit", "10")];

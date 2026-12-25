@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, Biographer, Biography, Outcome, ProviderError};
+use crate::contracts::{Answer, Biographer, Biography, Outcome, Provider, ProviderError};
 
 pub const URL: &str = "https://en.wikipedia.org/w/api.php";
 pub const WIKIDATA_URL: &str = "https://www.wikidata.org/w/api.php";
@@ -116,11 +116,17 @@ impl Wikipedia {
     }
 }
 
-impl Biographer for Wikipedia {
+impl Provider for Wikipedia {
+    fn id(&self) -> &'static str {
+        "wikipedia"
+    }
+
     fn name(&self) -> &'static str {
         "Wikipedia"
     }
+}
 
+impl Biographer for Wikipedia {
     fn about<'a>(&'a self, _mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>> {
         Box::pin(async move {
             let item = links.iter().find_map(|link| {

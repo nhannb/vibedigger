@@ -38,6 +38,18 @@ pub enum ProviderError {
     BadResponse(String),
 }
 
+/// An outside service, whatever it is used for.
+///
+/// Each use has a trait of its own that builds on this one, such as
+/// [`Discography`] or [`MediaServer`]. A service implements those that it can
+/// serve, and the app only ever sees the traits.
+pub trait Provider: Send + Sync {
+    /// A short id that is stored in the database, so it must never change.
+    fn id(&self) -> &'static str;
+    /// The name that the user sees.
+    fn name(&self) -> &'static str;
+}
+
 /// One edition of an album, EP or single, as a provider lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
@@ -87,10 +99,7 @@ pub struct FoundArtist {
 ///
 /// Every list is complete. When only a part could be read, the answer is an
 /// `AccessError`.
-pub trait Discography: Send + Sync {
-    /// A short id that is stored with each release.
-    fn id(&self) -> &'static str;
-    fn name(&self) -> &'static str;
+pub trait Discography: Provider {
     /// Whether its artist ids are MusicBrainz ids, which an [`ArtistRegistry`]
     /// can look up.
     fn uses_mbids(&self) -> bool {
@@ -107,7 +116,7 @@ pub trait Discography: Send + Sync {
 }
 
 /// Knows an artist by MusicBrainz id, and where else to find them.
-pub trait ArtistRegistry: Send + Sync {
+pub trait ArtistRegistry: Provider {
     fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>>;
 }
 
@@ -141,8 +150,7 @@ impl<T> From<Result<Option<T>, ProviderError>> for Outcome<T> {
 }
 
 /// Tells who an artist is.
-pub trait Biographer: Send + Sync {
-    fn name(&self) -> &'static str;
+pub trait Biographer: Provider {
     /// `links` are the artist's pages elsewhere, from an [`ArtistRecord`].
     fn about<'a>(&'a self, mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>>;
 }
@@ -156,8 +164,7 @@ pub struct Biography {
 }
 
 /// Where the user's listening history is kept.
-pub trait ListeningHistory: Send + Sync {
-    fn id(&self) -> &'static str;
+pub trait ListeningHistory: Provider {
     /// The most played artists of the period, most played first.
     fn top_artists(&self, period: Period, limit: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>>;
 }
@@ -177,9 +184,7 @@ pub struct PlayedArtist {
 }
 
 /// Which artists sound like a given one.
-pub trait SimilarArtists: Send + Sync {
-    fn id(&self) -> &'static str;
-    fn name(&self) -> &'static str;
+pub trait SimilarArtists: Provider {
     /// Similar artists, most similar first.
     fn similar_to<'a>(
         &'a self,
@@ -206,8 +211,7 @@ pub struct SimilarArtist {
 ///
 /// It is told about changes and is never asked before one: an import must
 /// succeed while it is switched off.
-pub trait MediaServer: Send + Sync {
-    fn id(&self) -> &'static str;
+pub trait MediaServer: Provider {
     fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
     /// Files inside these library folders were added, replaced or removed.
     fn folders_changed<'a>(
@@ -320,10 +324,17 @@ mod tests {
     /// provider is only known at run time.
     struct FakeHistory(Outcome<Vec<PlayedArtist>>);
 
-    impl ListeningHistory for FakeHistory {
+    impl Provider for FakeHistory {
         fn id(&self) -> &'static str {
             "fake"
         }
+
+        fn name(&self) -> &'static str {
+            "Fake"
+        }
+    }
+
+    impl ListeningHistory for FakeHistory {
         fn top_artists(&self, _: Period, _: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>> {
             Box::pin(async { self.0.clone() })
         }

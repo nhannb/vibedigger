@@ -6,7 +6,8 @@ use std::sync::Mutex;
 
 use vibedigger::contracts::{
     Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Discography,
-    FoundArtist, Outcome, ProviderError, Release, ReleaseSong, SimilarArtist, SimilarArtists,
+    FoundArtist, Outcome, Provider, ProviderError, Release, ReleaseSong, SimilarArtist,
+    SimilarArtists,
 };
 use vibedigger::rules::discography::ReleaseKind;
 
@@ -88,7 +89,7 @@ impl Shelf {
     }
 }
 
-impl Discography for Shelf {
+impl Provider for Shelf {
     fn id(&self) -> &'static str {
         self.id
     }
@@ -96,7 +97,9 @@ impl Discography for Shelf {
     fn name(&self) -> &'static str {
         self.id
     }
+}
 
+impl Discography for Shelf {
     fn uses_mbids(&self) -> bool {
         self.uses_mbids
     }
@@ -135,6 +138,16 @@ impl Discography for Shelf {
 #[derive(Default)]
 pub struct Links(pub HashMap<String, Vec<String>>);
 
+impl Provider for Links {
+    fn id(&self) -> &'static str {
+        "links"
+    }
+
+    fn name(&self) -> &'static str {
+        "links"
+    }
+}
+
 impl ArtistRegistry for Links {
     fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>> {
         let record = self.0.get(mbid).map(|links| ArtistRecord {
@@ -151,11 +164,17 @@ pub struct Reader {
     pub is_down: Mutex<bool>,
 }
 
-impl Biographer for Reader {
-    fn name(&self) -> &'static str {
+impl Provider for Reader {
+    fn id(&self) -> &'static str {
         "reader"
     }
 
+    fn name(&self) -> &'static str {
+        "reader"
+    }
+}
+
+impl Biographer for Reader {
     fn about<'a>(&'a self, mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>> {
         let answer = if *self.is_down.lock().unwrap() {
             Outcome::AccessError(ProviderError::RateLimited)
@@ -172,14 +191,6 @@ impl Biographer for Reader {
 }
 
 impl SimilarArtists for Reader {
-    fn id(&self) -> &'static str {
-        "reader"
-    }
-
-    fn name(&self) -> &'static str {
-        "reader"
-    }
-
     fn similar_to<'a>(
         &'a self,
         _artist: &'a ArtistRef,

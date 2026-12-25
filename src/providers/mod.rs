@@ -1,4 +1,8 @@
 //! The outside services. Nothing outside this folder may name one.
+//!
+//! Each file is one service. It implements [`Provider`](crate::contracts::Provider)
+//! and a trait for each use that it has, all from `src/contracts.rs`. To add a
+//! service, write its file and list it in [`Providers::new`].
 
 use std::sync::Arc;
 
