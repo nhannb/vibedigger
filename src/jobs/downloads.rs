@@ -50,6 +50,7 @@ const TRIES: usize = 5;
 const MISSING_WAIT: f64 = 1.0;
 /// Days until a better file is searched for again.
 const UPGRADE_WAIT: f64 = 7.0;
+const BUSY: &str = "This song is being downloaded right now. Try again when it is done";
 const HAVE_IT: &str = "You have this song already. Pick it on the Import page to replace the file";
 
 /// The states in which a worker has something to do.
@@ -329,6 +330,13 @@ pub fn insert_import(
     Ok(true)
 }
 
+/// A library file's path, its track, and whether it is gone.
+fn library_file(c: &Connection, id: i64) -> rusqlite::Result<Option<(String, Option<i64>, bool)>> {
+    let sql = "SELECT path, track_id, missing_since IS NOT NULL FROM file WHERE id = ?1";
+    c.query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()
+}
+
 /// Whether the track has a file that is in place.
 fn has_file(c: &Connection, track: i64) -> rusqlite::Result<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM file WHERE track_id = ?1 AND missing_since IS NULL)";
@@ -408,6 +416,125 @@ impl DownloadJob {
         let (id, _) = started.await?.ok_or(Refused::NotFound)?;
         self.wake.notify_one();
         Ok(id)
+    }
+
+    /// Searches for a copy to put in place of this file. The file stays until
+    /// the new one is in the library. Answers the download's id.
+    pub async fn replace(&self, file: i64) -> Result<i64, Refused> {
+        self.sharing()?;
+        let started = self.db.write(move |tx| {
+            let Some((_, track, _)) = library_file(tx, file)? else {
+                return Ok(Err(Refused::NotFound));
+            };
+            let Some(track) = track else {
+                let text = "It is not known which song this file is. Correct its tags first";
+                return Ok(Err(Refused::Because(text.into())));
+            };
+            // A download for the song can only take this file's place if it has
+            // not started on another one.
+            let busy: bool = tx.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM download WHERE track_id = ?1
+                         AND state NOT IN {ENDED}
+                         AND (import_path IS NOT NULL OR state NOT IN ('queued', 'choosing')
+                              AND (existing_file_id IS NOT ?2 OR NOT is_picked)))"
+                ),
+                [track, file],
+                |row| row.get(0),
+            )?;
+            if busy {
+                return Ok(Err(Refused::Because(BUSY.into())));
+            }
+            let Some((id, _)) = insert(tx, track, "manual", true, Some(file))? else {
+                return Ok(Err(Refused::NotFound));
+            };
+            tx.execute(
+                "UPDATE download SET existing_file_id = ?2, is_picked = 1, reason = 'manual'
+                 WHERE id = ?1",
+                [id, file],
+            )?;
+            Ok(Ok(id))
+        });
+        let id = started.await??;
+        self.wake.notify_one();
+        Ok(id)
+    }
+
+    /// Moves a library file to the recycle bin because the user does not want
+    /// it. If it was the song's last one, nothing fetches the song again by
+    /// itself. Answers the entry in the recycle bin, if there was a file.
+    pub async fn delete_file(&self, file: i64) -> Result<Option<i64>, Refused> {
+        // Downloads for the song would bring it back, so they stop first.
+        let stopped = self.db.write(move |tx| {
+            let Some((path, track, is_missing)) = library_file(tx, file)? else {
+                return Ok(Err(Refused::NotFound));
+            };
+            let importing: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM download
+                     WHERE track_id = ?1 AND state = 'importing')",
+                [track],
+                |row| row.get(0),
+            )?;
+            if importing {
+                return Ok(Err(Refused::Because(BUSY.into())));
+            }
+            let same_song = "SELECT id FROM track WHERE id = ?1
+                 OR song_id = (SELECT song_id FROM track WHERE id = ?1)";
+            let cancelled: Vec<i64> = tx
+                .prepare(&format!(
+                    "UPDATE download SET state = 'cancelled', error = NULL, updated_at = ?2
+                     WHERE track_id IN ({same_song}) AND state NOT IN {ENDED} RETURNING id"
+                ))?
+                .query_map(params![track, unix_now()], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            tx.execute(
+                &format!("DELETE FROM wanted WHERE track_id IN ({same_song})"),
+                [track],
+            )?;
+            Ok(Ok((path, track, is_missing, cancelled)))
+        });
+        let (path, track, is_missing, cancelled) = stopped.await??;
+        for id in cancelled {
+            // A worker that is busy with it finds out by itself.
+            if !self.lock().contains(&id) {
+                self.clean_up(id).await?;
+            }
+        }
+
+        let (db, folders) = (self.db.clone(), self.folders.clone());
+        let removed = tokio::task::spawn_blocking(move || {
+            let spot = Spot::music(&path)?;
+            if is_missing && !folders.full(&spot).is_file() {
+                // Nothing to recycle, only to forget.
+                db.write_blocking(move |tx| tx.execute("DELETE FROM file WHERE id = ?1", [file]))?;
+                return Ok(None);
+            }
+            moves::recycle(&db, &folders, file, "Deleted by you", None, None)?;
+            let entry = db.read_blocking(move |c| {
+                let sql = "SELECT id FROM recycled WHERE original_path = ?1
+                           ORDER BY id DESC LIMIT 1";
+                c.query_row(sql, [path], |row| row.get(0)).optional()
+            })?;
+            Ok::<_, MoveError>(entry)
+        });
+        let stopped = |_| Refused::Because("The app failed. Its log says why".into());
+        let entry = removed.await.map_err(stopped)??;
+
+        if let Some(track) = track {
+            self.db
+                .write(move |tx| {
+                    if !home::is_owned(tx, track)? {
+                        tx.execute(
+                            "UPDATE track SET deleted_at = ?2 WHERE id = ?1",
+                            [track, unix_now()],
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await?;
+        }
+        self.notices.tell();
+        Ok(entry)
     }
 
     /// Fetches one of the files that a search found.

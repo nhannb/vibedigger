@@ -313,6 +313,11 @@ pub struct ProblemQuery {
 
 #[derive(Serialize)]
 pub struct ProblemFile {
+    id: i64,
+    /// None if it is not known which song the file is.
+    track_id: Option<i64>,
+    /// The song's title, if it is known which song the file is.
+    title: Option<String>,
     path: String,
     reason: Option<String>,
 }
@@ -330,13 +335,19 @@ pub async fn problem_files(
         page(
             c,
             &format!("SELECT count(*) FROM file WHERE {filter}"),
-            &format!("SELECT path, read_error FROM file WHERE {filter} ORDER BY path"),
+            &format!(
+                "SELECT file.id, track.title, path, read_error, track.id FROM file
+                 LEFT JOIN track ON track.id = track_id WHERE {filter} ORDER BY path"
+            ),
             &[],
             i64::from(query.page) * PAGE_SIZE,
             |row| {
                 Ok(ProblemFile {
-                    path: row.get(0)?,
-                    reason: row.get(1)?,
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    path: row.get(2)?,
+                    reason: row.get(3)?,
+                    track_id: row.get(4)?,
                 })
             },
         )

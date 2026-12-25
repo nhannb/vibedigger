@@ -58,6 +58,8 @@ struct Song {
     bit_depth: Option<i64>,
     duration_ms: Option<i64>,
     missing: bool,
+    /// The user deleted it, and nothing fetches it by itself.
+    deleted: bool,
     /// For a song without a file: an album that has it.
     elsewhere: Option<Elsewhere>,
 }
@@ -101,6 +103,7 @@ pub async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Al
         let mut elsewhere = home::elsewhere(c, id)?;
         for song in &mut songs {
             song.elsewhere = elsewhere.remove(&song.track_id);
+            song.deleted = song.path.is_none() && home::is_deleted(c, song.track_id)?;
         }
         Ok(Some(AlbumPage {
             album,
@@ -117,7 +120,7 @@ fn songs(c: &Connection, album: i64) -> rusqlite::Result<Vec<Song>> {
     c.prepare_cached(
         "SELECT track.id, disc, number, title, artist_credit, path, format, bitrate, sample_rate,
                 bit_depth, coalesce(file.duration_ms, track.duration_ms),
-                missing_since IS NOT NULL, file.id
+                missing_since IS NOT NULL, file.id, deleted_at IS NOT NULL
          FROM track LEFT JOIN file ON file.track_id = track.id
          WHERE album_id = ?1 ORDER BY disc, number, track.id, path",
     )?
@@ -136,6 +139,7 @@ fn songs(c: &Connection, album: i64) -> rusqlite::Result<Vec<Song>> {
             duration_ms: row.get(10)?,
             missing: row.get(11)?,
             file_id: row.get(12)?,
+            deleted: row.get(13)?,
             elsewhere: None,
         })
     })?

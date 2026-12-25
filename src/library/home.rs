@@ -159,7 +159,7 @@ pub fn target_of(c: &Connection, album: i64) -> rusqlite::Result<i64> {
 }
 
 /// The songs to fetch to complete an album: each once, on its own home, and
-/// none that is owned or may be owned.
+/// none that is owned, may be owned or was deleted by the user.
 pub fn songs_to_complete(c: &Connection, album: i64) -> rusqlite::Result<Vec<i64>> {
     let elsewhere = elsewhere(c, album)?;
     let missing: Vec<i64> = c
@@ -178,7 +178,7 @@ pub fn songs_to_complete(c: &Connection, album: i64) -> rusqlite::Result<Vec<i64
             continue;
         }
         let home = home_of(c, track)?;
-        if seen.insert(home) {
+        if !is_deleted(c, track)? && seen.insert(home) {
             songs.push(home);
         }
     }
@@ -197,6 +197,31 @@ pub fn is_owned(c: &Connection, track: i64) -> rusqlite::Result<bool> {
              WHERE this.id = ?1)",
     )?
     .query_row([track], |row| row.get(0))
+}
+
+/// Whether the user deleted the song, on this track or on another one that is
+/// the same song.
+pub fn is_deleted(c: &Connection, track: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM track WHERE id = ?1 AND deleted_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM track WHERE deleted_at IS NOT NULL
+                            AND song_id = (SELECT song_id FROM track WHERE id = ?1))",
+    )?
+    .query_row([track], |row| row.get(0))
+}
+
+/// The song has a file again, so it counts as any other.
+pub fn forget_deleted(tx: &Transaction<'_>, track: i64) -> rusqlite::Result<()> {
+    let mut update = tx.prepare_cached(
+        "UPDATE track SET deleted_at = NULL WHERE deleted_at IS NOT NULL AND id = ?1",
+    )?;
+    update.execute([track])?;
+    let mut update = tx.prepare_cached(
+        "UPDATE track SET deleted_at = NULL WHERE deleted_at IS NOT NULL
+             AND song_id = (SELECT song_id FROM track WHERE id = ?1)",
+    )?;
+    update.execute([track])?;
+    Ok(())
 }
 
 /// Puts songs on the list of what to look for. Ones that are on it stay.
