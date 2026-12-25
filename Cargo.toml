@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 description = "A small self-hosted music library app"
+license = "MIT"
 publish = false
 
 [dependencies]

@@ -19,7 +19,7 @@ FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/vibedigger /usr/local/bin/
-COPY NOTICE /usr/share/doc/vibedigger/
+COPY LICENSE NOTICE /usr/share/doc/vibedigger/
 # The user can be changed with `user:` in compose, to match the music's owner.
 RUN install -d -o 1000 -g 1000 /config
 USER 1000:1000
