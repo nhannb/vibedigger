@@ -9,6 +9,7 @@ export interface Artist {
   name: string;
   albums: number;
   tracks: number;
+  image_url: string | null;
 }
 
 export interface Album {
@@ -20,6 +21,8 @@ export interface Album {
   artist: string;
   tracks: number;
 }
+
+export type ListedAlbum = Album & { cover_url: string | null };
 
 /** One file of a song, or a song without a file. */
 export interface Song {

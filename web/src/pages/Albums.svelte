@@ -1,14 +1,25 @@
 <script lang="ts">
-  import type { Album } from "../lib/api.ts";
-  import { kind, number, year } from "../lib/format.ts";
+  import type { ListedAlbum } from "../lib/api.ts";
+  import Cover from "../lib/Cover.svelte";
+  import { count, kind, number, year } from "../lib/format.ts";
   import List from "../lib/List.svelte";
 
   let { version }: { version: number } = $props();
 </script>
 
-<p class="kicker">Library / Browse</p>
-<h1>Albums</h1>
-<List source="albums" empty="No music has been found yet." searchable {version}>
+<List source="albums" title="Albums" empty="No music has been found yet." searchable {version}>
+  {#snippet card(album: ListedAlbum)}
+    <a href="#/album/{album.id}">
+      <Cover url={album.cover_url} title={album.title} />
+      <span class="title">{album.title}</span>
+    </a>
+    <p class="sub"><a href="#/artist/{album.artist_id}">{album.artist}</a></p>
+    <p class="data">
+      {[year(album.release_date), kind(album), count(album.tracks, "song")]
+        .filter(Boolean)
+        .join(" · ")}
+    </p>
+  {/snippet}
   {#snippet head()}
     <th>Album</th>
     <th>Artist</th>
@@ -16,7 +27,7 @@
     <th class="wide">Type</th>
     <th class="number">Songs</th>
   {/snippet}
-  {#snippet row(album: Album)}
+  {#snippet row(album: ListedAlbum)}
     <td><a href="#/album/{album.id}">{album.title}</a></td>
     <td><a href="#/artist/{album.artist_id}">{album.artist}</a></td>
     <td class="wide">{year(album.release_date)}</td>

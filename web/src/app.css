@@ -1,11 +1,11 @@
-/* One layout in three colourings: green (default), NG+ after ngplus1.com, and paper. */
+/* One layout in three colourings: Dark (green, the default), Light (paper) and NG+. */
 @font-face {
   font-family: "JetBrains Mono";
   src: url("./fonts/jetbrains-mono.woff2") format("woff2");
   font-weight: 100 800;
   font-display: swap;
 }
-/* The default: black and charcoal with a bright green, like the big music apps */
+/* Dark, the default: black and charcoal with a bright green, like the big music apps */
 :root {
   color-scheme: dark;
   --paper: #121212;
@@ -57,7 +57,7 @@
   --wash: light-dark(#f8eed3, #2b2418);
   --danger: light-dark(#a8261c, #ff8577);
 }
-/* Paper: ink on off-white, like a printed record catalog */
+/* Light: ink on off-white, like a printed record catalog */
 :root[data-theme="paper"] {
   color-scheme: light;
   --paper: #f7f6f1;
@@ -506,6 +506,37 @@ th.number:first-child {
   input:not([type="checkbox"], [type="radio"]),
   .tabs a {
     min-height: 2.75rem;
+  }
+}
+
+/* The library as a grid: five sleeves or portraits to a row */
+.cards.library {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.cards.library li {
+  contain-intrinsic-size: auto 18rem;
+}
+.cards .sub {
+  color: var(--quiet);
+  font-size: 0.85rem;
+}
+.cards .sub a:hover {
+  text-decoration: underline;
+}
+.cards .data {
+  color: var(--quiet);
+  font: 0.7rem var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+@media (max-width: 68rem) {
+  .cards.library {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 47.5rem) {
+  .cards.library {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
