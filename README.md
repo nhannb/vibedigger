@@ -157,6 +157,10 @@ copied.
 3. The page shows where each file would go, and which file you have already. Nothing has moved yet.
 4. The files that you tick get the same checks as downloads, then their tags, cover and name.
 
+A file keeps its MusicBrainz release ids, as Picard or beets write them, if its tags already name the
+album and number it is imported as. Ids in downloaded files are removed, because every sharer may
+have tagged another release.
+
 A file that fails goes to the quarantine, and its original stays in the import folder. An original is
 removed only once its song is in the library. Other files, such as booklets, stay.
 
