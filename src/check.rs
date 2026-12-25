@@ -1,0 +1,111 @@
+//! The `check` command: is everything set up as the app needs it?
+
+use std::fmt;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use crate::config::Config;
+use crate::db::Db;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Good,
+    /// Works, but not as well as it could.
+    Warning,
+    Bad,
+}
+
+#[derive(Debug)]
+pub struct Finding {
+    pub verdict: Verdict,
+    pub text: String,
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mark = match self.verdict {
+            Verdict::Good => "ok     ",
+            Verdict::Warning => "warning",
+            Verdict::Bad => "FAILED ",
+        };
+        write!(f, "{mark} {}", self.text)
+    }
+}
+
+pub fn run(config: &Config) -> Vec<Finding> {
+    let music = &config.library.music_dir;
+    let downloads = &config.library.downloads_dir;
+    let mut findings = vec![
+        match Db::open(&config.database_file()) {
+            Ok(_) => good(format!("database {}", config.database_file().display())),
+            Err(error) => bad(error.to_string()),
+        },
+        folder("music folder", music),
+        folder("downloads folder", downloads),
+    ];
+    if let (Ok(a), Ok(b)) = (fs::metadata(music), fs::metadata(downloads)) {
+        findings.push(if a.dev() == b.dev() {
+            good("music and downloads share one volume, so moves are instant".into())
+        } else {
+            Finding {
+                verdict: Verdict::Warning,
+                text: "music and downloads are on different volumes, so each import is a slow \
+                       copy. Mount their common parent folder once instead"
+                    .into(),
+            }
+        });
+    }
+    findings
+}
+
+fn folder(name: &str, path: &Path) -> Finding {
+    match fs::read_dir(path) {
+        Ok(_) => good(format!("{name} {}", path.display())),
+        Err(error) => bad(format!("{name} {}: {error}", path.display())),
+    }
+}
+
+fn good(text: String) -> Finding {
+    Finding {
+        verdict: Verdict::Good,
+        text,
+    }
+}
+
+fn bad(text: String) -> Finding {
+    Finding {
+        verdict: Verdict::Bad,
+        text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_a_missing_folder_and_nothing_else() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = Config {
+            data_dir: root.path().join("data"),
+            ..Config::default()
+        };
+        config.library.music_dir = root.path().join("music");
+        config.library.downloads_dir = root.path().join("downloads");
+        fs::create_dir(&config.library.music_dir).unwrap();
+
+        let failed = |config: &Config| -> Vec<String> {
+            let found = run(config)
+                .into_iter()
+                .filter(|f| f.verdict != Verdict::Good);
+            found.map(|f| f.text).collect()
+        };
+        let problems = failed(&config);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("downloads folder"));
+
+        fs::create_dir(&config.library.downloads_dir).unwrap();
+        assert!(failed(&config).is_empty());
+    }
+}

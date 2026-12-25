@@ -1,0 +1,16 @@
+# Working on vibedigger
+
+Before pushing: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+
+- `src/rules/` holds pure decisions translated from SoulSync. They do no I/O and must match the
+  recorded answers in `tests/golden/`. If a test there fails, fix the Rust. Never edit an answer
+  file by hand: see `tools/golden/README.md`.
+- In translated patterns use `text::WORD` and `text::SPACE`, not `\w` and `\s`. Rust and Python
+  disagree on them.
+- Only `src/providers/` may name an outside service such as Plex or ListenBrainz. Everything else
+  uses the traits in `src/contracts.rs`.
+- Paths in the database are `LibraryPath`: relative to the music folder.
+- Never edit a migration that is on `main`. Add a new one.
+- Memory is a feature: idle under 30 MB. Write long lists straight to the response, and keep to the
+  four database connections.
+- Tests never touch a real music folder or a live service.
