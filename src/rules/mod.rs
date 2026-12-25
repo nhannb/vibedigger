@@ -15,5 +15,6 @@ pub mod retry;
 pub mod search;
 pub mod songs;
 pub mod text;
+pub mod torrents;
 pub mod verify;
 pub mod version;

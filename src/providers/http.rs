@@ -33,6 +33,20 @@ pub fn client(contact: Option<&str>) -> anyhow::Result<Client> {
     Ok(client)
 }
 
+/// For services of the user's own that can take long to answer. It does not
+/// follow redirects, and sends no contact.
+pub fn patient_client() -> anyhow::Result<Client> {
+    let client = Client::builder()
+        .user_agent(format!("{APP_NAME}/{APP_VERSION}"))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120))
+        .redirect(reqwest::redirect::Policy::none())
+        .pool_max_idle_per_host(1)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .build()?;
+    Ok(client)
+}
+
 /// What an `error` field in an answer means.
 pub enum Trouble {
     NotFound,

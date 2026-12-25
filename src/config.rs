@@ -20,6 +20,18 @@ const ENV: &[(&str, &str, &str)] = &[
     ("VIBEDIGGER_IMPORT_DIR", "library", "import_dir"),
     ("VIBEDIGGER_SLSKD_URL", "slskd", "url"),
     ("VIBEDIGGER_SLSKD_API_KEY", "slskd", "api_key"),
+    ("VIBEDIGGER_PROWLARR_URL", "prowlarr", "url"),
+    ("VIBEDIGGER_PROWLARR_API_KEY", "prowlarr", "api_key"),
+    ("VIBEDIGGER_QBITTORRENT_URL", "qbittorrent", "url"),
+    ("VIBEDIGGER_QBITTORRENT_USERNAME", "qbittorrent", "username"),
+    ("VIBEDIGGER_QBITTORRENT_PASSWORD", "qbittorrent", "password"),
+    ("VIBEDIGGER_QBITTORRENT_CATEGORY", "qbittorrent", "category"),
+    ("VIBEDIGGER_QBITTORRENT_PATH", "qbittorrent", "path"),
+    (
+        "VIBEDIGGER_QBITTORRENT_LOCAL_PATH",
+        "qbittorrent",
+        "local_path",
+    ),
     ("VIBEDIGGER_MEDIA_SERVER", "media_server", "provider"),
     ("VIBEDIGGER_MEDIA_SERVER_URL", "media_server", "url"),
     ("VIBEDIGGER_MEDIA_SERVER_TOKEN", "media_server", "token"),
@@ -50,6 +62,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub library: Library,
     pub slskd: Option<Slskd>,
+    /// Torrents need both of these.
+    pub prowlarr: Option<Prowlarr>,
+    pub qbittorrent: Option<QBittorrent>,
     pub media_server: Option<MediaServer>,
     pub listening: Listening,
     pub metadata: Metadata,
@@ -71,6 +86,50 @@ pub struct Library {
 pub struct Slskd {
     pub url: String,
     pub api_key: Secret,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prowlarr {
+    pub url: String,
+    pub api_key: Secret,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QBittorrent {
+    pub url: String,
+    /// Both can be left out if it lets this app in without them.
+    pub username: Option<String>,
+    pub password: Option<Secret>,
+    /// Its folder for torrents of this app comes from the category.
+    #[serde(default = "own_category")]
+    pub category: String,
+    /// One folder as it sees it, and the same folder as this app sees it.
+    pub path: Option<PathBuf>,
+    pub local_path: Option<PathBuf>,
+}
+
+fn own_category() -> String {
+    "vibedigger".into()
+}
+
+impl QBittorrent {
+    pub fn login(&self) -> anyhow::Result<Option<(&str, &str)>> {
+        match (&self.username, &self.password) {
+            (Some(name), Some(password)) => Ok(Some((name, password.expose()))),
+            (None, None) => Ok(None),
+            _ => bail!("qbittorrent needs both username and password, or neither"),
+        }
+    }
+
+    pub fn mapping(&self) -> PathMapping {
+        let theirs = self.path.clone().unwrap_or_else(|| "/".into());
+        PathMapping {
+            ours: self.local_path.clone().unwrap_or_else(|| theirs.clone()),
+            theirs,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -150,6 +209,8 @@ impl Default for Config {
             data_dir: "data".into(),
             library: Library::default(),
             slskd: None,
+            prowlarr: None,
+            qbittorrent: None,
             media_server: None,
             listening: Listening::default(),
             metadata: Metadata::default(),
@@ -224,6 +285,12 @@ impl Config {
         // It would look like a login and let everybody in.
         if (config.password.as_ref()).is_some_and(|password| password.expose().is_empty()) {
             bail!("the password is empty. Leave it out if you want none");
+        }
+        if let Some(client) = &config.qbittorrent
+            && client.local_path.is_some()
+            && client.path.is_none()
+        {
+            bail!("qbittorrent.local_path needs qbittorrent.path, the same folder as it sees it");
         }
         Ok(config)
     }
@@ -310,6 +377,11 @@ mod tests {
         assert!(read("lisen = 'x'", &[]).is_err());
         assert!(read("", &[("VIBEDIGGER_SLSKD_KEY", "x")]).is_err());
         assert!(read("password = ''", &[]).is_err());
+        let env = [
+            ("VIBEDIGGER_QBITTORRENT_URL", "http://q"),
+            ("VIBEDIGGER_QBITTORRENT_LOCAL_PATH", "/x"),
+        ];
+        assert!(read("", &env).is_err());
         assert!(read("[media_server]\nprovider = 'winamp'", &[]).is_err());
 
         let error = read("[slskd]\napi_key = 'hunter2'", &[]).unwrap_err();

@@ -172,6 +172,95 @@ pub trait Pictures: Provider {
     fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>>;
 }
 
+/// Finds torrents.
+pub trait TorrentSearch: Provider {
+    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    fn search<'a>(&'a self, text: &'a str) -> Answer<'a, Outcome<Vec<TorrentOffer>>>;
+    /// Gets what a download starts with, from an offer's link.
+    fn fetch<'a>(&'a self, link: &'a str) -> Answer<'a, Outcome<TorrentSource>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentOffer {
+    /// Names it in later searches too.
+    pub id: String,
+    pub title: String,
+    /// The site that lists it.
+    pub indexer: String,
+    pub size: u64,
+    pub seeders: Option<u32>,
+    pub hash: Option<String>,
+    /// Holds no key.
+    pub link: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TorrentSource {
+    Magnet(String),
+    /// The content of a .torrent file.
+    File(Vec<u8>),
+}
+
+/// Downloads torrents.
+///
+/// The user has torrents of their own there. This app gives each of its own a
+/// label that no other has, and only a label can name the torrent to change.
+pub trait TorrentClient: Provider {
+    /// Answers the folder that it saves to, as this app sees it.
+    fn check(&self) -> Answer<'_, Result<PathBuf, ProviderError>>;
+    /// Whether it has this torrent, whoever added it.
+    fn knows<'a>(&'a self, hash: &'a str) -> Answer<'a, Result<bool, ProviderError>>;
+    /// Adds a torrent, which gets no files until it is started. They go into a
+    /// folder of its own, named after the label. A `BadResponse` means that it
+    /// did not take this one.
+    fn add<'a>(
+        &'a self,
+        source: &'a TorrentSource,
+        label: &'a str,
+    ) -> Answer<'a, Result<(), ProviderError>>;
+    fn find<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Torrent>>;
+    /// `Empty` as long as it does not know them.
+    fn files<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Vec<TorrentFile>>>;
+    /// Says for these files whether to download them.
+    fn choose<'a>(
+        &'a self,
+        label: &'a str,
+        files: &'a [usize],
+        is_wanted: bool,
+    ) -> Answer<'a, Result<(), ProviderError>>;
+    fn start<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>>;
+    /// Removes it with the files that it downloaded.
+    fn remove<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Torrent {
+    pub state: TorrentState,
+    /// Whether it has sent as much as it received.
+    pub has_shared: bool,
+    /// Where its files can be, as this app sees them.
+    pub folders: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TorrentState {
+    /// It is being checked or moved, or its files are not known yet.
+    Preparing,
+    Stopped,
+    Running,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentFile {
+    pub place: usize,
+    /// Relative to the torrent's folder.
+    pub path: String,
+    pub size: u64,
+    pub done: u64,
+    pub is_wanted: bool,
+}
+
 impl<T> Outcome<Vec<T>> {
     /// A list, where no items means that there is nothing.
     pub fn list(answer: Result<Option<Vec<T>>, ProviderError>) -> Self {
