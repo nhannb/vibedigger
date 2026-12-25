@@ -241,6 +241,16 @@ pub fn is_known_no_better(existing: &Quality, offered: &Quality, targets: &[Targ
     new > old || (new == old && offered.score() <= existing.score())
 }
 
+/// Whether trading one format for the other can be an improvement at all.
+///
+/// SoulSync ranks a format that is not on the list below everything on it. An
+/// ALAC file would then make way for an MP3, and an AAC one for an MP3 that
+/// may well sound worse.
+pub fn may_replace(existing: &Quality, offered: &Quality, targets: &[Target]) -> bool {
+    is_lossless(&offered.format)
+        || (!is_lossless(&existing.format) && existing.rank(targets) < targets.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
