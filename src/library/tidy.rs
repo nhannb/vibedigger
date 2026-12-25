@@ -746,15 +746,17 @@ fn note_new_tags(db: &Db, folders: &Folders, file: i64, path: &str) -> Result<()
 fn remove(db: &Db, folders: &Folders, plan: i64, step: &Step) -> Result<(), Problem> {
     as_planned(db, folders, &step.file)?;
     // The copy that stays must still be there.
-    let is_kept = match &step.keeps {
-        Some(path) => folders.full(&Spot::music(path)?).is_file(),
-        None => false,
+    let kept = match &step.keeps {
+        Some(path) => Some(LibraryPath::new(path).map_err(MoveError::from)?),
+        None => None,
     };
-    if !is_kept {
+    let kept = kept.filter(|path| folders.music.join(path.as_str()).is_file());
+    if kept.is_none() {
         return Err(Problem::Skip("The copy to keep is gone".into()));
     }
     let reason = "A surplus copy";
-    Ok(recycle(db, folders, step.file.id, reason, Some(plan))?)
+    let (file, batch) = (step.file.id, Some(plan));
+    Ok(recycle(db, folders, file, reason, batch, kept.as_ref())?)
 }
 
 /// Takes back the moves of a plan, the last one first. Corrected tags stay.

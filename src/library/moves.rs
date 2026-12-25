@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::index;
 use super::scan::{look_at, unix_now};
+use super::{index, lyrics};
 use crate::contracts::LibraryPath;
 use crate::db::{Db, DbError};
 
@@ -174,6 +174,8 @@ pub struct Move {
     pub track: Option<i64>,
     pub download: Option<i64>,
     pub reason: Option<String>,
+    /// The song's lyrics stay for the file that takes its place.
+    pub leaves_lyrics: bool,
 }
 
 impl Move {
@@ -187,6 +189,7 @@ impl Move {
             track: None,
             download: None,
             reason: None,
+            leaves_lyrics: false,
         }
     }
 }
@@ -212,6 +215,7 @@ pub fn carry_out(db: &Db, folders: &Folders, step: &Move) -> Result<(), MoveErro
             step.to.path()
         )));
     }
+    lyrics::follow(&from, &to, step.leaves_lyrics);
     finish(db, folders, id, step.clone())?;
     clean_up_after(folders, &step.from);
     Ok(())
@@ -384,8 +388,9 @@ pub fn recover(db: &Db, folders: &Folders) -> Result<(), MoveError> {
                     rusqlite::Error::FromSqlConversionFailure(column, kind, Box::new(error))
                 })
             };
+            let kind = Kind::parse(row.get_ref(1)?.as_str()?);
             let step = Move {
-                kind: Kind::parse(row.get_ref(1)?.as_str()?),
+                kind,
                 from: spot(2)?,
                 to: spot(3)?,
                 batch: row.get(4)?,
@@ -393,6 +398,8 @@ pub fn recover(db: &Db, folders: &Folders) -> Result<(), MoveError> {
                 track: row.get(6)?,
                 download: row.get(7)?,
                 reason: row.get(8)?,
+                // Nobody knows any more whether a file was to take its place.
+                leaves_lyrics: kind == Kind::Recycle,
             };
             Ok((row.get(0)?, step))
         })?
@@ -410,6 +417,7 @@ pub fn recover(db: &Db, folders: &Folders) -> Result<(), MoveError> {
                 fs::remove_file(&from).map_err(|error| MoveError::Failed(error.to_string()))?;
             }
             tracing::info!(from = %step.from.path(), to = %step.to.path(), "finishing an interrupted move");
+            lyrics::follow(&from, &to, step.leaves_lyrics);
             finish(db, folders, id, step)?;
         } else {
             tracing::info!(from = %step.from.path(), to = %step.to.path(), "dropping an interrupted move");
@@ -419,7 +427,7 @@ pub fn recover(db: &Db, folders: &Folders) -> Result<(), MoveError> {
     Ok(())
 }
 
-fn part_path(to: &Path) -> Option<PathBuf> {
+pub(super) fn part_path(to: &Path) -> Option<PathBuf> {
     let name = to.file_name()?.to_str()?;
     // The name can be as long as the file system allows, so only its hash fits.
     let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
@@ -429,7 +437,7 @@ fn part_path(to: &Path) -> Option<PathBuf> {
 }
 
 /// Moves a file, also between volumes. `to` never exists half-written.
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -520,13 +528,15 @@ pub fn free_place(folders: &Folders, path: &LibraryPath, ending: &str) -> Result
     Ok(spot)
 }
 
-/// Puts a library file into the recycle bin.
+/// Puts a library file into the recycle bin, with its lyrics. The heir is the
+/// library file that takes its place, and gets a copy of them.
 pub fn recycle(
     db: &Db,
     folders: &Folders,
     file: i64,
     reason: &str,
     batch: Option<i64>,
+    heir: Option<&LibraryPath>,
 ) -> Result<(), MoveError> {
     let found: Option<(String, Option<i64>)> = db.read_blocking(move |c| {
         let sql = "SELECT path, track_id FROM file WHERE id = ?1";
@@ -545,6 +555,13 @@ pub fn recycle(
     step.track = track;
     step.batch = batch;
     step.reason = Some(reason.to_owned());
+    if let Some(heir) = heir {
+        let (old, new) = (folders.full(&step.from), folders.music.join(heir.as_str()));
+        step.leaves_lyrics = old.with_extension("") == new.with_extension("");
+        if !step.leaves_lyrics {
+            lyrics::hand_on(&old, &new);
+        }
+    }
     carry_out(db, folders, &step)
 }
 
@@ -610,12 +627,14 @@ pub fn delete(db: &Db, folders: &Folders, bin: Bin, id: i64) -> Result<(), MoveE
     let Some(path) = path else {
         return Ok(());
     };
-    match fs::remove_file(folders.full(&Spot::work(&path)?)) {
+    let full = folders.full(&Spot::work(&path)?);
+    match fs::remove_file(&full) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             return Err(MoveError::Failed(error.to_string()));
         }
         _ => {}
     }
+    lyrics::remove(&full);
     remove_work_folder(folders, &path);
     db.write_blocking(move |tx| tx.execute(remove, [id]))?;
     Ok(())

@@ -24,7 +24,7 @@ use crate::library::incoming::{self, Original};
 use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, free_place, holding};
 use crate::library::scan::unix_now;
 use crate::library::sheet::{Cover, Sheet, write_tags};
-use crate::library::{catalogue, home, measure, tags};
+use crate::library::{catalogue, home, lyrics, measure, tags};
 use crate::preferences::Preferences;
 use crate::providers::Providers;
 use crate::rules::quality::{Quality, is_lossless};
@@ -782,6 +782,8 @@ impl DownloadJob {
                     // Not every volume can do it, and it cannot leave one.
                     fs::hard_link(&from, &to).or_else(|_| moves::copy_checked(&from, &to))
                 });
+            lyrics::remove(&to);
+            lyrics::follow(&from, &to, true);
             ready.map_err(|error| MoveError::Failed(format!("The file cannot be read: {error}")))
         })
         .await?;
@@ -796,14 +798,22 @@ impl DownloadJob {
 
     /// Removes the original once its copy is in the library. Answers what is
     /// wrong if it stays.
-    async fn remove_original(&self, original: Original) -> Result<Option<String>, DbError> {
+    async fn remove_original(
+        &self,
+        original: Original,
+        place: Option<LibraryPath>,
+    ) -> Result<Option<String>, DbError> {
         let (folders, file) = (self.folders.clone(), original.clone());
         let removed = tokio::task::spawn_blocking(move || {
             if !file.is_unchanged(&folders) {
                 // Not the file that was imported, or gone already.
                 return Ok(());
             }
-            fs::remove_file(folders.import.join(&file.path))?;
+            let full = folders.import.join(&file.path);
+            fs::remove_file(&full)?;
+            if let Some(place) = place {
+                lyrics::remove_copied(&full, &folders.music.join(place.as_str()));
+            }
             moves::remove_empty_folders(&folders.import, &file.path);
             Ok::<_, std::io::Error>(())
         });
@@ -1430,14 +1440,30 @@ impl DownloadJob {
         // The old file goes once the new one is there. Asked again, because it is
         // gone already if the new one has its name, and then the new one can
         // have its id too.
-        let existing = self.db.read(move |c| {
-            let sql = "SELECT existing_file_id FROM download WHERE id = ?1";
-            c.query_row(sql, [id], |row| row.get::<_, Option<i64>>(0))
+        let read = self.db.read(move |c| {
+            let sql = "SELECT existing_file_id,
+                           (SELECT to_path FROM file_op
+                            WHERE download_id = ?1 AND kind = 'import' AND state = 'done')
+                       FROM download WHERE id = ?1";
+            c.query_row(sql, [id], |row| {
+                Ok((
+                    row.get::<_, Option<i64>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
         });
-        if let Some(existing) = existing.await? {
-            let (db, folders) = (self.db.clone(), self.folders.clone());
-            blocking(move || moves::recycle(&db, &folders, existing, replaced(is_import), None))
-                .await?;
+        let (existing, place) = read.await?;
+        let place = match place.map(|place| Spot::parse(&place)).transpose()? {
+            Some(Spot::Music(path)) => Some(path),
+            _ => None,
+        };
+        if let Some(existing) = existing {
+            let (db, folders, heir) = (self.db.clone(), self.folders.clone(), place.clone());
+            blocking(move || {
+                let reason = replaced(is_import);
+                moves::recycle(&db, &folders, existing, reason, None, heir.as_ref())
+            })
+            .await?;
         }
         self.db
             .write(move |tx| {
@@ -1451,7 +1477,7 @@ impl DownloadJob {
             .await?;
         self.notices.tell();
         let trouble = match &row.original {
-            Some(original) => self.remove_original(original.clone()).await?,
+            Some(original) => self.remove_original(original.clone(), place).await?,
             None => None,
         };
         self.end(row, "done", trouble).await?;
@@ -1573,7 +1599,9 @@ impl DownloadJob {
             let _ = fs::remove_file(work.join(holding(&format!("{id}-{place}.{ending}"))));
         }
         if let Some(original) = &row.original {
-            let _ = fs::remove_file(work.join(original.held(id)));
+            let held = work.join(original.held(id));
+            let _ = fs::remove_file(&held);
+            lyrics::remove(&held);
         }
         self.db
             .write(move |tx| {
@@ -1710,7 +1738,8 @@ fn bring_in(
     {
         // The new file needs the old one's name. Should the app stop between
         // the two moves, it does the second one when it starts again.
-        moves::recycle(db, folders, existing, replaced(is_import), None)?;
+        let reason = replaced(is_import);
+        moves::recycle(db, folders, existing, reason, None, Some(&path))?;
     }
     let mut step = Move::new(Kind::Import, from, free_place(folders, &path, &ending)?);
     step.track = Some(track);
