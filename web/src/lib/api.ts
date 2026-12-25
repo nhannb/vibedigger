@@ -24,6 +24,7 @@ export interface Album {
 /** One file of a song, or a song without a file. */
 export interface Song {
   track_id: number;
+  file_id: number | null;
   disc: number;
   number: number | null;
   title: string;
@@ -36,7 +37,7 @@ export interface Song {
   duration_ms: number | null;
   missing: boolean;
   /** For a song without a file: an album that has it, or may have it. */
-  elsewhere: { album_id: number; album: string; unsure: boolean } | null;
+  elsewhere: { album_id: number; album: string; file_id: number; unsure: boolean } | null;
 }
 
 export interface Edition {

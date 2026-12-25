@@ -1,17 +1,20 @@
 //! One album: its songs, its editions, and where else its songs are.
 
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::body::Body;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use tower_http::services::ServeFile;
 
 use super::library::{ALBUM, AlbumRow, album_row};
 use super::{App, Failure};
-use crate::contracts::{Outcome, ReleaseSong};
+use crate::contracts::{LibraryPath, Outcome, ReleaseSong};
 use crate::library::catalogue;
 use crate::library::home::{self, Elsewhere};
+use crate::library::moves::Spot;
 
 #[derive(Serialize)]
 pub struct AlbumPage {
@@ -43,6 +46,7 @@ struct Edition {
 #[derive(Serialize)]
 struct Song {
     track_id: i64,
+    file_id: Option<i64>,
     disc: i64,
     number: Option<i64>,
     title: String,
@@ -112,7 +116,7 @@ fn songs(c: &Connection, album: i64) -> rusqlite::Result<Vec<Song>> {
     c.prepare_cached(
         "SELECT track.id, disc, number, title, artist_credit, path, format, bitrate, sample_rate,
                 bit_depth, coalesce(file.duration_ms, track.duration_ms),
-                missing_since IS NOT NULL
+                missing_since IS NOT NULL, file.id
          FROM track LEFT JOIN file ON file.track_id = track.id
          WHERE album_id = ?1 ORDER BY disc, number, track.id, path",
     )?
@@ -130,6 +134,7 @@ fn songs(c: &Connection, album: i64) -> rusqlite::Result<Vec<Song>> {
             bit_depth: row.get(9)?,
             duration_ms: row.get(10)?,
             missing: row.get(11)?,
+            file_id: row.get(12)?,
             elsewhere: None,
         })
     })?
@@ -178,6 +183,49 @@ pub async fn clip(State(app): State<App>, Path(id): Path<i64>) -> Result<Respons
         Outcome::Empty => Err(Failure::NotFound),
         Outcome::AccessError(error) => Err(Failure::Provider(error)),
     }
+}
+
+/// The file as it is, or the part of it that the browser asks for.
+pub async fn audio(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let path = app.db.read(move |c| {
+        let sql = "SELECT path FROM file WHERE id = ?1 AND missing_since IS NULL";
+        let path = c.query_row(sql, [id], |row| row.get::<_, String>(0));
+        path.optional()
+    });
+    let path = path.await?.ok_or(Failure::NotFound)?;
+    let path = LibraryPath::new(path).map_err(|_| Failure::NotFound)?;
+    let kind = match path.as_str().rsplit_once('.').map(|(_, ending)| ending) {
+        Some(ending) => match ending.to_ascii_lowercase().as_str() {
+            "flac" => "audio/flac",
+            "mp3" => "audio/mpeg",
+            "m4a" => "audio/mp4",
+            "aac" => "audio/aac",
+            "ogg" | "oga" | "opus" => "audio/ogg",
+            "wav" => "audio/wav",
+            "aif" | "aiff" => "audio/aiff",
+            _ => "application/octet-stream",
+        },
+        None => "application/octet-stream",
+    };
+    let file = app.downloads.folders().full(&Spot::Music(path));
+    let mut answer = match ServeFile::new(file).try_call(request).await {
+        Ok(answer) => answer.map(Body::new),
+        Err(error) => {
+            tracing::warn!(id, %error, "could not open a file to play it");
+            return Err(Failure::NotFound);
+        }
+    };
+    if answer.status().is_success() {
+        let headers = answer.headers_mut();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+        // The file can be replaced by a better one.
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    Ok(answer)
 }
 
 /// Makes this the edition to complete, whatever the rules say.

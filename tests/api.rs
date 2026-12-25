@@ -249,3 +249,37 @@ async fn the_overview_has_wanted_songs_and_the_latest_albums() {
                        "added_at": 9});
     assert_eq!(latest[0], first);
 }
+
+#[tokio::test]
+async fn a_file_is_sent_whole_or_in_parts() {
+    let (folder, _db, router) = app(LIBRARY).await;
+    std::fs::create_dir(folder.path().join("music")).unwrap();
+    std::fs::write(folder.path().join("music/a.mp3"), "0123456789").unwrap();
+    std::fs::write(folder.path().join("music/a.flac"), "is marked as missing").unwrap();
+    let ask = |id: i64, range: Option<&str>| {
+        let mut request = Request::get(format!("/api/files/{id}/audio"));
+        if let Some(range) = range {
+            request = request.header("range", range);
+        }
+        router.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    let answer = ask(1, None).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.headers()["content-type"], "audio/mpeg");
+    assert_eq!(answer.headers()["accept-ranges"], "bytes");
+    let part = ask(1, Some("bytes=3-5")).await.unwrap();
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.headers()["content-range"], "bytes 3-5/10");
+    assert_eq!(to_bytes(part.into_body(), 100).await.unwrap(), "345");
+    // Missing, gone without a scan, and never there.
+    for id in [2, 4, 99] {
+        let answer = ask(id, None).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{id}");
+    }
+    let album = json(&router, "/api/albums/2").await;
+    let song = &album["songs"][1];
+    assert_eq!(
+        (&song["path"], &song["file_id"]),
+        (&json!("a.flac"), &json!(2))
+    );
+}
