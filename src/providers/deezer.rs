@@ -7,10 +7,11 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
+    Answer, Clips, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
     ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
+use crate::rules::matching;
 
 pub const URL: &str = "https://api.deezer.com";
 const ID: &str = "deezer";
@@ -81,6 +82,8 @@ struct Song {
     track_position: Option<u32>,
     disk_number: Option<u32>,
     isrc: Option<String>,
+    /// The address of 30 seconds of it. Empty for some songs.
+    preview: Option<String>,
     artist: SongArtist,
 }
 
@@ -165,6 +168,61 @@ fn release(album: Album) -> Release {
     }
 }
 
+fn read_song(place: u32, song: Song) -> ReleaseSong {
+    ReleaseSong {
+        disc: song.disk_number.unwrap_or(1),
+        number: song.track_position.unwrap_or(place),
+        title: song.title,
+        artist: song.artist.name,
+        duration_ms: song.duration.filter(|s| *s > 0).map(|s| s * 1000),
+        recording_mbid: None,
+        isrc: song.isrc.filter(|isrc| !isrc.is_empty()),
+    }
+}
+
+fn clip_of(song: &Song) -> Option<String> {
+    let clip = song.preview.clone();
+    clip.filter(|url| url.starts_with("https://"))
+}
+
+impl Clips for Deezer {
+    fn clip<'a>(&'a self, song: &'a ReleaseSong) -> Answer<'a, Outcome<String>> {
+        Box::pin(async move {
+            // The code names the recording, so there is nothing to compare.
+            let code = song.isrc.as_deref().unwrap_or_default();
+            if code.len() == 12 && code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                let path = format!("/track/isrc:{code}");
+                match self.service.get::<Song>(&path, &[]).await {
+                    Ok(found) => {
+                        if let Some(clip) = found.as_ref().and_then(clip_of) {
+                            return Outcome::Results(clip);
+                        }
+                    }
+                    Err(error) => return Outcome::AccessError(error),
+                }
+            }
+            let text = format!("{} {}", song.artist, song.title);
+            let query = [("q", text.as_str()), ("limit", "20")];
+            let found = match self
+                .service
+                .get::<List<Song>>("/search/track", &query)
+                .await
+            {
+                Ok(found) => found.map(|list| list.data).unwrap_or_default(),
+                Err(error) => return Outcome::AccessError(error),
+            };
+            let with_clip = found
+                .into_iter()
+                .filter_map(|one| Some((clip_of(&one)?, one)));
+            let (mut clips, songs): (Vec<_>, Vec<_>) = with_clip
+                .map(|(clip, one)| (clip, read_song(0, one)))
+                .unzip();
+            let place = matching::find(song, &songs);
+            Ok(place.map(|place| clips.swap_remove(place))).into()
+        })
+    }
+}
+
 impl Provider for Deezer {
     fn id(&self) -> &'static str {
         ID
@@ -238,16 +296,10 @@ impl Discography for Deezer {
             }
             let songs = self.all::<Song>(format!("/album/{release_id}/tracks"));
             let read = |all: Vec<Song>| {
-                let songs = (1..).zip(all).map(|(place, song)| ReleaseSong {
-                    disc: song.disk_number.unwrap_or(1),
-                    number: song.track_position.unwrap_or(place),
-                    title: song.title,
-                    artist: song.artist.name,
-                    duration_ms: song.duration.filter(|s| *s > 0).map(|s| s * 1000),
-                    recording_mbid: None,
-                    isrc: song.isrc.filter(|isrc| !isrc.is_empty()),
-                });
-                songs.collect()
+                (1..)
+                    .zip(all)
+                    .map(|(place, song)| read_song(place, song))
+                    .collect()
             };
             Outcome::list(songs.await.map(|all| all.map(read)))
         })

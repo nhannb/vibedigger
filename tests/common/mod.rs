@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use vibedigger::contracts::{
-    Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Discography,
+    Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Clips, Discography,
     FileSharing, FoundAlbum, FoundArtist, Outcome, Pictures, Provider, ProviderError,
     RecordingRegistry, Release, ReleaseSong, SimilarArtist, SimilarArtists, SoundRegistry,
     Transfer, TransferState,
@@ -285,6 +285,18 @@ impl Pictures for Painter {
     }
 }
 
+/// Has a clip of every song but "One".
+impl Clips for Painter {
+    fn clip<'a>(&'a self, song: &'a ReleaseSong) -> Answer<'a, Outcome<String>> {
+        let clip = match song.title.as_str() {
+            "One" => Outcome::Empty,
+            "Two" => Outcome::AccessError(ProviderError::RateLimited),
+            title => Outcome::Results(format!("https://clips.test/{}.mp3", title.len())),
+        };
+        Box::pin(async move { clip })
+    }
+}
+
 /// Nobody to ask, for tests that fill in what they need.
 pub fn no_providers() -> Providers {
     Providers {
@@ -294,6 +306,7 @@ pub fn no_providers() -> Providers {
         similar: Arc::new(Reader::default()),
         recordings: Arc::new(Links::default()),
         pictures: Arc::new(Painter),
+        clips: Arc::new(Painter),
         lyrics: Vec::new(),
         sharing: None,
         torrents: None,

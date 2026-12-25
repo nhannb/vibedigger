@@ -2,12 +2,14 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use super::library::{ALBUM, AlbumRow, album_row};
 use super::{App, Failure};
+use crate::contracts::{Outcome, ReleaseSong};
 use crate::library::catalogue;
 use crate::library::home::{self, Elsewhere};
 
@@ -142,6 +144,39 @@ pub async fn read_songs(
     match app.discography.open_album(id).await? {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(error) => Err(Failure::Provider(error)),
+    }
+}
+
+/// Leads to a short clip of the song. A browser only plays what the click itself
+/// asked for, so the page cannot ask for the address first.
+pub async fn clip(State(app): State<App>, Path(id): Path<i64>) -> Result<Response, Failure> {
+    let song = app.db.read(move |c| {
+        c.query_row(
+            "SELECT title, artist_credit, duration_ms, isrc FROM track WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(ReleaseSong {
+                    disc: 1,
+                    number: 0,
+                    title: row.get(0)?,
+                    artist: row.get(1)?,
+                    duration_ms: row.get(2)?,
+                    recording_mbid: None,
+                    isrc: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+    });
+    let song = song.await?.ok_or(Failure::NotFound)?;
+    match app.discography.providers().clips.clip(&song).await {
+        // The address does not work for long.
+        Outcome::Results(url) => {
+            let not_kept = [(header::CACHE_CONTROL, "no-store")];
+            Ok((not_kept, Redirect::temporary(&url)).into_response())
+        }
+        Outcome::Empty => Err(Failure::NotFound),
+        Outcome::AccessError(error) => Err(Failure::Provider(error)),
     }
 }
 
