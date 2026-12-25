@@ -61,7 +61,6 @@
     overflow-wrap: anywhere;
     font-size: 1.1rem;
     line-height: 1.2;
-    font-family: var(--display);
     letter-spacing: -0.03em;
     font-weight: 700;
     color: var(--quiet);

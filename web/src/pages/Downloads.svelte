@@ -13,6 +13,8 @@
   type Name = keyof typeof lists;
   const name = $derived((route.argument in lists ? route.argument : "") as Name);
 
+  let { quarantined }: { quarantined: number } = $props();
+
   let downloads = $state.raw<Page<Download>>();
   let aside = $state.raw<Page<PutAside>>();
   let error = $state("");
@@ -60,11 +62,12 @@
   const pages = $derived(page ? Math.ceil(page.total / page.page_size) : 0);
 </script>
 
+<p class="kicker">Manage / Transfers</p>
 <h1>{lists[name].name}</h1>
 <nav class="tabs" aria-label="Lists">
   {#each Object.entries(lists) as [key, list] (key)}
     <a href="#/downloads{key && `/${key}`}" aria-current={key === name ? "page" : undefined}>
-      {list.name}
+      {list.name}{key === "quarantine" && quarantined > 0 ? ` · ${number(quarantined)}` : ""}
     </a>
   {/each}
 </nav>
@@ -85,25 +88,36 @@
   <p class="quiet">{lists[name].empty}</p>
 {:else if name === "" && downloads}
   <div class="scroll">
-    <table>
-      <thead><tr><th>Song</th><th>Progress</th><th></th></tr></thead>
+    <table class="stack">
+      <thead><tr><th>Song</th><th>Progress</th><th class="actions">Activity</th></tr></thead>
       <tbody>
         {#each downloads.items as download (download.id)}
           <tr>
-            <td>
+            <td class="song">
               {#if download.album_id !== null}
                 <a href="#/album/{download.album_id}">{download.title}</a>
               {:else}
-                {download.title}
+                <b>{download.title}</b>
               {/if}
               <span class="quiet">
                 {download.artist}{download.reason === "upgrade" ? ", for a better file" : ""}
               </span>
             </td>
             <td class="path">
-              {progress(download)}
+              <span
+                class={{
+                  ok: download.state === "done",
+                  bad: download.state === "quarantined",
+                }}
+              >
+                {download.state === "done" ? "✓ " : ""}{progress(download)}
+              </span>
               {#if download.state === "transferring" && download.size}
-                <progress value={download.done_bytes} max={download.size}></progress>
+                <progress
+                  aria-label="{download.title} downloaded"
+                  value={download.done_bytes}
+                  max={download.size}
+                ></progress>
               {/if}
               {#if download.error}<br /><span class="quiet">{download.error}</span>{/if}
               {#if download.file && isRunning(download)}
@@ -130,7 +144,7 @@
   </div>
 {:else if name !== "" && aside}
   <div class="scroll">
-    <table>
+    <table class="stack">
       <thead><tr><th>File</th><th>Reason</th><th class="number">Size</th><th></th></tr></thead>
       <tbody>
         {#each aside.items as file (file.id)}
@@ -170,15 +184,65 @@
 {/if}
 
 <style>
+  td {
+    vertical-align: middle;
+  }
+  .song .quiet {
+    display: block;
+    font-size: 0.85rem;
+  }
   progress {
     display: block;
-    width: 12rem;
+    width: 14rem;
     max-width: 100%;
-    height: 0.4rem;
-    margin-top: 0.35rem;
+    margin-top: 0.5rem;
+    appearance: none;
+    border: 0;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--line);
+  }
+  progress::-webkit-progress-bar {
+    background: var(--line);
+  }
+  progress::-webkit-progress-value {
+    background: var(--text);
+  }
+  progress::-moz-progress-bar {
+    background: var(--text);
+  }
+  .ok {
+    color: var(--ok);
+  }
+  .bad {
+    color: var(--danger);
   }
   .actions {
     text-align: right;
     white-space: nowrap;
+  }
+  @media (max-width: 47.5rem) {
+    .stack,
+    .stack tbody,
+    .stack tr,
+    .stack td {
+      display: block;
+    }
+    .stack thead {
+      display: none;
+    }
+    .stack tr {
+      padding: 0.75rem 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .stack td {
+      height: auto;
+      padding: 0.2rem 0.25rem;
+      border: 0;
+      text-align: left;
+    }
+    .stack .actions {
+      white-space: normal;
+    }
   }
 </style>
