@@ -10,7 +10,7 @@ use anyhow::Context;
 
 use crate::config::{Config, ListeningKind, MediaServerKind, Secret};
 use crate::contracts::{
-    ArtistRegistry, Biographer, Discography, FileSharing, ListeningHistory, LyricsSource,
+    ArtistRegistry, Biographer, Clips, Discography, FileSharing, ListeningHistory, LyricsSource,
     MediaServer, Pictures, RecordingRegistry, SimilarArtists, SoundRegistry, TorrentClient,
     TorrentSearch,
 };
@@ -63,6 +63,7 @@ pub struct Providers {
     pub similar: Arc<dyn SimilarArtists>,
     pub recordings: Arc<dyn RecordingRegistry>,
     pub pictures: Arc<dyn Pictures>,
+    pub clips: Arc<dyn Clips>,
     /// Asked in this order until one has the song.
     pub lyrics: Vec<Arc<dyn LyricsSource>>,
     /// These four only exist when the user has set them up.
@@ -138,13 +139,14 @@ impl Providers {
             }
         });
         Ok(Self {
-            discographies: vec![deezer, itunes, musicbrainz.clone()],
+            discographies: vec![deezer.clone(), itunes, musicbrainz.clone()],
             registry: musicbrainz.clone(),
             biographers: vec![audiodb, wikipedia],
             similar: listenbrainz,
             recordings: musicbrainz,
             lyrics: vec![Arc::new(Lrclib::new(client.clone(), lrclib::URL))],
             pictures: Arc::new(WebPictures::new(client)),
+            clips: deezer,
             sharing,
             torrents,
             sounds,

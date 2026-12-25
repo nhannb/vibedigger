@@ -167,6 +167,13 @@ pub trait SoundRegistry: Provider {
     ) -> Answer<'a, Outcome<Vec<Recording>>>;
 }
 
+/// Has a short clip of many songs, to hear what they are.
+pub trait Clips: Provider {
+    /// The address of the clip. It can stop working after some minutes, so it
+    /// must not be kept.
+    fn clip<'a>(&'a self, song: &'a ReleaseSong) -> Answer<'a, Outcome<String>>;
+}
+
 /// Fetches the pictures that other providers point to.
 pub trait Pictures: Provider {
     fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>>;

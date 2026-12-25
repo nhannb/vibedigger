@@ -48,6 +48,22 @@ pub fn assign(files: &[Heard], songs: &[ReleaseSong]) -> Vec<Option<usize>> {
     found
 }
 
+/// The place of a song in what a search found, if it is there. Unlike in
+/// [`assign`], the songs are of any artist.
+pub fn find(song: &ReleaseSong, found: &[ReleaseSong]) -> Option<usize> {
+    let wanted = Heard {
+        title: song.title.clone(),
+        duration_ms: song.duration_ms,
+        ..Heard::default()
+    };
+    let places = found.iter().enumerate();
+    let of_artist = places.filter(|(_, one)| similarity(&one.artist, &song.artist) >= ALIKE);
+    let fitting = of_artist.filter_map(|(place, one)| Some((likeness(&wanted, one)?, place)));
+    // Of two equal ones, the first.
+    let best = fitting.reduce(|a, b| if b.0 > a.0 { b } else { a });
+    best.map(|(_, place)| place)
+}
+
 /// How well the file fits the song, or nothing if it is another one.
 fn likeness(file: &Heard, song: &ReleaseSong) -> Option<f64> {
     let seconds = |ms: Option<u64>| ms.and_then(|ms| u32::try_from((ms + 500) / 1000).ok());

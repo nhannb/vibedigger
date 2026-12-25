@@ -78,6 +78,9 @@ many years are between them. On the album's page you can pick another edition.
 If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
 the right artist.
 
+The arrow beside a song on an album's page plays a preview of about 30 seconds from Deezer, also for
+songs that you do not have. The browser loads it from Deezer itself. It never plays your own files.
+
 ## Add music
 
 **Add music** finds any artist or album by name, also when you own nothing of theirs. Deezer is asked

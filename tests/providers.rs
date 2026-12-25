@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vibedigger::contracts::{
-    ArtistRef, ArtistRegistry, Biographer, Discography, FileSharing, LibraryPath, ListeningHistory,
-    Lyrics, LyricsSource, MediaServer, Outcome, PathMapping, Period, ProviderError, SimilarArtists,
-    Singing, SoundRegistry, TorrentClient, TorrentSearch, TorrentSource, TorrentState,
-    TransferState,
+    ArtistRef, ArtistRegistry, Biographer, Clips, Discography, FileSharing, LibraryPath,
+    ListeningHistory, Lyrics, LyricsSource, MediaServer, Outcome, PathMapping, Period,
+    ProviderError, ReleaseSong, SimilarArtists, Singing, SoundRegistry, TorrentClient,
+    TorrentSearch, TorrentSource, TorrentState, TransferState,
 };
 use vibedigger::providers::acoustid::AcoustId;
 use vibedigger::providers::audiodb::AudioDb;
@@ -1029,4 +1029,51 @@ async fn qbittorrent_gets_a_stopped_torrent_in_a_folder_of_its_own() {
     assert!(has(&bodies[1], "stopped", "false"));
     assert!(has(&bodies[1], "stopCondition", "MetadataReceived"));
     assert!(has(&bodies[1], "urls", "magnet:?xt=urn:btih:1"));
+}
+
+#[tokio::test]
+async fn deezer_has_clips() {
+    let server = MockServer::start().await;
+    let song = |title: &str, artist: &str, duration: u64, clip: &str| json!({"title": title, "artist": {"name": artist}, "duration": duration, "preview": clip});
+    let by_code = song("Another name", "Air", 1, "https://clips/code");
+    answer(&server, "/track/isrc:FRZ119700491", by_code).await;
+    answer(
+        &server,
+        "/track/isrc:FRZ119700492",
+        song("Sexy Boy", "Air", 298, ""),
+    )
+    .await;
+    let found = json!({"data": [
+        song("Sexy Boy", "Somebody Else", 298, "https://clips/other"),
+        song("Sexy Boy (Live)", "Air", 420, "https://clips/live"),
+        song("Sexy Boy", "Air", 298, ""),
+        song("Sexy Boy", "Air", 297, "https://clips/search"),
+    ]});
+    answer(&server, "/search/track", found).await;
+    let deezer = Deezer::new(client(), &server.uri());
+    let mut wanted = ReleaseSong {
+        disc: 1,
+        number: 2,
+        title: "Sexy Boy".into(),
+        artist: "Air".into(),
+        duration_ms: Some(298_000),
+        recording_mbid: None,
+        isrc: Some("FRZ119700491".into()),
+    };
+    assert_eq!(results(deezer.clip(&wanted).await), "https://clips/code");
+    // The code is known, but has no clip.
+    wanted.isrc = Some("FRZ119700492".into());
+    assert_eq!(results(deezer.clip(&wanted).await), "https://clips/search");
+    wanted.isrc = None;
+    assert_eq!(results(deezer.clip(&wanted).await), "https://clips/search");
+    wanted.title = "La femme d'argent".into();
+    assert_eq!(deezer.clip(&wanted).await, Outcome::Empty);
+
+    server.reset().await;
+    Mock::given(path("/search/track"))
+        .respond_with(ok(json!({"error": {"code": 600, "message": "wrong"}})))
+        .mount(&server)
+        .await;
+    let answer = deezer.clip(&wanted).await;
+    assert!(matches!(answer, Outcome::AccessError(_)), "{answer:?}");
 }

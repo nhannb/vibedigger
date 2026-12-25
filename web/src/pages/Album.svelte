@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { call, get, send, type AlbumDetail } from "../lib/api.ts";
+  import { call, get, send, type AlbumDetail, type Song } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import Find from "../lib/Find.svelte";
   import { count, length, number, quality, year } from "../lib/format.ts";
@@ -17,6 +17,42 @@
   /** The track that is being looked for. */
   let finding = $state<number>();
   let started = $state("");
+
+  /** One for all songs, so that only one plays at a time. */
+  const player = new Audio();
+  let playing = $state<number>();
+  let silent = $state("");
+
+  function stop() {
+    playing = undefined;
+    player.removeAttribute("src");
+    player.load();
+  }
+
+  async function play(song: Song) {
+    const isPlaying = playing === song.track_id;
+    stop();
+    silent = "";
+    if (isPlaying) return;
+    playing = song.track_id;
+    // Asked for within the click, or the browser would not play it.
+    player.src = `/api/tracks/${song.track_id}/clip`;
+    try {
+      await player.play();
+    } catch {
+      // Another click also ends up here.
+      if (playing !== song.track_id) return;
+      stop();
+      silent = `There is no preview of “${song.title}” right now.`;
+    }
+  }
+
+  // Also when the page shows another album.
+  $effect(() => {
+    void id;
+    player.onended = stop;
+    return stop;
+  });
 
   async function load() {
     try {
@@ -146,6 +182,7 @@
     <h2>Songs</h2>
   {/if}
 
+  {#if silent}<p class="status" role="status">{silent}</p>{/if}
   {#if reading}<p class="status" role="status">Reading the songs of this release…</p>{/if}
   {#if album.songs.length > 0}
     <div class="scroll">
@@ -166,7 +203,21 @@
               <td class="number">
                 {manyDiscs ? `${song.disc}-${song.number ?? "?"}` : song.number}
               </td>
-              <td>{song.title}</td>
+              <td>
+                <button
+                  type="button"
+                  class="play"
+                  aria-label={playing === song.track_id
+                    ? `Stop the preview of ${song.title}`
+                    : `Play a preview of ${song.title}`}
+                  onclick={() => play(song)}
+                >
+                  <svg viewBox="0 0 10 10" aria-hidden="true">
+                    <path d={playing === song.track_id ? "M1.5 1.5h7v7h-7z" : "M2 .5v9L9.5 5z"} />
+                  </svg>
+                </button>
+                {song.title}
+              </td>
               {#if manyArtists}<td>{song.artist}</td>{/if}
               <td class="number">{length(song.duration_ms)}</td>
               <td>
@@ -233,6 +284,24 @@
   }
   .absent {
     color: var(--quiet);
+  }
+  .play {
+    border: 0;
+    background: none;
+    padding: 0.35rem;
+    margin: -0.35rem 0.25rem -0.35rem -0.35rem;
+    color: var(--quiet);
+    line-height: 0;
+    vertical-align: middle;
+  }
+  .play:hover,
+  .play[aria-label^="Stop"] {
+    color: var(--accent-text);
+  }
+  .play svg {
+    width: 0.8rem;
+    height: 0.8rem;
+    fill: currentColor;
   }
   .find:hover {
     background: none;

@@ -202,3 +202,25 @@ async fn a_password_closes_everything_but_the_health_check() {
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{wrong}");
     }
 }
+
+#[tokio::test]
+async fn a_clip_is_somewhere_else_and_not_kept() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    let ask = |id: i64| {
+        let request = Request::get(format!("/api/tracks/{id}/clip"));
+        router.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    let answer = ask(1).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(answer.headers()["location"], "https://clips.test/8.mp3");
+    assert_eq!(answer.headers()["cache-control"], "no-store");
+    assert_eq!(ask(99).await.unwrap().status(), StatusCode::NOT_FOUND);
+    for (title, status) in [
+        ("One", StatusCode::NOT_FOUND),
+        ("Two", StatusCode::BAD_GATEWAY),
+    ] {
+        let sql = "UPDATE track SET title = ?1";
+        db.write(move |tx| tx.execute(sql, [title])).await.unwrap();
+        assert_eq!(ask(1).await.unwrap().status(), status);
+    }
+}
