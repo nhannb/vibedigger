@@ -25,3 +25,7 @@ SOFTWARE.
 
 The font in web/src/fonts/ is JetBrains Mono, used under the SIL Open Font License 1.1.
 See web/src/fonts/OFL.txt.
+
+The Docker image contains FFmpeg (https://ffmpeg.org, LGPL 2.1 or later) and Chromaprint
+(https://github.com/acoustid/chromaprint, MIT and LGPL 2.1), built unchanged from the source
+that the Dockerfile names. Their licences are in /usr/share/doc/ in the image.
