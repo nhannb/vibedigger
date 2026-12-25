@@ -20,7 +20,8 @@ Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
   scan       Compare the music folder with the library once
-  check      Check the settings, folders and database
+  check      Check the settings, folders, database and outside services
+             (--offline leaves out the services)
   version    Print the version
 
 Settings come from the file named in VIBEDIGGER_CONFIG and from the
@@ -57,7 +58,11 @@ fn load_config() -> anyhow::Result<Config> {
 }
 
 fn run_check() -> anyhow::Result<ExitCode> {
-    let findings = check::run(&load_config()?);
+    let config = load_config()?;
+    let mut findings = check::run(&config);
+    if std::env::args().nth(2).as_deref() != Some("--offline") {
+        findings.extend(runtime()?.block_on(check::run_online(&config)));
+    }
     for finding in &findings {
         println!("{finding}");
     }

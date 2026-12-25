@@ -51,6 +51,88 @@ pub struct Release {
     pub tracks: Option<u32>,
     /// `None` when the provider does not say.
     pub explicit: Option<bool>,
+    pub cover_url: Option<String>,
+    /// Such as "Live" or "Remix". Empty for a studio release, and always empty
+    /// from a provider that does not tell them apart.
+    pub also: Vec<String>,
+}
+
+/// One song of a release, in the order of the release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSong {
+    pub disc: u32,
+    pub number: u32,
+    pub title: String,
+    pub artist: String,
+    pub duration_ms: Option<u64>,
+    pub recording_mbid: Option<String>,
+    pub isrc: Option<String>,
+}
+
+/// An artist as a provider knows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundArtist {
+    /// The id at this provider.
+    pub id: String,
+    pub name: String,
+    pub image_url: Option<String>,
+    /// Where a person can look at the artist.
+    pub page_url: String,
+    /// Tells artists of one name apart: a genre, a country, a remark.
+    pub note: Option<String>,
+    /// How much this provider has of the artist. Among artists of one name,
+    /// the largest is nearly always the one that is meant.
+    pub weight: u64,
+}
+
+/// Lists what an artist has released.
+///
+/// Every list is complete. When only a part could be read, the answer is an
+/// `AccessError`.
+pub trait Discography: Send + Sync {
+    /// A short id that is stored with each release.
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>>;
+    fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>>;
+    fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>>;
+    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>>;
+    /// The artist's id, if the address is of an artist at this provider.
+    fn artist_id_in(&self, url: &str) -> Option<String>;
+}
+
+/// Knows an artist by MusicBrainz id, and where else to find them.
+pub trait ArtistRegistry: Send + Sync {
+    fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtistRecord {
+    /// The most fitting first.
+    pub genres: Vec<String>,
+    /// The artist's pages elsewhere, checked by people.
+    pub links: Vec<String>,
+}
+
+impl<T> Outcome<Vec<T>> {
+    /// A list, where no items means that there is nothing.
+    pub fn list(answer: Result<Option<Vec<T>>, ProviderError>) -> Self {
+        match answer {
+            Ok(Some(items)) if !items.is_empty() => Self::Results(items),
+            Ok(_) => Self::Empty,
+            Err(error) => Self::AccessError(error),
+        }
+    }
+}
+
+impl<T> From<Result<Option<T>, ProviderError>> for Outcome<T> {
+    fn from(answer: Result<Option<T>, ProviderError>) -> Self {
+        match answer {
+            Ok(Some(value)) => Self::Results(value),
+            Ok(None) => Self::Empty,
+            Err(error) => Self::AccessError(error),
+        }
+    }
 }
 
 /// Where the user's listening history is kept.

@@ -15,7 +15,7 @@ only for this.
 ```sh
 npm --prefix web ci && npm --prefix web run build
 cargo run              # http://127.0.0.1:8077
-cargo run -- check     # are the folders and the database set up?
+cargo run -- check     # are the folders, database and services in order?
 cargo run -- scan      # index the music folder once, without the web page
 ```
 
@@ -61,6 +61,12 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `media_server.music_path`, as it sees it | `VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH` | same as here |
 | `listening.provider`: `owned`, `listenbrainz` | `VIBEDIGGER_LISTENING` | `owned` |
 | `listening.user`, `.token` | `VIBEDIGGER_LISTENING_USER`, `_TOKEN` | |
+| `metadata.country`, the iTunes store to ask first | `VIBEDIGGER_METADATA_COUNTRY` | `US` |
+| `metadata.contact`, see below | `VIBEDIGGER_METADATA_CONTACT` | none |
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
+
+Releases are looked up at Deezer, iTunes and MusicBrainz, which need no key. MusicBrainz asks every
+app for a web address or email to write to, and may block one without it. Put yours in
+`metadata.contact`. It is sent to all three with each request.
 
 `VIBEDIGGER_LOG` sets the log level, for example `debug`.

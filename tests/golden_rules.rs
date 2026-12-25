@@ -86,6 +86,8 @@ fn release(card: &Value, id: &str) -> Release {
         explicit: ["explicit", "is_explicit"]
             .iter()
             .find_map(|key| card[key].as_bool().or(card[key].as_u64().map(|n| n != 0))),
+        cover_url: None,
+        also: Vec::new(),
     }
 }
 
