@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
 use tokio::sync::Semaphore;
+use tokio::time::MissedTickBehavior;
 
 use crate::contracts::{Discography, FoundArtist, Outcome, ProviderError, Release};
 use crate::db::{Db, DbError};
@@ -123,6 +124,8 @@ impl DiscographyJob {
     /// Reads one artist after another whose list is a day old.
     pub async fn watch_followed(self: Arc<Self>) {
         let mut every = tokio::time::interval(LOOK_FOR_FOLLOWED);
+        // Reading many artists can take longer than an hour.
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             every.tick().await;
             let due = self.db.read(|c| {
