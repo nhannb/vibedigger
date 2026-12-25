@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -6,7 +7,7 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, ArtistRecord, ArtistRegistry, Discography, FoundAlbum, FoundArtist, Outcome, Provider,
+    ArtistRecord, ArtistRegistry, Discography, FoundAlbum, FoundArtist, Outcome, Provider,
     ProviderError, RecordingRegistry, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
@@ -387,88 +388,73 @@ impl Provider for MusicBrainz {
     }
 }
 
+#[async_trait]
 impl Discography for MusicBrainz {
     fn uses_mbids(&self) -> bool {
         true
     }
 
-    fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
-        Box::pin(async move {
-            let name = quoted(name);
-            let search = format!("artist:{name} OR alias:{name}");
-            let query = [JSON, ("query", search.as_str()), ("limit", "10")];
-            let list = self.service.get::<Artists>("/artist", &query).await;
-            let read = |list: Artists| list.artists.into_iter().map(found).collect();
-            Outcome::list(list.map(|list| list.map(read)))
-        })
+    async fn search_artists(&self, name: &str) -> Outcome<Vec<FoundArtist>> {
+        let name = quoted(name);
+        let search = format!("artist:{name} OR alias:{name}");
+        let query = [JSON, ("query", search.as_str()), ("limit", "10")];
+        let list = self.service.get::<Artists>("/artist", &query).await;
+        let read = |list: Artists| list.artists.into_iter().map(found).collect();
+        Outcome::list(list.map(|list| list.map(read)))
     }
 
-    fn search_albums<'a>(
-        &'a self,
-        title: &'a str,
-        artist: Option<&'a str>,
-    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
-        Box::pin(async move {
-            let search = match artist {
-                Some(artist) => {
-                    let (title, artist) = (quoted(title), quoted(artist));
-                    format!("releasegroup:{title} AND artist:{artist}")
-                }
-                None => title.to_owned(),
-            };
-            let mut query = vec![JSON, ("query", search.as_str()), ("limit", "20")];
-            if artist.is_none() {
-                // Words that a person typed, and not its query language.
-                query.push(("dismax", "true"));
+    async fn search_albums(&self, title: &str, artist: Option<&str>) -> Outcome<Vec<FoundAlbum>> {
+        let search = match artist {
+            Some(artist) => {
+                let (title, artist) = (quoted(title), quoted(artist));
+                format!("releasegroup:{title} AND artist:{artist}")
             }
-            let list = self.service.get("/release-group", &query).await;
-            let read = |list: FoundGroups| {
-                let groups = list.release_groups.into_iter();
-                groups.filter_map(found_album).collect()
-            };
-            Outcome::list(list.map(|list| list.map(read)))
-        })
+            None => title.to_owned(),
+        };
+        let mut query = vec![JSON, ("query", search.as_str()), ("limit", "20")];
+        if artist.is_none() {
+            // Words that a person typed, and not its query language.
+            query.push(("dismax", "true"));
+        }
+        let list = self.service.get("/release-group", &query).await;
+        let read = |list: FoundGroups| {
+            let groups = list.release_groups.into_iter();
+            groups.filter_map(found_album).collect()
+        };
+        Outcome::list(list.map(|list| list.map(read)))
     }
 
-    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
-        Box::pin(async move {
-            if !is_id(release_id) {
-                return Outcome::Empty;
-            }
-            let path = format!("/release-group/{release_id}");
-            let query = [JSON, ("inc", "artist-credits")];
-            let group = self.service.get::<Group>(&path, &query).await;
-            group.map(|group| group.and_then(found_album)).into()
-        })
+    async fn release(&self, release_id: &str) -> Outcome<FoundAlbum> {
+        if !is_id(release_id) {
+            return Outcome::Empty;
+        }
+        let path = format!("/release-group/{release_id}");
+        let query = [JSON, ("inc", "artist-credits")];
+        let group = self.service.get::<Group>(&path, &query).await;
+        group.map(|group| group.and_then(found_album)).into()
     }
 
-    fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>> {
-        Box::pin(async move {
-            if !is_id(artist_id) {
-                return Outcome::Empty;
-            }
-            let path = format!("/artist/{artist_id}");
-            let artist = self.service.get(&path, &[JSON]).await;
-            artist.map(|artist| artist.map(found)).into()
-        })
+    async fn artist(&self, artist_id: &str) -> Outcome<FoundArtist> {
+        if !is_id(artist_id) {
+            return Outcome::Empty;
+        }
+        let path = format!("/artist/{artist_id}");
+        let artist = self.service.get(&path, &[JSON]).await;
+        artist.map(|artist| artist.map(found)).into()
     }
 
-    fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>> {
-        Box::pin(async move {
-            if !is_id(artist_id) {
-                return Outcome::Empty;
-            }
-            Outcome::list(self.groups(artist_id).await)
-        })
+    async fn releases(&self, artist_id: &str) -> Outcome<Vec<Release>> {
+        if !is_id(artist_id) {
+            return Outcome::Empty;
+        }
+        Outcome::list(self.groups(artist_id).await)
     }
 
-    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>> {
-        Box::pin(async move {
-            if !is_id(release_id) {
-                return Outcome::Empty;
-            }
-            Outcome::list(self.songs_of_group(release_id).await)
-        })
+    async fn songs(&self, release_id: &str) -> Outcome<Vec<ReleaseSong>> {
+        if !is_id(release_id) {
+            return Outcome::Empty;
+        }
+        Outcome::list(self.songs_of_group(release_id).await)
     }
 
     fn artist_page(&self, artist_id: &str) -> String {
@@ -481,59 +467,57 @@ impl Discography for MusicBrainz {
     }
 }
 
+#[async_trait]
 impl ArtistRegistry for MusicBrainz {
-    fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>> {
-        Box::pin(async move {
-            if !is_id(mbid) {
-                return Outcome::Empty;
+    async fn look_up(&self, mbid: &str) -> Outcome<ArtistRecord> {
+        if !is_id(mbid) {
+            return Outcome::Empty;
+        }
+        let query = [JSON, ("inc", "url-rels+genres+aliases")];
+        let artist: Result<Option<Artist>, _> =
+            self.service.get(&format!("/artist/{mbid}"), &query).await;
+        let read = |mut artist: Artist| {
+            artist.genres.sort_by_key(|genre| -genre.count);
+            let links = artist.relations.into_iter().filter(|link| !link.ended);
+            let own_page = self.artist_page(&artist.id);
+            ArtistRecord {
+                genres: artist
+                    .genres
+                    .into_iter()
+                    .take(GENRES)
+                    .map(|genre| genre.name)
+                    .collect(),
+                links: std::iter::once(own_page)
+                    .chain(links.filter_map(|link| Some(link.url?.resource)))
+                    .collect(),
+                aliases: artist.aliases.into_iter().map(|alias| alias.name).collect(),
             }
-            let query = [JSON, ("inc", "url-rels+genres+aliases")];
-            let artist: Result<Option<Artist>, _> =
-                self.service.get(&format!("/artist/{mbid}"), &query).await;
-            let read = |mut artist: Artist| {
-                artist.genres.sort_by_key(|genre| -genre.count);
-                let links = artist.relations.into_iter().filter(|link| !link.ended);
-                let own_page = self.artist_page(&artist.id);
-                ArtistRecord {
-                    genres: artist
-                        .genres
-                        .into_iter()
-                        .take(GENRES)
-                        .map(|genre| genre.name)
-                        .collect(),
-                    links: std::iter::once(own_page)
-                        .chain(links.filter_map(|link| Some(link.url?.resource)))
-                        .collect(),
-                    aliases: artist.aliases.into_iter().map(|alias| alias.name).collect(),
-                }
-            };
-            artist.map(|artist| artist.map(read)).into()
-        })
+        };
+        artist.map(|artist| artist.map(read)).into()
     }
 }
 
+#[async_trait]
 impl RecordingRegistry for MusicBrainz {
-    fn other_titles<'a>(&'a self, recording_mbid: &'a str) -> Answer<'a, Outcome<Vec<String>>> {
-        Box::pin(async move {
-            if !is_id(recording_mbid) {
-                return Outcome::Empty;
-            }
-            let path = format!("/recording/{recording_mbid}");
-            let query = [JSON, ("inc", "aliases+releases+media")];
-            let found: Result<Option<Named>, _> = self.service.get(&path, &query).await;
-            Outcome::list(found.map(|found| {
-                found.map(|named| {
-                    let aliases = named.aliases.into_iter().map(|alias| alias.name);
-                    let media = named.releases.into_iter().flat_map(|on| on.media);
-                    let tracks = media.flat_map(|medium| medium.tracks);
-                    let mut titles: Vec<String> =
-                        aliases.chain(tracks.map(|track| track.title)).collect();
-                    titles.retain(|title| *title != named.title);
-                    titles.sort_unstable();
-                    titles.dedup();
-                    titles
-                })
-            }))
-        })
+    async fn other_titles(&self, recording_mbid: &str) -> Outcome<Vec<String>> {
+        if !is_id(recording_mbid) {
+            return Outcome::Empty;
+        }
+        let path = format!("/recording/{recording_mbid}");
+        let query = [JSON, ("inc", "aliases+releases+media")];
+        let found: Result<Option<Named>, _> = self.service.get(&path, &query).await;
+        Outcome::list(found.map(|found| {
+            found.map(|named| {
+                let aliases = named.aliases.into_iter().map(|alias| alias.name);
+                let media = named.releases.into_iter().flat_map(|on| on.media);
+                let tracks = media.flat_map(|medium| medium.tracks);
+                let mut titles: Vec<String> =
+                    aliases.chain(tracks.map(|track| track.title)).collect();
+                titles.retain(|title| *title != named.title);
+                titles.sort_unstable();
+                titles.dedup();
+                titles
+            })
+        }))
     }
 }

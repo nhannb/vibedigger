@@ -5,6 +5,7 @@
 //! Each torrent of this app has a tag of its own, and every request here first
 //! looks for that tag. So the user's other torrents cannot be touched.
 
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +17,7 @@ use tokio::sync::Mutex;
 
 use super::http::path_part;
 use crate::contracts::{
-    Answer, Outcome, PathMapping, Provider, ProviderError, Torrent, TorrentClient, TorrentFile,
+    Outcome, PathMapping, Provider, ProviderError, Torrent, TorrentClient, TorrentFile,
     TorrentSource, TorrentState,
 };
 
@@ -365,88 +366,75 @@ impl Provider for QBittorrent {
     }
 }
 
+#[async_trait]
 impl TorrentClient for QBittorrent {
-    fn check(&self) -> Answer<'_, Result<PathBuf, ProviderError>> {
-        Box::pin(async move { self.ours(&self.category_folder().await?) })
+    async fn check(&self) -> Result<PathBuf, ProviderError> {
+        self.ours(&self.category_folder().await?)
     }
 
-    fn knows<'a>(&'a self, hash: &'a str) -> Answer<'a, Result<bool, ProviderError>> {
-        Box::pin(async move {
-            let path = format!("torrents/info?hashes={}", path_part(hash));
-            let list: Option<Vec<Info>> = self.get(&path).await?;
-            let mut list = list.unwrap_or_default().into_iter();
-            Ok(list.any(|info| info.hash.eq_ignore_ascii_case(hash)))
-        })
+    async fn knows(&self, hash: &str) -> Result<bool, ProviderError> {
+        let path = format!("torrents/info?hashes={}", path_part(hash));
+        let list: Option<Vec<Info>> = self.get(&path).await?;
+        let mut list = list.unwrap_or_default().into_iter();
+        Ok(list.any(|info| info.hash.eq_ignore_ascii_case(hash)))
     }
 
-    fn add<'a>(
-        &'a self,
-        source: &'a TorrentSource,
-        label: &'a str,
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let folder = format!("{}/{label}", self.category_folder().await?);
-            // Before anything is loaded that could not be found.
-            self.ours(&folder)?;
-            let body = self.new_torrent(source, label, &folder);
-            let (status, text) = self.ask(Method::POST, "torrents/add", &body).await?;
-            if status == StatusCode::CONFLICT || text.trim() == "Fails." {
-                let text = "it did not take the torrent, or has it already";
-                return Err(ProviderError::BadResponse(text.into()));
-            }
-            done(status)
-        })
+    async fn add(&self, source: &TorrentSource, label: &str) -> Result<(), ProviderError> {
+        let folder = format!("{}/{label}", self.category_folder().await?);
+        // Before anything is loaded that could not be found.
+        self.ours(&folder)?;
+        let body = self.new_torrent(source, label, &folder);
+        let (status, text) = self.ask(Method::POST, "torrents/add", &body).await?;
+        if status == StatusCode::CONFLICT || text.trim() == "Fails." {
+            let text = "it did not take the torrent, or has it already";
+            return Err(ProviderError::BadResponse(text.into()));
+        }
+        done(status)
     }
 
-    fn find<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Torrent>> {
-        Box::pin(async move { self.look_up(label).await.into() })
+    async fn find(&self, label: &str) -> Outcome<Torrent> {
+        self.look_up(label).await.into()
     }
 
-    fn files<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Vec<TorrentFile>>> {
-        Box::pin(async move { Outcome::list(self.list_files(label).await) })
+    async fn files(&self, label: &str) -> Outcome<Vec<TorrentFile>> {
+        Outcome::list(self.list_files(label).await)
     }
 
-    fn choose<'a>(
-        &'a self,
-        label: &'a str,
-        files: &'a [usize],
+    async fn choose(
+        &self,
+        label: &str,
+        files: &[usize],
         is_wanted: bool,
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            if files.is_empty() {
-                return Ok(());
-            }
-            let hash = self.our_hash(label).await?;
-            let files: Vec<String> = files.iter().map(ToString::to_string).collect();
-            let priority = if is_wanted { "1" } else { "0" };
-            let fields = [
-                ("hash", &hash[..]),
-                ("id", &files.join("|")),
-                ("priority", priority),
-            ];
-            done(self.post("torrents/filePrio", &form(&fields)).await?)
-        })
+    ) -> Result<(), ProviderError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let hash = self.our_hash(label).await?;
+        let files: Vec<String> = files.iter().map(ToString::to_string).collect();
+        let priority = if is_wanted { "1" } else { "0" };
+        let fields = [
+            ("hash", &hash[..]),
+            ("id", &files.join("|")),
+            ("priority", priority),
+        ];
+        done(self.post("torrents/filePrio", &form(&fields)).await?)
     }
 
-    fn start<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let hash = self.our_hash(label).await?;
-            let body = form(&[("hashes", &hash)]);
-            match self.post("torrents/start", &body).await? {
-                // Its name in version 4.
-                StatusCode::NOT_FOUND => done(self.post("torrents/resume", &body).await?),
-                status => done(status),
-            }
-        })
+    async fn start(&self, label: &str) -> Result<(), ProviderError> {
+        let hash = self.our_hash(label).await?;
+        let body = form(&[("hashes", &hash)]);
+        match self.post("torrents/start", &body).await? {
+            // Its name in version 4.
+            StatusCode::NOT_FOUND => done(self.post("torrents/resume", &body).await?),
+            status => done(status),
+        }
     }
 
-    fn remove<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let Some(info) = self.info(label).await? else {
-                return Ok(());
-            };
-            let fields = [("hashes", &info.hash[..]), ("deleteFiles", "true")];
-            done(self.post("torrents/delete", &form(&fields)).await?)
-        })
+    async fn remove(&self, label: &str) -> Result<(), ProviderError> {
+        let Some(info) = self.info(label).await? else {
+            return Ok(());
+        };
+        let fields = [("hashes", &info.hash[..]), ("deleteFiles", "true")];
+        done(self.post("torrents/delete", &form(&fields)).await?)
     }
 }

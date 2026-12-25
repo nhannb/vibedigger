@@ -1,9 +1,10 @@
 //! Album covers, from whichever address a provider gave.
 
+use async_trait::async_trait;
 use reqwest::Client;
 
 use super::http;
-use crate::contracts::{Answer, Outcome, Pictures, Provider};
+use crate::contracts::{Outcome, Pictures, Provider};
 
 pub struct WebPictures(Client);
 
@@ -23,8 +24,9 @@ impl Provider for WebPictures {
     }
 }
 
+#[async_trait]
 impl Pictures for WebPictures {
-    fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>> {
-        Box::pin(async move { http::download(&self.0, url).await.into() })
+    async fn picture(&self, url: &str) -> Outcome<Vec<u8>> {
+        http::download(&self.0, url).await.into()
     }
 }

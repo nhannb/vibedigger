@@ -1,5 +1,6 @@
 //! AcoustID: which recording a fingerprint is.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -7,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, Outcome, Provider, ProviderError, SoundRegistry};
+use crate::contracts::{Outcome, Provider, ProviderError, SoundRegistry};
 use crate::rules::verify::Recording;
 
 pub const URL: &str = "https://api.acoustid.org/v2";
@@ -99,48 +100,41 @@ impl Provider for AcoustId {
     }
 }
 
+#[async_trait]
 impl SoundRegistry for AcoustId {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
+    async fn check(&self) -> Result<(), ProviderError> {
         // No real fingerprint: the keys are looked at first.
         const NOTHING: &str = "AQADtMkWaYkSZRGO";
-        Box::pin(async move {
-            match self.look_up(NOTHING, 10).await {
-                // It got past the keys and did not like the fingerprint.
-                Err(ProviderError::BadResponse(text)) if text.contains("fingerprint") => Ok(()),
-                answer => answer.map(drop),
-            }
-        })
+        match self.look_up(NOTHING, 10).await {
+            // It got past the keys and did not like the fingerprint.
+            Err(ProviderError::BadResponse(text)) if text.contains("fingerprint") => Ok(()),
+            answer => answer.map(drop),
+        }
     }
 
-    fn identify<'a>(
-        &'a self,
-        fingerprint: &'a str,
-        seconds: u32,
-    ) -> Answer<'a, Outcome<Vec<Recording>>> {
-        Box::pin(async move {
-            let found = self.look_up(fingerprint, seconds).await;
-            Outcome::list(found.map(|found| {
-                let sounds = found.into_iter().flat_map(|found| found.results);
-                let recordings = sounds.flat_map(|sound| {
-                    let named = sound.recordings.into_iter();
-                    named.filter_map(move |row| {
-                        let mut artist = String::new();
-                        for one in row.artists {
-                            artist.push_str(&one.name);
-                            artist.push_str(&one.joinphrase);
-                        }
-                        Some(Recording {
-                            id: row.id,
-                            title: row.title?,
-                            artist,
-                            score: Some(sound.score),
-                            seconds: row.duration,
-                            ..Recording::default()
-                        })
+    async fn identify(&self, fingerprint: &str, seconds: u32) -> Outcome<Vec<Recording>> {
+        let found = self.look_up(fingerprint, seconds).await;
+        Outcome::list(found.map(|found| {
+            let sounds = found.into_iter().flat_map(|found| found.results);
+            let recordings = sounds.flat_map(|sound| {
+                let named = sound.recordings.into_iter();
+                named.filter_map(move |row| {
+                    let mut artist = String::new();
+                    for one in row.artists {
+                        artist.push_str(&one.name);
+                        artist.push_str(&one.joinphrase);
+                    }
+                    Some(Recording {
+                        id: row.id,
+                        title: row.title?,
+                        artist,
+                        score: Some(sound.score),
+                        seconds: row.duration,
+                        ..Recording::default()
                     })
-                });
-                Some(recordings.collect())
-            }))
-        })
+                })
+            });
+            Some(recordings.collect())
+        }))
     }
 }

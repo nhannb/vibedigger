@@ -1,5 +1,6 @@
 //! Plex: telling it which folders to look at again.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -9,7 +10,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, LibraryPath, MediaServer, PathMapping, Provider, ProviderError};
+use crate::contracts::{LibraryPath, MediaServer, PathMapping, Provider, ProviderError};
 
 const MANNERS: Manners = Manners {
     gap: Duration::from_millis(200),
@@ -122,35 +123,31 @@ impl Provider for Plex {
     }
 }
 
+#[async_trait]
 impl MediaServer for Plex {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
-        Box::pin(async move { self.sections().await.map(drop) })
+    async fn check(&self) -> Result<(), ProviderError> {
+        self.sections().await.map(drop)
     }
 
-    fn folders_changed<'a>(
-        &'a self,
-        folders: &'a [LibraryPath],
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let sections = self.sections().await?;
-            for folder in folders {
-                let theirs = if folder.as_str().is_empty() {
-                    self.music.theirs.clone()
-                } else {
-                    self.music.theirs.join(folder.as_str())
-                };
-                for section in &sections {
-                    let path = theirs.to_string_lossy();
-                    match self.refresh(section, Some(&path)).await {
-                        // It answers, but not to a request for one folder.
-                        Err(ProviderError::BadResponse(_)) => {
-                            return self.scan_all(&sections).await;
-                        }
-                        answer => answer?,
+    async fn folders_changed(&self, folders: &[LibraryPath]) -> Result<(), ProviderError> {
+        let sections = self.sections().await?;
+        for folder in folders {
+            let theirs = if folder.as_str().is_empty() {
+                self.music.theirs.clone()
+            } else {
+                self.music.theirs.join(folder.as_str())
+            };
+            for section in &sections {
+                let path = theirs.to_string_lossy();
+                match self.refresh(section, Some(&path)).await {
+                    // It answers, but not to a request for one folder.
+                    Err(ProviderError::BadResponse(_)) => {
+                        return self.scan_all(&sections).await;
                     }
+                    answer => answer?,
                 }
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! Read from Prowlarr's own source.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::header::LOCATION;
@@ -10,7 +11,7 @@ use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Outcome, Provider, ProviderError, TorrentOffer, TorrentSearch, TorrentSource,
+    Outcome, Provider, ProviderError, TorrentOffer, TorrentSearch, TorrentSource,
 };
 
 const NAME: &str = "Prowlarr";
@@ -169,37 +170,34 @@ impl Provider for Prowlarr {
     }
 }
 
+#[async_trait]
 impl TorrentSearch for Prowlarr {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let list: Option<Vec<Indexer>> = self.service.get("/api/v1/indexer", &[]).await?;
-            let mut list = list.unwrap_or_default().into_iter();
-            if list.any(|one| one.enable && one.protocol.as_deref() == Some("torrent")) {
-                Ok(())
-            } else {
-                let text = "it has no torrent site that is switched on";
-                Err(ProviderError::BadResponse(text.into()))
-            }
-        })
+    async fn check(&self) -> Result<(), ProviderError> {
+        let list: Option<Vec<Indexer>> = self.service.get("/api/v1/indexer", &[]).await?;
+        let mut list = list.unwrap_or_default().into_iter();
+        if list.any(|one| one.enable && one.protocol.as_deref() == Some("torrent")) {
+            Ok(())
+        } else {
+            let text = "it has no torrent site that is switched on";
+            Err(ProviderError::BadResponse(text.into()))
+        }
     }
 
-    fn search<'a>(&'a self, text: &'a str) -> Answer<'a, Outcome<Vec<TorrentOffer>>> {
-        Box::pin(async move {
-            let query = [
-                ("query", text),
-                ("type", "search"),
-                ("categories", AUDIO),
-                ("indexerIds", TORRENT_SITES),
-                ("limit", "100"),
-            ];
-            let found = self.service.get("/api/v1/search", &query).await;
-            Outcome::list(found.map(|found: Option<Vec<Release>>| {
-                found.map(|list| list.into_iter().filter_map(Self::offer).collect())
-            }))
-        })
+    async fn search(&self, text: &str) -> Outcome<Vec<TorrentOffer>> {
+        let query = [
+            ("query", text),
+            ("type", "search"),
+            ("categories", AUDIO),
+            ("indexerIds", TORRENT_SITES),
+            ("limit", "100"),
+        ];
+        let found = self.service.get("/api/v1/search", &query).await;
+        Outcome::list(found.map(|found: Option<Vec<Release>>| {
+            found.map(|list| list.into_iter().filter_map(Self::offer).collect())
+        }))
     }
 
-    fn fetch<'a>(&'a self, link: &'a str) -> Answer<'a, Outcome<TorrentSource>> {
-        Box::pin(async move { self.load(link).await.into() })
+    async fn fetch(&self, link: &str) -> Outcome<TorrentSource> {
+        self.load(link).await.into()
     }
 }

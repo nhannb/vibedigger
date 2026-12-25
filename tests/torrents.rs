@@ -3,6 +3,7 @@
 
 mod common;
 
+use async_trait::async_trait;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::time::Duration;
 use common::{Ears, PICTURE, Peers, fake_flac, no_providers, noise};
 use rusqlite::types::FromSql;
 use vibedigger::contracts::{
-    Answer, Outcome, Provider, ProviderError, Torrent, TorrentClient, TorrentFile, TorrentOffer,
+    Outcome, Provider, ProviderError, Torrent, TorrentClient, TorrentFile, TorrentOffer,
     TorrentSearch, TorrentSource, TorrentState,
 };
 use vibedigger::db::Db;
@@ -120,12 +121,13 @@ impl Provider for Swarm {
     }
 }
 
+#[async_trait]
 impl TorrentSearch for Swarm {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
-        Box::pin(async { Ok(()) })
+    async fn check(&self) -> Result<(), ProviderError> {
+        Ok(())
     }
 
-    fn search<'a>(&'a self, _: &'a str) -> Answer<'a, Outcome<Vec<TorrentOffer>>> {
+    async fn search(&self, _: &str) -> Outcome<Vec<TorrentOffer>> {
         let listed = self.listed.lock().unwrap();
         let offers = listed.iter().map(|(title, seeders, hash, _)| TorrentOffer {
             id: title.clone(),
@@ -137,132 +139,115 @@ impl TorrentSearch for Swarm {
             link: title.clone(),
         });
         let offers = offers.collect();
-        Box::pin(async move { Outcome::list(Ok(Some(offers))) })
+        Outcome::list(Ok(Some(offers)))
     }
 
-    fn fetch<'a>(&'a self, link: &'a str) -> Answer<'a, Outcome<TorrentSource>> {
-        Box::pin(async move { Outcome::Results(TorrentSource::File(link.into())) })
+    async fn fetch(&self, link: &str) -> Outcome<TorrentSource> {
+        Outcome::Results(TorrentSource::File(link.into()))
     }
 }
 
+#[async_trait]
 impl TorrentClient for Swarm {
-    fn check(&self) -> Answer<'_, Result<PathBuf, ProviderError>> {
-        Box::pin(async { Ok(self.folder.clone()) })
+    async fn check(&self) -> Result<PathBuf, ProviderError> {
+        Ok(self.folder.clone())
     }
 
-    fn knows<'a>(&'a self, hash: &'a str) -> Answer<'a, Result<bool, ProviderError>> {
-        Box::pin(async move {
-            self.up()?;
-            Ok(self.others.lock().unwrap().iter().any(|one| one == hash))
-        })
+    async fn knows(&self, hash: &str) -> Result<bool, ProviderError> {
+        self.up()?;
+        Ok(self.others.lock().unwrap().iter().any(|one| one == hash))
     }
 
-    fn add<'a>(
-        &'a self,
-        source: &'a TorrentSource,
-        label: &'a str,
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            self.up()?;
-            let TorrentSource::File(title) = source else {
-                panic!("a magnet link")
-            };
-            let title = String::from_utf8(title.clone()).unwrap();
-            self.log.lock().unwrap().push(format!("add {title}"));
-            let listed = self.listed.lock().unwrap();
-            let (_, _, _, files) = listed.iter().find(|one| one.0 == title).unwrap();
-            let files = files.iter().cloned();
-            self.added.lock().unwrap().push(Added {
-                label: label.into(),
-                title,
-                files: files.map(|(from, path)| (from, path, true)).collect(),
-                is_started: false,
-                ratio: 0.0,
-            });
-            Ok(())
-        })
+    async fn add(&self, source: &TorrentSource, label: &str) -> Result<(), ProviderError> {
+        self.up()?;
+        let TorrentSource::File(title) = source else {
+            panic!("a magnet link")
+        };
+        let title = String::from_utf8(title.clone()).unwrap();
+        self.log.lock().unwrap().push(format!("add {title}"));
+        let listed = self.listed.lock().unwrap();
+        let (_, _, _, files) = listed.iter().find(|one| one.0 == title).unwrap();
+        let files = files.iter().cloned();
+        self.added.lock().unwrap().push(Added {
+            label: label.into(),
+            title,
+            files: files.map(|(from, path)| (from, path, true)).collect(),
+            is_started: false,
+            ratio: 0.0,
+        });
+        Ok(())
     }
 
-    fn find<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Torrent>> {
-        Box::pin(async move {
-            if let Err(error) = self.up() {
-                return Outcome::AccessError(error);
-            }
-            let added = self.added.lock().unwrap();
-            let one = added.iter().find(|one| one.label == label);
-            one.map_or(Outcome::Empty, |one| {
-                Outcome::Results(Torrent {
-                    state: if one.is_started {
-                        TorrentState::Running
-                    } else {
-                        TorrentState::Stopped
-                    },
-                    ratio: one.ratio,
-                    folders: vec!["/nowhere".into(), self.folder.join(label)],
-                })
+    async fn find(&self, label: &str) -> Outcome<Torrent> {
+        if let Err(error) = self.up() {
+            return Outcome::AccessError(error);
+        }
+        let added = self.added.lock().unwrap();
+        let one = added.iter().find(|one| one.label == label);
+        one.map_or(Outcome::Empty, |one| {
+            Outcome::Results(Torrent {
+                state: if one.is_started {
+                    TorrentState::Running
+                } else {
+                    TorrentState::Stopped
+                },
+                ratio: one.ratio,
+                folders: vec!["/nowhere".into(), self.folder.join(label)],
             })
         })
     }
 
-    fn files<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Vec<TorrentFile>>> {
-        Box::pin(async move {
-            let added = self.added.lock().unwrap();
-            let one = added.iter().find(|one| one.label == label).unwrap();
-            let files = one.files.iter().enumerate();
-            let files = files.map(|(place, (from, path, is_wanted))| {
-                let size = fs::metadata(from).unwrap().len();
-                let is_there = self.folder.join(label).join(path).exists();
-                TorrentFile {
-                    place,
-                    path: path.clone(),
-                    size,
-                    done: if is_there { size } else { 0 },
-                    is_wanted: *is_wanted,
-                }
-            });
-            Outcome::list(Ok(Some(files.collect())))
-        })
-    }
-
-    fn choose<'a>(
-        &'a self,
-        label: &'a str,
-        files: &'a [usize],
-        is_wanted: bool,
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            if !files.is_empty() {
-                self.change(label, format!("{is_wanted} {files:?}"), |one| {
-                    files.iter().for_each(|&file| one.files[file].2 = is_wanted);
-                });
+    async fn files(&self, label: &str) -> Outcome<Vec<TorrentFile>> {
+        let added = self.added.lock().unwrap();
+        let one = added.iter().find(|one| one.label == label).unwrap();
+        let files = one.files.iter().enumerate();
+        let files = files.map(|(place, (from, path, is_wanted))| {
+            let size = fs::metadata(from).unwrap().len();
+            let is_there = self.folder.join(label).join(path).exists();
+            TorrentFile {
+                place,
+                path: path.clone(),
+                size,
+                done: if is_there { size } else { 0 },
+                is_wanted: *is_wanted,
             }
-            Ok(())
-        })
+        });
+        Outcome::list(Ok(Some(files.collect())))
     }
 
-    fn start<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            self.change(label, "start".into(), |one| one.is_started = true);
-            Ok(())
-        })
+    async fn choose(
+        &self,
+        label: &str,
+        files: &[usize],
+        is_wanted: bool,
+    ) -> Result<(), ProviderError> {
+        if !files.is_empty() {
+            self.change(label, format!("{is_wanted} {files:?}"), |one| {
+                files.iter().for_each(|&file| one.files[file].2 = is_wanted);
+            });
+        }
+        Ok(())
     }
 
-    fn remove<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            self.up()?;
-            let mut added = self.added.lock().unwrap();
-            let Some(place) = added.iter().position(|one| one.label == label) else {
-                return Ok(());
-            };
-            let one = added.remove(place);
-            // It leaves the folder itself.
-            let _ = fs::remove_dir_all(self.folder.join(label).join("Air - Moon Safari"));
-            self.log
-                .lock()
-                .unwrap()
-                .push(format!("remove {}", one.title));
-            Ok(())
-        })
+    async fn start(&self, label: &str) -> Result<(), ProviderError> {
+        self.change(label, "start".into(), |one| one.is_started = true);
+        Ok(())
+    }
+
+    async fn remove(&self, label: &str) -> Result<(), ProviderError> {
+        self.up()?;
+        let mut added = self.added.lock().unwrap();
+        let Some(place) = added.iter().position(|one| one.label == label) else {
+            return Ok(());
+        };
+        let one = added.remove(place);
+        // It leaves the folder itself.
+        let _ = fs::remove_dir_all(self.folder.join(label).join("Air - Moon Safari"));
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("remove {}", one.title));
+        Ok(())
     }
 }
 

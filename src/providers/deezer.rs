@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -7,7 +8,7 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Clips, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
+    Clips, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
     ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
@@ -186,41 +187,40 @@ fn clip_of(song: &Song) -> Option<String> {
     clip.filter(|url| url.starts_with("https://"))
 }
 
+#[async_trait]
 impl Clips for Deezer {
-    fn clip<'a>(&'a self, song: &'a ReleaseSong) -> Answer<'a, Outcome<String>> {
-        Box::pin(async move {
-            // The code names the recording, so there is nothing to compare.
-            let code = song.isrc.as_deref().unwrap_or_default();
-            if code.len() == 12 && code.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                let path = format!("/track/isrc:{code}");
-                match self.service.get::<Song>(&path, &[]).await {
-                    Ok(found) => {
-                        if let Some(clip) = found.as_ref().and_then(clip_of) {
-                            return Outcome::Results(clip);
-                        }
+    async fn clip(&self, song: &ReleaseSong) -> Outcome<String> {
+        // The code names the recording, so there is nothing to compare.
+        let code = song.isrc.as_deref().unwrap_or_default();
+        if code.len() == 12 && code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            let path = format!("/track/isrc:{code}");
+            match self.service.get::<Song>(&path, &[]).await {
+                Ok(found) => {
+                    if let Some(clip) = found.as_ref().and_then(clip_of) {
+                        return Outcome::Results(clip);
                     }
-                    Err(error) => return Outcome::AccessError(error),
                 }
-            }
-            let text = format!("{} {}", song.artist, song.title);
-            let query = [("q", text.as_str()), ("limit", "20")];
-            let found = match self
-                .service
-                .get::<List<Song>>("/search/track", &query)
-                .await
-            {
-                Ok(found) => found.map(|list| list.data).unwrap_or_default(),
                 Err(error) => return Outcome::AccessError(error),
-            };
-            let with_clip = found
-                .into_iter()
-                .filter_map(|one| Some((clip_of(&one)?, one)));
-            let (mut clips, songs): (Vec<_>, Vec<_>) = with_clip
-                .map(|(clip, one)| (clip, read_song(0, one)))
-                .unzip();
-            let place = matching::find(song, &songs);
-            Ok(place.map(|place| clips.swap_remove(place))).into()
-        })
+            }
+        }
+        let text = format!("{} {}", song.artist, song.title);
+        let query = [("q", text.as_str()), ("limit", "20")];
+        let found = match self
+            .service
+            .get::<List<Song>>("/search/track", &query)
+            .await
+        {
+            Ok(found) => found.map(|list| list.data).unwrap_or_default(),
+            Err(error) => return Outcome::AccessError(error),
+        };
+        let with_clip = found
+            .into_iter()
+            .filter_map(|one| Some((clip_of(&one)?, one)));
+        let (mut clips, songs): (Vec<_>, Vec<_>) = with_clip
+            .map(|(clip, one)| (clip, read_song(0, one)))
+            .unzip();
+        let place = matching::find(song, &songs);
+        Ok(place.map(|place| clips.swap_remove(place))).into()
     }
 }
 
@@ -234,76 +234,61 @@ impl Provider for Deezer {
     }
 }
 
+#[async_trait]
 impl Discography for Deezer {
-    fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
-        Box::pin(async move {
-            let query = [("q", name), ("limit", "10")];
-            let list = self.service.get::<List<Artist>>("/search/artist", &query);
-            let found = |list: List<Artist>| list.data.into_iter().map(found).collect();
-            Outcome::list(list.await.map(|list| list.map(found)))
-        })
+    async fn search_artists(&self, name: &str) -> Outcome<Vec<FoundArtist>> {
+        let query = [("q", name), ("limit", "10")];
+        let list = self.service.get::<List<Artist>>("/search/artist", &query);
+        let found = |list: List<Artist>| list.data.into_iter().map(found).collect();
+        Outcome::list(list.await.map(|list| list.map(found)))
     }
 
-    fn search_albums<'a>(
-        &'a self,
-        title: &'a str,
-        artist: Option<&'a str>,
-    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
-        Box::pin(async move {
-            let text = format!("{} {title}", artist.unwrap_or_default());
-            let query = [("q", text.trim()), ("limit", "20")];
-            let list = self.service.get::<List<Album>>("/search/album", &query);
-            let found = |list: List<Album>| list.data.into_iter().filter_map(found_album).collect();
-            Outcome::list(list.await.map(|list| list.map(found)))
-        })
+    async fn search_albums(&self, title: &str, artist: Option<&str>) -> Outcome<Vec<FoundAlbum>> {
+        let text = format!("{} {title}", artist.unwrap_or_default());
+        let query = [("q", text.trim()), ("limit", "20")];
+        let list = self.service.get::<List<Album>>("/search/album", &query);
+        let found = |list: List<Album>| list.data.into_iter().filter_map(found_album).collect();
+        Outcome::list(list.await.map(|list| list.map(found)))
     }
 
-    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
-        Box::pin(async move {
-            if !is_id(release_id) {
-                return Outcome::Empty;
-            }
-            let path = format!("/album/{release_id}");
-            let album = self.service.get::<Album>(&path, &[]).await;
-            album.map(|album| album.and_then(found_album)).into()
-        })
+    async fn release(&self, release_id: &str) -> Outcome<FoundAlbum> {
+        if !is_id(release_id) {
+            return Outcome::Empty;
+        }
+        let path = format!("/album/{release_id}");
+        let album = self.service.get::<Album>(&path, &[]).await;
+        album.map(|album| album.and_then(found_album)).into()
     }
 
-    fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>> {
-        Box::pin(async move {
-            if !is_id(artist_id) {
-                return Outcome::Empty;
-            }
-            let artist = self.service.get(&format!("/artist/{artist_id}"), &[]).await;
-            artist.map(|artist| artist.map(found)).into()
-        })
+    async fn artist(&self, artist_id: &str) -> Outcome<FoundArtist> {
+        if !is_id(artist_id) {
+            return Outcome::Empty;
+        }
+        let artist = self.service.get(&format!("/artist/{artist_id}"), &[]).await;
+        artist.map(|artist| artist.map(found)).into()
     }
 
-    fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>> {
-        Box::pin(async move {
-            if !is_id(artist_id) {
-                return Outcome::Empty;
-            }
-            let albums = self.all::<Album>(format!("/artist/{artist_id}/albums"));
-            let releases = |all: Vec<Album>| all.into_iter().map(release).collect();
-            Outcome::list(albums.await.map(|all| all.map(releases)))
-        })
+    async fn releases(&self, artist_id: &str) -> Outcome<Vec<Release>> {
+        if !is_id(artist_id) {
+            return Outcome::Empty;
+        }
+        let albums = self.all::<Album>(format!("/artist/{artist_id}/albums"));
+        let releases = |all: Vec<Album>| all.into_iter().map(release).collect();
+        Outcome::list(albums.await.map(|all| all.map(releases)))
     }
 
-    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>> {
-        Box::pin(async move {
-            if !is_id(release_id) {
-                return Outcome::Empty;
-            }
-            let songs = self.all::<Song>(format!("/album/{release_id}/tracks"));
-            let read = |all: Vec<Song>| {
-                (1..)
-                    .zip(all)
-                    .map(|(place, song)| read_song(place, song))
-                    .collect()
-            };
-            Outcome::list(songs.await.map(|all| all.map(read)))
-        })
+    async fn songs(&self, release_id: &str) -> Outcome<Vec<ReleaseSong>> {
+        if !is_id(release_id) {
+            return Outcome::Empty;
+        }
+        let songs = self.all::<Song>(format!("/album/{release_id}/tracks"));
+        let read = |all: Vec<Song>| {
+            (1..)
+                .zip(all)
+                .map(|(place, song)| read_song(place, song))
+                .collect()
+        };
+        Outcome::list(songs.await.map(|all| all.map(read)))
     }
 
     fn artist_page(&self, artist_id: &str) -> String {

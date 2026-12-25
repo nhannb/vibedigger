@@ -3,6 +3,7 @@
 //! Read from slskd's own source. It takes one new search and one new download
 //! at a time and answers 429 to the rest, so each kind waits for its turn here.
 
+use async_trait::async_trait;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -13,9 +14,7 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::http::{Manners, Service, Trouble, path_part};
-use crate::contracts::{
-    Answer, FileSharing, Outcome, Provider, ProviderError, Transfer, TransferState,
-};
+use crate::contracts::{FileSharing, Outcome, Provider, ProviderError, Transfer, TransferState};
 use crate::rules::quality::Quality;
 use crate::rules::search::Offer;
 
@@ -272,104 +271,83 @@ impl Provider for Slskd {
     }
 }
 
+#[async_trait]
 impl FileSharing for Slskd {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let state: Option<Value> = self.service.get("/application", &[]).await?;
-            let server = state.as_ref().and_then(|state| state.get("server"));
-            let is_connected = server.and_then(|server| server.get("isLoggedIn")?.as_bool());
-            if is_connected == Some(false) {
-                let text = "it is not logged in to Soulseek";
-                return Err(ProviderError::BadResponse(text.into()));
-            }
-            Ok(())
-        })
+    async fn check(&self) -> Result<(), ProviderError> {
+        let state: Option<Value> = self.service.get("/application", &[]).await?;
+        let server = state.as_ref().and_then(|state| state.get("server"));
+        let is_connected = server.and_then(|server| server.get("isLoggedIn")?.as_bool());
+        if is_connected == Some(false) {
+            let text = "it is not logged in to Soulseek";
+            return Err(ProviderError::BadResponse(text.into()));
+        }
+        Ok(())
     }
 
-    fn search<'a>(&'a self, id: &'a str, text: &'a str) -> Answer<'a, Outcome<Vec<Offer>>> {
-        Box::pin(async move {
-            let _running = self.running.acquire().await;
-            let found = match self.start_search(id, text).await {
-                Ok(()) => self.read_search(id).await,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = self.drop_search_now(id).await {
-                tracing::warn!(%error, "could not remove a search");
-            }
-            Outcome::list(found.map(Some))
-        })
+    async fn search(&self, id: &str, text: &str) -> Outcome<Vec<Offer>> {
+        let _running = self.running.acquire().await;
+        let found = match self.start_search(id, text).await {
+            Ok(()) => self.read_search(id).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = self.drop_search_now(id).await {
+            tracing::warn!(%error, "could not remove a search");
+        }
+        Outcome::list(found.map(Some))
     }
 
-    fn drop_search<'a>(&'a self, id: &'a str) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(self.drop_search_now(id))
+    async fn drop_search(&self, id: &str) -> Result<(), ProviderError> {
+        self.drop_search_now(id).await
     }
 
-    fn request<'a>(
-        &'a self,
-        user: &'a str,
-        path: &'a str,
+    async fn request(
+        &self,
+        user: &str,
+        path: &str,
         size: u64,
-    ) -> Answer<'a, Result<Option<String>, ProviderError>> {
-        Box::pin(async move {
-            let _turn = self.requesting.lock().await;
-            let at = format!("/transfers/downloads/{}", path_part(user));
-            let body = json!([{ "filename": path, "size": size }]);
-            let answer: Option<Option<Requested>> = self
-                .service
-                .send(Method::POST, &at, &[], Some(&body))
-                .await?;
-            // Older versions answer nothing.
-            let rows = answer.flatten().map(|answer| answer.enqueued);
-            let ours = rows.into_iter().flatten().find(|row| row.filename == path);
-            Ok(ours.map(|row| row.id))
-        })
+    ) -> Result<Option<String>, ProviderError> {
+        let _turn = self.requesting.lock().await;
+        let at = format!("/transfers/downloads/{}", path_part(user));
+        let body = json!([{ "filename": path, "size": size }]);
+        let answer: Option<Option<Requested>> = self
+            .service
+            .send(Method::POST, &at, &[], Some(&body))
+            .await?;
+        // Older versions answer nothing.
+        let rows = answer.flatten().map(|answer| answer.enqueued);
+        let ours = rows.into_iter().flatten().find(|row| row.filename == path);
+        Ok(ours.map(|row| row.id))
     }
 
-    fn find_transfer<'a>(
-        &'a self,
-        user: &'a str,
-        path: &'a str,
-        since: i64,
-    ) -> Answer<'a, Outcome<Transfer>> {
-        Box::pin(async move {
-            let at = format!("/transfers/downloads/{}", path_part(user));
-            let found: Result<Option<Downloads>, _> = self.service.get(&at, &[]).await;
-            Outcome::from(found.map(|downloads| {
-                let rows = downloads.into_iter().flat_map(|d| d.directories);
-                let rows = rows.flat_map(|directory| directory.files);
-                let mut ours = rows.filter(|row| {
-                    let asked_at = row.requested_at.as_deref().and_then(unix_time);
-                    row.filename == path
-                        && (!row.state.contains("Completed")
-                            || asked_at.is_some_and(|at| at >= since))
-                });
-                ours.next().map(Transfer::from)
-            }))
-        })
+    async fn find_transfer(&self, user: &str, path: &str, since: i64) -> Outcome<Transfer> {
+        let at = format!("/transfers/downloads/{}", path_part(user));
+        let found: Result<Option<Downloads>, _> = self.service.get(&at, &[]).await;
+        Outcome::from(found.map(|downloads| {
+            let rows = downloads.into_iter().flat_map(|d| d.directories);
+            let rows = rows.flat_map(|directory| directory.files);
+            let mut ours = rows.filter(|row| {
+                let asked_at = row.requested_at.as_deref().and_then(unix_time);
+                row.filename == path
+                    && (!row.state.contains("Completed") || asked_at.is_some_and(|at| at >= since))
+            });
+            ours.next().map(Transfer::from)
+        }))
     }
 
-    fn transfer<'a>(&'a self, user: &'a str, id: &'a str) -> Answer<'a, Outcome<Transfer>> {
-        Box::pin(async move {
-            let at = format!("/transfers/downloads/{}/{}", path_part(user), path_part(id));
-            let row: Result<Option<Row>, _> = self.service.get(&at, &[]).await;
-            Outcome::from(row.map(|row| row.map(Transfer::from)))
-        })
+    async fn transfer(&self, user: &str, id: &str) -> Outcome<Transfer> {
+        let at = format!("/transfers/downloads/{}/{}", path_part(user), path_part(id));
+        let row: Result<Option<Row>, _> = self.service.get(&at, &[]).await;
+        Outcome::from(row.map(|row| row.map(Transfer::from)))
     }
 
-    fn drop_transfer<'a>(
-        &'a self,
-        user: &'a str,
-        id: &'a str,
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            let at = format!("/transfers/downloads/{}/{}", path_part(user), path_part(id));
-            let remove = [("remove", "true")];
-            let gone = self
-                .service
-                .send::<Value>(Method::DELETE, &at, &remove, None)
-                .await;
-            gone.map(drop)
-        })
+    async fn drop_transfer(&self, user: &str, id: &str) -> Result<(), ProviderError> {
+        let at = format!("/transfers/downloads/{}/{}", path_part(user), path_part(id));
+        let remove = [("remove", "true")];
+        let gone = self
+            .service
+            .send::<Value>(Method::DELETE, &at, &remove, None)
+            .await;
+        gone.map(drop)
     }
 }
 

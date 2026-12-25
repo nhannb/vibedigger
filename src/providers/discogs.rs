@@ -2,6 +2,7 @@
 //! catalog numbers, media and countries, which the other services leave out.
 //! It is asked about releases only, never for what an artist has released.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -9,7 +10,7 @@ use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble, path_part};
 use crate::contracts::{
-    Answer, Discography, FoundAlbum, FoundArtist, Outcome, Provider, Release, ReleaseSong,
+    Discography, FoundAlbum, FoundArtist, Outcome, Provider, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 
@@ -283,51 +284,42 @@ impl Provider for Discogs {
     }
 }
 
+#[async_trait]
 impl Discography for Discogs {
-    fn search_artists<'a>(&'a self, _: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
-        Box::pin(async { Outcome::Empty })
+    async fn search_artists(&self, _: &str) -> Outcome<Vec<FoundArtist>> {
+        Outcome::Empty
     }
 
-    fn search_albums<'a>(
-        &'a self,
-        title: &'a str,
-        artist: Option<&'a str>,
-    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
-        Box::pin(async move {
-            match artist {
-                Some(artist) => {
-                    self.find(&[("release_title", title), ("artist", artist)])
-                        .await
-                }
-                None => self.find(&[("q", title)]).await,
+    async fn search_albums(&self, title: &str, artist: Option<&str>) -> Outcome<Vec<FoundAlbum>> {
+        match artist {
+            Some(artist) => {
+                self.find(&[("release_title", title), ("artist", artist)])
+                    .await
             }
-        })
+            None => self.find(&[("q", title)]).await,
+        }
     }
 
-    fn find_catalog_number<'a>(&'a self, number: &'a str) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
-        Box::pin(async move { self.find(&[("catno", number)]).await })
+    async fn find_catalog_number(&self, number: &str) -> Outcome<Vec<FoundAlbum>> {
+        self.find(&[("catno", number)]).await
     }
 
-    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
-        Box::pin(async move {
-            let full = self.full(release_id).await;
-            full.map(|full| full.and_then(found_album)).into()
-        })
+    async fn release(&self, release_id: &str) -> Outcome<FoundAlbum> {
+        let full = self.full(release_id).await;
+        full.map(|full| full.and_then(found_album)).into()
     }
 
-    fn artist<'a>(&'a self, _: &'a str) -> Answer<'a, Outcome<FoundArtist>> {
-        Box::pin(async { Outcome::Empty })
+    async fn artist(&self, _: &str) -> Outcome<FoundArtist> {
+        Outcome::Empty
     }
 
-    fn releases<'a>(&'a self, _: &'a str) -> Answer<'a, Outcome<Vec<Release>>> {
-        Box::pin(async { Outcome::Empty })
+    async fn releases(&self, _: &str) -> Outcome<Vec<Release>> {
+        Outcome::Empty
     }
 
-    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>> {
-        Box::pin(async move {
-            let full = self.full(release_id).await;
-            Outcome::list(full.map(|full| full.map(songs)))
-        })
+    async fn songs(&self, release_id: &str) -> Outcome<Vec<ReleaseSong>> {
+        let full = self.full(release_id).await;
+        Outcome::list(full.map(|full| full.map(songs)))
     }
 
     fn artist_page(&self, artist_id: &str) -> String {

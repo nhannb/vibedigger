@@ -3,18 +3,15 @@
 //! Only code in `providers/` may know that a service is ListenBrainz or Plex.
 //! The rest of the app holds one of these traits.
 
+use async_trait::async_trait;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
-use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 
 use crate::rules::discography::ReleaseKind;
 use crate::rules::search::Offer;
 use crate::rules::verify::Recording;
-
-/// An async answer from a provider that was chosen at run time.
-pub type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// What a provider said.
 ///
@@ -114,29 +111,26 @@ pub struct FoundAlbum {
 ///
 /// Every list is complete. When only a part could be read, the answer is an
 /// `AccessError`.
+#[async_trait]
 pub trait Discography: Provider {
     /// Whether its artist ids are MusicBrainz ids, which an [`ArtistRegistry`]
     /// can look up.
     fn uses_mbids(&self) -> bool {
         false
     }
-    fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>>;
+    async fn search_artists(&self, name: &str) -> Outcome<Vec<FoundArtist>>;
     /// Finds releases by title. Without an `artist`, the title can be any words
     /// that a person typed. What it finds can lack details, such as the date.
-    fn search_albums<'a>(
-        &'a self,
-        title: &'a str,
-        artist: Option<&'a str>,
-    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>>;
+    async fn search_albums(&self, title: &str, artist: Option<&str>) -> Outcome<Vec<FoundAlbum>>;
     /// Releases with this catalog number, from a provider that knows them.
-    fn find_catalog_number<'a>(&'a self, _number: &'a str) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
-        Box::pin(async { Outcome::Empty })
+    async fn find_catalog_number(&self, _number: &str) -> Outcome<Vec<FoundAlbum>> {
+        Outcome::Empty
     }
-    fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>>;
+    async fn artist(&self, artist_id: &str) -> Outcome<FoundArtist>;
     /// One release with all details.
-    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>>;
-    fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>>;
-    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>>;
+    async fn release(&self, release_id: &str) -> Outcome<FoundAlbum>;
+    async fn releases(&self, artist_id: &str) -> Outcome<Vec<Release>>;
+    async fn songs(&self, release_id: &str) -> Outcome<Vec<ReleaseSong>>;
     /// Where a person can look at the artist.
     fn artist_page(&self, artist_id: &str) -> String;
     /// The artist's id, if the address is of an artist at this provider.
@@ -144,8 +138,9 @@ pub trait Discography: Provider {
 }
 
 /// Knows an artist by MusicBrainz id, and where else to find them.
+#[async_trait]
 pub trait ArtistRegistry: Provider {
-    fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>>;
+    async fn look_up(&self, mbid: &str) -> Outcome<ArtistRecord>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -159,40 +154,41 @@ pub struct ArtistRecord {
 }
 
 /// Knows what a recording is called on each release that has it.
+#[async_trait]
 pub trait RecordingRegistry: Provider {
-    fn other_titles<'a>(&'a self, recording_mbid: &'a str) -> Answer<'a, Outcome<Vec<String>>>;
+    async fn other_titles(&self, recording_mbid: &str) -> Outcome<Vec<String>>;
 }
 
 /// Tells which recordings a sound can be.
+#[async_trait]
 pub trait SoundRegistry: Provider {
     /// Whether the keys work.
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    async fn check(&self) -> Result<(), ProviderError>;
     /// The recordings that match a Chromaprint fingerprint, each with its score.
-    fn identify<'a>(
-        &'a self,
-        fingerprint: &'a str,
-        seconds: u32,
-    ) -> Answer<'a, Outcome<Vec<Recording>>>;
+    async fn identify(&self, fingerprint: &str, seconds: u32) -> Outcome<Vec<Recording>>;
 }
 
 /// Has a short clip of many songs, to hear what they are.
+#[async_trait]
 pub trait Clips: Provider {
     /// The address of the clip. It can stop working after some minutes, so it
     /// must not be kept.
-    fn clip<'a>(&'a self, song: &'a ReleaseSong) -> Answer<'a, Outcome<String>>;
+    async fn clip(&self, song: &ReleaseSong) -> Outcome<String>;
 }
 
 /// Fetches the pictures that other providers point to.
+#[async_trait]
 pub trait Pictures: Provider {
-    fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>>;
+    async fn picture(&self, url: &str) -> Outcome<Vec<u8>>;
 }
 
 /// Finds torrents.
+#[async_trait]
 pub trait TorrentSearch: Provider {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
-    fn search<'a>(&'a self, text: &'a str) -> Answer<'a, Outcome<Vec<TorrentOffer>>>;
+    async fn check(&self) -> Result<(), ProviderError>;
+    async fn search(&self, text: &str) -> Outcome<Vec<TorrentOffer>>;
     /// Gets what a download starts with, from an offer's link.
-    fn fetch<'a>(&'a self, link: &'a str) -> Answer<'a, Outcome<TorrentSource>>;
+    async fn fetch(&self, link: &str) -> Outcome<TorrentSource>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,32 +216,29 @@ pub enum TorrentSource {
 ///
 /// The user has torrents of their own there. This app gives each of its own a
 /// label that no other has, and only a label can name the torrent to change.
+#[async_trait]
 pub trait TorrentClient: Provider {
     /// Answers the folder that it saves to, as this app sees it.
-    fn check(&self) -> Answer<'_, Result<PathBuf, ProviderError>>;
+    async fn check(&self) -> Result<PathBuf, ProviderError>;
     /// Whether it has this torrent, whoever added it.
-    fn knows<'a>(&'a self, hash: &'a str) -> Answer<'a, Result<bool, ProviderError>>;
+    async fn knows(&self, hash: &str) -> Result<bool, ProviderError>;
     /// Adds a torrent, which gets no files until it is started. They go into a
     /// folder of its own, named after the label. A `BadResponse` means that it
     /// did not take this one.
-    fn add<'a>(
-        &'a self,
-        source: &'a TorrentSource,
-        label: &'a str,
-    ) -> Answer<'a, Result<(), ProviderError>>;
-    fn find<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Torrent>>;
+    async fn add(&self, source: &TorrentSource, label: &str) -> Result<(), ProviderError>;
+    async fn find(&self, label: &str) -> Outcome<Torrent>;
     /// `Empty` as long as it does not know them.
-    fn files<'a>(&'a self, label: &'a str) -> Answer<'a, Outcome<Vec<TorrentFile>>>;
+    async fn files(&self, label: &str) -> Outcome<Vec<TorrentFile>>;
     /// Says for these files whether to download them.
-    fn choose<'a>(
-        &'a self,
-        label: &'a str,
-        files: &'a [usize],
+    async fn choose(
+        &self,
+        label: &str,
+        files: &[usize],
         is_wanted: bool,
-    ) -> Answer<'a, Result<(), ProviderError>>;
-    fn start<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>>;
+    ) -> Result<(), ProviderError>;
+    async fn start(&self, label: &str) -> Result<(), ProviderError>;
     /// Removes it with the files that it downloaded.
-    fn remove<'a>(&'a self, label: &'a str) -> Answer<'a, Result<(), ProviderError>>;
+    async fn remove(&self, label: &str) -> Result<(), ProviderError>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -299,9 +292,10 @@ impl<T> From<Result<Option<T>, ProviderError>> for Outcome<T> {
 }
 
 /// Tells who an artist is.
+#[async_trait]
 pub trait Biographer: Provider {
     /// `links` are the artist's pages elsewhere, from an [`ArtistRecord`].
-    fn about<'a>(&'a self, mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>>;
+    async fn about(&self, mbid: &str, links: &[String]) -> Outcome<Biography>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,9 +307,10 @@ pub struct Biography {
 }
 
 /// Knows the words of songs.
+#[async_trait]
 pub trait LyricsSource: Provider {
     /// Only lyrics that surely belong to the song.
-    fn lyrics<'a>(&'a self, song: &'a Singing) -> Answer<'a, Outcome<Lyrics>>;
+    async fn lyrics(&self, song: &Singing) -> Outcome<Lyrics>;
 }
 
 /// A song whose lyrics are wanted.
@@ -338,9 +333,10 @@ pub enum Lyrics {
 }
 
 /// Where the user's listening history is kept.
+#[async_trait]
 pub trait ListeningHistory: Provider {
     /// The most played artists of the period, most played first.
-    fn top_artists(&self, period: Period, limit: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>>;
+    async fn top_artists(&self, period: Period, limit: usize) -> Outcome<Vec<PlayedArtist>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,13 +354,10 @@ pub struct PlayedArtist {
 }
 
 /// Which artists sound like a given one.
+#[async_trait]
 pub trait SimilarArtists: Provider {
     /// Similar artists, most similar first.
-    fn similar_to<'a>(
-        &'a self,
-        artist: &'a ArtistRef,
-        limit: usize,
-    ) -> Answer<'a, Outcome<Vec<SimilarArtist>>>;
+    async fn similar_to(&self, artist: &ArtistRef, limit: usize) -> Outcome<Vec<SimilarArtist>>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,47 +378,37 @@ pub struct SimilarArtist {
 ///
 /// It is told about changes and is never asked before one: an import must
 /// succeed while it is switched off.
+#[async_trait]
 pub trait MediaServer: Provider {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    async fn check(&self) -> Result<(), ProviderError>;
     /// Files inside these library folders were added, replaced or removed.
-    fn folders_changed<'a>(
-        &'a self,
-        folders: &'a [LibraryPath],
-    ) -> Answer<'a, Result<(), ProviderError>>;
+    async fn folders_changed(&self, folders: &[LibraryPath]) -> Result<(), ProviderError>;
 }
 
 /// Finds files that other people share, and fetches one at a time.
 ///
 /// The user may use the same program by hand, so only searches and transfers
 /// whose id this app holds may be stopped or removed.
+#[async_trait]
 pub trait FileSharing: Provider {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    async fn check(&self) -> Result<(), ProviderError>;
     /// Searches and waits for the results. The caller chooses the id, a UUID,
     /// so that a search can still be removed after a restart.
-    fn search<'a>(&'a self, id: &'a str, text: &'a str) -> Answer<'a, Outcome<Vec<Offer>>>;
-    fn drop_search<'a>(&'a self, id: &'a str) -> Answer<'a, Result<(), ProviderError>>;
+    async fn search(&self, id: &str, text: &str) -> Outcome<Vec<Offer>>;
+    async fn drop_search(&self, id: &str) -> Result<(), ProviderError>;
     /// Asks for a file. Answers its transfer id, if the service tells it.
-    fn request<'a>(
-        &'a self,
-        user: &'a str,
-        path: &'a str,
+    async fn request(
+        &self,
+        user: &str,
+        path: &str,
         size: u64,
-    ) -> Answer<'a, Result<Option<String>, ProviderError>>;
+    ) -> Result<Option<String>, ProviderError>;
     /// The transfer of this file that is running, or that was asked for at
     /// or after the given time.
-    fn find_transfer<'a>(
-        &'a self,
-        user: &'a str,
-        path: &'a str,
-        since: i64,
-    ) -> Answer<'a, Outcome<Transfer>>;
-    fn transfer<'a>(&'a self, user: &'a str, id: &'a str) -> Answer<'a, Outcome<Transfer>>;
+    async fn find_transfer(&self, user: &str, path: &str, since: i64) -> Outcome<Transfer>;
+    async fn transfer(&self, user: &str, id: &str) -> Outcome<Transfer>;
     /// Stops it if it is running, and takes it off the service's list.
-    fn drop_transfer<'a>(
-        &'a self,
-        user: &'a str,
-        id: &'a str,
-    ) -> Answer<'a, Result<(), ProviderError>>;
+    async fn drop_transfer(&self, user: &str, id: &str) -> Result<(), ProviderError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -559,9 +542,10 @@ mod tests {
         }
     }
 
+    #[async_trait]
     impl ListeningHistory for FakeHistory {
-        fn top_artists(&self, _: Period, _: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>> {
-            Box::pin(async { self.0.clone() })
+        async fn top_artists(&self, _: Period, _: usize) -> Outcome<Vec<PlayedArtist>> {
+            self.0.clone()
         }
     }
 

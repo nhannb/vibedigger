@@ -1,12 +1,13 @@
 //! TheAudioDB: biographies.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
 use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, Biographer, Biography, Outcome, Provider};
+use crate::contracts::{Biographer, Biography, Outcome, Provider};
 
 /// "123" is the key that they publish for everybody.
 pub const URL: &str = "https://www.theaudiodb.com/api/v1/json/123";
@@ -59,19 +60,18 @@ impl Provider for AudioDb {
     }
 }
 
+#[async_trait]
 impl Biographer for AudioDb {
-    fn about<'a>(&'a self, mbid: &'a str, _links: &'a [String]) -> Answer<'a, Outcome<Biography>> {
-        Box::pin(async move {
-            let found = self.service.get("/artist-mb.php", &[("i", mbid)]).await;
-            let read = |found: Artists| {
-                let artist = found.artists?.into_iter().next()?;
-                let text = artist.biography.or(artist.old_biography)?.trim().to_owned();
-                (!text.is_empty()).then(|| Biography {
-                    text,
-                    url: format!("https://www.theaudiodb.com/artist/{}", artist.id),
-                })
-            };
-            found.map(|found| found.and_then(read)).into()
-        })
+    async fn about(&self, mbid: &str, _links: &[String]) -> Outcome<Biography> {
+        let found = self.service.get("/artist-mb.php", &[("i", mbid)]).await;
+        let read = |found: Artists| {
+            let artist = found.artists?.into_iter().next()?;
+            let text = artist.biography.or(artist.old_biography)?.trim().to_owned();
+            (!text.is_empty()).then(|| Biography {
+                text,
+                url: format!("https://www.theaudiodb.com/artist/{}", artist.id),
+            })
+        };
+        found.map(|found| found.and_then(read)).into()
     }
 }

@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -6,8 +7,7 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release,
-    ReleaseSong,
+    Discography, FoundAlbum, FoundArtist, Outcome, Provider, ProviderError, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 
@@ -176,72 +176,59 @@ impl Provider for Itunes {
     }
 }
 
+#[async_trait]
 impl Discography for Itunes {
-    fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
-        Box::pin(async move {
-            let query = [
-                ("term", name),
-                ("country", self.country.as_str()),
-                ("media", "music"),
-                ("entity", "musicArtist"),
-                ("limit", "10"),
-            ];
-            let list = self.service.get::<List>("/search", &query).await;
-            let read = |list: List| list.results.into_iter().filter_map(artist).collect();
-            Outcome::list(list.map(|list| list.map(read)))
-        })
+    async fn search_artists(&self, name: &str) -> Outcome<Vec<FoundArtist>> {
+        let query = [
+            ("term", name),
+            ("country", self.country.as_str()),
+            ("media", "music"),
+            ("entity", "musicArtist"),
+            ("limit", "10"),
+        ];
+        let list = self.service.get::<List>("/search", &query).await;
+        let read = |list: List| list.results.into_iter().filter_map(artist).collect();
+        Outcome::list(list.map(|list| list.map(read)))
     }
 
-    fn search_albums<'a>(
-        &'a self,
-        title: &'a str,
-        artist: Option<&'a str>,
-    ) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
-        Box::pin(async move {
-            let text = format!("{} {title}", artist.unwrap_or_default());
-            let query = [
-                ("term", text.trim()),
-                ("country", self.country.as_str()),
-                ("media", "music"),
-                ("entity", "album"),
-                ("limit", "20"),
-            ];
-            let list = self.service.get::<List>("/search", &query).await;
-            let read = |list: List| list.results.into_iter().filter_map(found_album).collect();
-            Outcome::list(list.map(|list| list.map(read)))
-        })
+    async fn search_albums(&self, title: &str, artist: Option<&str>) -> Outcome<Vec<FoundAlbum>> {
+        let text = format!("{} {title}", artist.unwrap_or_default());
+        let query = [
+            ("term", text.trim()),
+            ("country", self.country.as_str()),
+            ("media", "music"),
+            ("entity", "album"),
+            ("limit", "20"),
+        ];
+        let list = self.service.get::<List>("/search", &query).await;
+        let read = |list: List| list.results.into_iter().filter_map(found_album).collect();
+        Outcome::list(list.map(|list| list.map(read)))
     }
 
-    fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>> {
-        Box::pin(async move {
-            let found = self.look_up(release_id, "", found_album).await;
-            found
-                .map(|list| list.and_then(|mut list| list.pop()))
-                .into()
-        })
+    async fn release(&self, release_id: &str) -> Outcome<FoundAlbum> {
+        let found = self.look_up(release_id, "", found_album).await;
+        found
+            .map(|list| list.and_then(|mut list| list.pop()))
+            .into()
     }
 
-    fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>> {
-        Box::pin(async move {
-            let found = self.look_up(artist_id, "", artist).await;
-            found
-                .map(|list| list.and_then(|mut list| list.pop()))
-                .into()
-        })
+    async fn artist(&self, artist_id: &str) -> Outcome<FoundArtist> {
+        let found = self.look_up(artist_id, "", artist).await;
+        found
+            .map(|list| list.and_then(|mut list| list.pop()))
+            .into()
     }
 
-    fn releases<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<Vec<Release>>> {
-        Box::pin(async move { Outcome::list(self.look_up(artist_id, "album", release).await) })
+    async fn releases(&self, artist_id: &str) -> Outcome<Vec<Release>> {
+        Outcome::list(self.look_up(artist_id, "album", release).await)
     }
 
-    fn songs<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<Vec<ReleaseSong>>> {
-        Box::pin(async move {
-            let mut songs = self.look_up(release_id, "song", song).await;
-            if let Ok(Some(songs)) = &mut songs {
-                songs.sort_by_key(|song| (song.disc, song.number));
-            }
-            Outcome::list(songs)
-        })
+    async fn songs(&self, release_id: &str) -> Outcome<Vec<ReleaseSong>> {
+        let mut songs = self.look_up(release_id, "song", song).await;
+        if let Ok(Some(songs)) = &mut songs {
+            songs.sort_by_key(|song| (song.disc, song.number));
+        }
+        Outcome::list(songs)
     }
 
     fn artist_page(&self, artist_id: &str) -> String {

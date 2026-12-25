@@ -2,6 +2,7 @@
 //! to Wikidata that MusicBrainz keeps. In English, or else in a language that
 //! has an article.
 
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, Biographer, Biography, Outcome, Provider, ProviderError};
+use crate::contracts::{Biographer, Biography, Outcome, Provider, ProviderError};
 
 pub const URL: &str = "https://{language}.wikipedia.org/w/api.php";
 pub const WIKIDATA_URL: &str = "https://www.wikidata.org/w/api.php";
@@ -160,17 +161,16 @@ impl Provider for Wikipedia {
     }
 }
 
+#[async_trait]
 impl Biographer for Wikipedia {
-    fn about<'a>(&'a self, _mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>> {
-        Box::pin(async move {
-            let item = links.iter().find_map(|link| {
-                let (_, item) = link.split_once("://www.wikidata.org/wiki/")?;
-                item.starts_with('Q').then_some(item)
-            });
-            match item {
-                Some(item) => self.read(item).await.into(),
-                None => Outcome::Empty,
-            }
-        })
+    async fn about(&self, _mbid: &str, links: &[String]) -> Outcome<Biography> {
+        let item = links.iter().find_map(|link| {
+            let (_, item) = link.split_once("://www.wikidata.org/wiki/")?;
+            item.starts_with('Q').then_some(item)
+        });
+        match item {
+            Some(item) => self.read(item).await.into(),
+            None => Outcome::Empty,
+        }
     }
 }

@@ -1,12 +1,13 @@
 //! LRCLIB: lyrics that people wrote down, many with times.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
 use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble};
-use crate::contracts::{Answer, Lyrics, LyricsSource, Outcome, Provider, ProviderError, Singing};
+use crate::contracts::{Lyrics, LyricsSource, Outcome, Provider, ProviderError, Singing};
 use crate::rules::songs::{Same, Track, same_song, without_guests};
 
 pub const URL: &str = "https://lrclib.net";
@@ -122,8 +123,9 @@ impl Provider for Lrclib {
     }
 }
 
+#[async_trait]
 impl LyricsSource for Lrclib {
-    fn lyrics<'a>(&'a self, song: &'a Singing) -> Answer<'a, Outcome<Lyrics>> {
-        Box::pin(async move { self.find(song).await.into() })
+    async fn lyrics(&self, song: &Singing) -> Outcome<Lyrics> {
+        self.find(song).await.into()
     }
 }

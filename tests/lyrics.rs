@@ -3,14 +3,13 @@
 
 mod common;
 
+use async_trait::async_trait;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use common::{no_providers, noise};
-use vibedigger::contracts::{
-    Answer, Lyrics, LyricsSource, Outcome, Provider, ProviderError, Singing,
-};
+use vibedigger::contracts::{Lyrics, LyricsSource, Outcome, Provider, ProviderError, Singing};
 use vibedigger::db::Db;
 use vibedigger::jobs::{LyricsJob, NoticeJob};
 use vibedigger::library::lyrics;
@@ -35,13 +34,13 @@ impl Provider for Singer {
     }
 }
 
+#[async_trait]
 impl LyricsSource for Singer {
-    fn lyrics<'a>(&'a self, song: &'a Singing) -> Answer<'a, Outcome<Lyrics>> {
+    async fn lyrics(&self, song: &Singing) -> Outcome<Lyrics> {
         self.asked.lock().unwrap().push(song.clone());
         let knows = self.knows.lock().unwrap();
         let answer = knows.iter().find(|(title, _)| *title == song.title);
-        let answer = answer.map_or(Outcome::Empty, |(_, answer)| answer.clone());
-        Box::pin(async move { answer })
+        answer.map_or(Outcome::Empty, |(_, answer)| answer.clone())
     }
 }
 

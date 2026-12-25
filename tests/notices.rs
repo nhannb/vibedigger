@@ -1,10 +1,11 @@
 //! Telling the media server what changed.
 #![allow(clippy::unwrap_used)]
 
+use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vibedigger::contracts::{Answer, LibraryPath, MediaServer, Provider, ProviderError};
+use vibedigger::contracts::{LibraryPath, MediaServer, Provider, ProviderError};
 use vibedigger::db::Db;
 use vibedigger::jobs::NoticeJob;
 use vibedigger::library::moves::note_change;
@@ -25,23 +26,19 @@ impl Provider for Player {
     }
 }
 
+#[async_trait]
 impl MediaServer for Player {
-    fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
-        Box::pin(async { Ok(()) })
+    async fn check(&self) -> Result<(), ProviderError> {
+        Ok(())
     }
 
-    fn folders_changed<'a>(
-        &'a self,
-        folders: &'a [LibraryPath],
-    ) -> Answer<'a, Result<(), ProviderError>> {
-        Box::pin(async move {
-            if self.is_off.load(Ordering::Relaxed) {
-                return Err(ProviderError::Unreachable("switched off".into()));
-            }
-            let mut heard = self.heard.lock().unwrap();
-            heard.extend(folders.iter().map(ToString::to_string));
-            Ok(())
-        })
+    async fn folders_changed(&self, folders: &[LibraryPath]) -> Result<(), ProviderError> {
+        if self.is_off.load(Ordering::Relaxed) {
+            return Err(ProviderError::Unreachable("switched off".into()));
+        }
+        let mut heard = self.heard.lock().unwrap();
+        heard.extend(folders.iter().map(ToString::to_string));
+        Ok(())
     }
 }
 

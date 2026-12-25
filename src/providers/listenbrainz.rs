@@ -1,5 +1,6 @@
 //! ListenBrainz: what a user plays, and artists that the same people play.
 
+use async_trait::async_trait;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -7,7 +8,7 @@ use serde::Deserialize;
 
 use super::http::{Manners, Service, Trouble, path_part};
 use crate::contracts::{
-    Answer, ArtistRef, ListeningHistory, Outcome, Period, PlayedArtist, Provider, ProviderError,
+    ArtistRef, ListeningHistory, Outcome, Period, PlayedArtist, Provider, ProviderError,
     SimilarArtist, SimilarArtists,
 };
 
@@ -54,32 +55,27 @@ impl Provider for ListenBrainz {
     }
 }
 
+#[async_trait]
 impl SimilarArtists for ListenBrainz {
-    fn similar_to<'a>(
-        &'a self,
-        artist: &'a ArtistRef,
-        limit: usize,
-    ) -> Answer<'a, Outcome<Vec<SimilarArtist>>> {
-        Box::pin(async move {
-            let Some(mbid) = artist.mbid.as_deref() else {
-                return Outcome::Empty;
-            };
-            let query = [("artist_mbids", mbid), ("algorithm", ALGORITHM)];
-            let rows = self.labs.get("/similar-artists/json", &query).await;
-            let read = |mut rows: Vec<Row>| {
-                rows.retain(|row| row.score > 0.0 && row.artist_mbid.as_deref() != Some(mbid));
-                rows.sort_by(|a, b| b.score.total_cmp(&a.score));
-                rows.truncate(limit);
-                let top = rows.first().map_or(1.0, |row| row.score);
-                let artists = rows.into_iter().map(|row| SimilarArtist {
-                    name: row.name,
-                    mbid: row.artist_mbid,
-                    score: row.score / top,
-                });
-                artists.collect()
-            };
-            Outcome::list(rows.map(|rows| rows.map(read)))
-        })
+    async fn similar_to(&self, artist: &ArtistRef, limit: usize) -> Outcome<Vec<SimilarArtist>> {
+        let Some(mbid) = artist.mbid.as_deref() else {
+            return Outcome::Empty;
+        };
+        let query = [("artist_mbids", mbid), ("algorithm", ALGORITHM)];
+        let rows = self.labs.get("/similar-artists/json", &query).await;
+        let read = |mut rows: Vec<Row>| {
+            rows.retain(|row| row.score > 0.0 && row.artist_mbid.as_deref() != Some(mbid));
+            rows.sort_by(|a, b| b.score.total_cmp(&a.score));
+            rows.truncate(limit);
+            let top = rows.first().map_or(1.0, |row| row.score);
+            let artists = rows.into_iter().map(|row| SimilarArtist {
+                name: row.name,
+                mbid: row.artist_mbid,
+                score: row.score / top,
+            });
+            artists.collect()
+        };
+        Outcome::list(rows.map(|rows| rows.map(read)))
     }
 }
 
@@ -132,40 +128,39 @@ impl Provider for Plays {
     }
 }
 
+#[async_trait]
 impl ListeningHistory for Plays {
-    fn top_artists(&self, period: Period, limit: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>> {
-        Box::pin(async move {
-            let range = match period {
-                Period::Month => "month",
-                Period::Year => "year",
-                Period::AllTime => "all_time",
-            };
-            let path = format!("/1/stats/user/{}/artists", path_part(&self.user));
-            let count = limit.min(100).to_string();
-            let query = [("range", range), ("count", count.as_str())];
-            // Nothing at all while they have not counted this user's plays.
-            let answer: Result<Option<Option<Counted>>, _> = self.api.get(&path, &query).await;
-            let counted = match answer {
-                Ok(Some(counted)) => counted,
-                Ok(None) => {
-                    let text = format!("there is no user named {}", self.user);
-                    return Outcome::AccessError(ProviderError::BadResponse(text));
+    async fn top_artists(&self, period: Period, limit: usize) -> Outcome<Vec<PlayedArtist>> {
+        let range = match period {
+            Period::Month => "month",
+            Period::Year => "year",
+            Period::AllTime => "all_time",
+        };
+        let path = format!("/1/stats/user/{}/artists", path_part(&self.user));
+        let count = limit.min(100).to_string();
+        let query = [("range", range), ("count", count.as_str())];
+        // Nothing at all while they have not counted this user's plays.
+        let answer: Result<Option<Option<Counted>>, _> = self.api.get(&path, &query).await;
+        let counted = match answer {
+            Ok(Some(counted)) => counted,
+            Ok(None) => {
+                let text = format!("there is no user named {}", self.user);
+                return Outcome::AccessError(ProviderError::BadResponse(text));
+            }
+            Err(error) => return Outcome::AccessError(error),
+        };
+        let artists = counted.map(|counted| {
+            let artists = counted.payload.artists.into_iter().map(|one| {
+                let only = one.artist_mbids.filter(|ids| ids.len() == 1);
+                let only = only.and_then(|mut ids| ids.pop());
+                PlayedArtist {
+                    name: one.artist_name,
+                    mbid: one.artist_mbid.or(only),
+                    plays: one.listen_count,
                 }
-                Err(error) => return Outcome::AccessError(error),
-            };
-            let artists = counted.map(|counted| {
-                let artists = counted.payload.artists.into_iter().map(|one| {
-                    let only = one.artist_mbids.filter(|ids| ids.len() == 1);
-                    let only = only.and_then(|mut ids| ids.pop());
-                    PlayedArtist {
-                        name: one.artist_name,
-                        mbid: one.artist_mbid.or(only),
-                        plays: one.listen_count,
-                    }
-                });
-                artists.collect()
             });
-            Outcome::list(Ok(artists))
-        })
+            artists.collect()
+        });
+        Outcome::list(Ok(artists))
     }
 }

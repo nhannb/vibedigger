@@ -3,13 +3,14 @@
 
 mod common;
 
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{Shelf, no_providers};
 use vibedigger::contracts::{
-    Answer, ArtistRef, ListeningHistory, Outcome, Period, PlayedArtist, Provider, ProviderError,
+    ArtistRef, ListeningHistory, Outcome, Period, PlayedArtist, Provider, ProviderError,
     SimilarArtist, SimilarArtists,
 };
 use vibedigger::db::Db;
@@ -44,12 +45,9 @@ impl Provider for Likeness {
     }
 }
 
+#[async_trait]
 impl SimilarArtists for Likeness {
-    fn similar_to<'a>(
-        &'a self,
-        artist: &'a ArtistRef,
-        _limit: usize,
-    ) -> Answer<'a, Outcome<Vec<SimilarArtist>>> {
+    async fn similar_to(&self, artist: &ArtistRef, _limit: usize) -> Outcome<Vec<SimilarArtist>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         let rows = self.rows.get(artist.mbid.as_deref().unwrap());
         let rows = rows
@@ -61,7 +59,7 @@ impl SimilarArtists for Likeness {
                 score,
             });
         let rows = rows.collect();
-        Box::pin(async move { Outcome::list(Ok(Some(rows))) })
+        Outcome::list(Ok(Some(rows)))
     }
 }
 
@@ -77,10 +75,10 @@ impl Provider for Diary {
     }
 }
 
+#[async_trait]
 impl ListeningHistory for Diary {
-    fn top_artists(&self, _: Period, _: usize) -> Answer<'_, Outcome<Vec<PlayedArtist>>> {
-        let answer = self.0.lock().unwrap().clone();
-        Box::pin(async move { answer })
+    async fn top_artists(&self, _: Period, _: usize) -> Outcome<Vec<PlayedArtist>> {
+        self.0.lock().unwrap().clone()
     }
 }
 
