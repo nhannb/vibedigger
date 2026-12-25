@@ -76,13 +76,24 @@ fn is_wanted(format: &str, targets: &[Target]) -> bool {
         })
 }
 
-/// The torrents that hold the album, the best first.
-pub fn choose(
+/// A torrent, with what its title says.
+#[derive(Debug, Clone)]
+pub struct JudgedTorrent {
+    pub offer: TorrentOffer,
+    /// The format that the title states.
+    pub quality: Option<String>,
+    /// Why it is not taken without the user's word.
+    pub refusal: Option<String>,
+}
+
+/// Every torrent that was found: first those that hold the album, the best
+/// first, and then the others with the reason.
+pub fn judge(
     artist: &str,
     album: &str,
     offers: Vec<TorrentOffer>,
     targets: &[Target],
-) -> Vec<TorrentOffer> {
+) -> Vec<JudgedTorrent> {
     let artist_key = key(&main_artist(artist));
     let album_key = key(bare(album));
     let wish = Wish {
@@ -92,7 +103,7 @@ pub fn choose(
         seconds: None,
         existing: None,
     };
-    let mut fitting: Vec<(usize, TorrentOffer)> = Vec::new();
+    let mut judged: Vec<(usize, JudgedTorrent)> = Vec::new();
     for offer in offers {
         let title = key(&offer.title);
         // An album can be named after its artist, and must then be named twice.
@@ -102,26 +113,57 @@ pub fn choose(
                 &rest.split_whitespace().collect::<Vec<_>>().join(" "),
                 &album_key,
             ) || artist_key == album_key);
-        if !is_it
-            || offer.seeders == Some(0)
-            || !(SMALLEST..=LARGEST).contains(&offer.size)
-            || other_version(&wish, &offer.title, &[]).is_some()
-        {
-            continue;
-        }
         let quality = stated_quality(&offer.title);
-        if quality
+        let refusal = if !is_it {
+            Some("The title does not name this artist and album")
+        } else if offer.seeders == Some(0) {
+            Some("Nobody shares it")
+        } else if offer.size < SMALLEST {
+            Some("Too small to be an album")
+        } else if offer.size > LARGEST {
+            Some("Too large to be one album")
+        } else if other_version(&wish, &offer.title, &[]).is_some() {
+            Some("The title says that it is another version")
+        } else if quality
             .as_ref()
             .is_some_and(|q| !is_wanted(&q.format, targets))
         {
-            continue;
-        }
+            Some("Its format is not on your list")
+        } else {
+            None
+        };
         // One that does not say comes after those that do.
-        let place = quality.map_or(targets.len() + 1, |quality| quality.rank(targets));
-        fitting.push((place, offer));
+        let place = quality
+            .as_ref()
+            .map_or(targets.len() + 1, |quality| quality.rank(targets));
+        judged.push((
+            place,
+            JudgedTorrent {
+                offer,
+                quality: quality.map(|quality| quality.format.to_uppercase()),
+                refusal: refusal.map(str::to_owned),
+            },
+        ));
     }
-    fitting.sort_by_key(|(place, offer)| (*place, std::cmp::Reverse(offer.seeders)));
-    fitting.into_iter().map(|(_, offer)| offer).collect()
+    judged.sort_by_key(|(place, one)| {
+        let seeders = std::cmp::Reverse(one.offer.seeders);
+        (one.refusal.is_some(), *place, seeders)
+    });
+    judged.into_iter().map(|(_, one)| one).collect()
+}
+
+/// The torrents that hold the album, the best first.
+pub fn choose(
+    artist: &str,
+    album: &str,
+    offers: Vec<TorrentOffer>,
+    targets: &[Target],
+) -> Vec<TorrentOffer> {
+    judge(artist, album, offers, targets)
+        .into_iter()
+        .filter(|one| one.refusal.is_none())
+        .map(|one| one.offer)
+        .collect()
 }
 
 /// The file that is the song, if one is. Its path starts with the torrent's

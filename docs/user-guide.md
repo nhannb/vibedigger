@@ -199,6 +199,19 @@ If Soulseek has no acceptable file, vibedigger can search for a torrent of the a
 `[prowlarr]` (search) and `[qbittorrent]` (download). If you do not use slskd, torrents are the only
 source.
 
+### Pick a torrent yourself
+
+On an album page with missing songs, select **Find torrents**. vibedigger lists each torrent that the
+search finds, with its format, size, and number of seeders. Select **Get** to use one for the missing
+songs. Torrents that the automatic choice leaves out are listed with the reason, and you can still get
+them.
+
+The same file checks apply. A file with a quality that is not on your list is not imported. If the
+torrent does not work, or does not have a song, that download fails. vibedigger does not choose another
+torrent in its place. It looks for the song again later, in the usual way.
+
+### Automatic choice
+
 - vibedigger selects the best quality on your list, then the most seeders. It downloads only the files
   for the songs that you want, unless you turn on downloading every file in **Settings**. Only the wanted
   songs are added to your library.
