@@ -17,6 +17,7 @@ use vibedigger::jobs::{DownloadJob, NoticeJob, Patience};
 use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::{catalogue, tags};
 use vibedigger::preferences::Preferences;
+use vibedigger::providers::Live;
 
 /// Air's album in two editions, and a single that shares its song.
 const LIBRARY: &str = "
@@ -145,7 +146,7 @@ fn start(
     ears: &Arc<Ears>,
 ) -> (Arc<DownloadJob>, tokio::task::JoinHandle<()>) {
     let mut providers = no_providers();
-    providers.sharing = Some(peers.clone());
+    providers.sharing = Live::new(peers.clone());
     providers.sounds = Some(ears.clone());
     let quick = Duration::from_millis(10);
     let patience = Patience {

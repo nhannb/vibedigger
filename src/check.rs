@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::config::Config;
+use crate::connections::Connections;
 use crate::contracts::{ArtistRef, Outcome, Period, ProviderError, Singing};
 use crate::db::Db;
 use crate::library::measure;
@@ -94,6 +95,10 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
         Err(error) => return vec![bad(format!("metadata providers: {error}"))],
     };
     let mut findings = Vec::new();
+    match connect(config, &providers).await {
+        Ok(problems) => findings.extend(problems.into_iter().map(warning)),
+        Err(error) => findings.push(bad(format!("download services: {error}"))),
+    }
     for provider in &providers.discographies {
         let name = provider.name();
         findings.push(match provider.search_artists("Radiohead").await {
@@ -149,6 +154,16 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
     findings
 }
 
+/// Sets up the download services, with what the settings page saved. Answers
+/// why one of them is off.
+async fn connect(config: &Config, providers: &Providers) -> anyhow::Result<Vec<String>> {
+    let db = Db::open(&config.database_file())?;
+    let connections = Connections::new(config, db, providers);
+    connections.start().await?;
+    let services = connections.view().await?.services;
+    Ok(services.into_iter().filter_map(|s| s.problem).collect())
+}
+
 /// The services that the user sets up. One that is not set up is no fault.
 async fn own_services(providers: &Providers) -> Vec<Finding> {
     let say = |name: &str, answer: Result<(), ProviderError>| match answer {
@@ -157,9 +172,9 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
     };
     let without = |section: &str, loss: &str| warning(format!("[{section}] is not set, so {loss}"));
     let mut findings = vec![
-        match &providers.sharing {
+        match providers.sharing.get() {
             Some(service) => say(service.name(), service.check().await),
-            None => match &providers.torrents {
+            None => match providers.torrents.get() {
                 Some(_) => without("slskd", "songs come from torrents only"),
                 None => without("slskd", "nothing can be downloaded"),
             },
@@ -187,7 +202,7 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
         },
     ];
     // Nobody needs them, so it is silent without.
-    if let Some(torrents) = &providers.torrents {
+    if let Some(torrents) = providers.torrents.get() {
         let (search, client) = (&torrents.search, &torrents.client);
         findings.push(say(search.name(), search.check().await));
         findings.push(match client.check().await {

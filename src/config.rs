@@ -90,23 +90,30 @@ pub struct Library {
     pub import_dir: PathBuf,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Slskd {
+    /// Either can be left for the settings page to fill in.
+    #[serde(default)]
     pub url: String,
+    #[serde(default)]
     pub api_key: Secret,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prowlarr {
+    /// Either can be left for the settings page to fill in.
+    #[serde(default)]
     pub url: String,
+    #[serde(default)]
     pub api_key: Secret,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QBittorrent {
+    #[serde(default)]
     pub url: String,
     /// Both can be left out if it lets this app in without them.
     pub username: Option<String>,
@@ -194,7 +201,7 @@ pub struct Acoustid {
 }
 
 /// A key or token. Printing it shows that it is set, not what it is.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 pub struct Secret(String);
 
@@ -394,7 +401,7 @@ mod tests {
         assert!(read("", &env).is_err());
         assert!(read("[media_server]\nprovider = 'winamp'", &[]).is_err());
 
-        let error = read("[slskd]\napi_key = 'hunter2'", &[]).unwrap_err();
+        let error = read("[slskd]\nkey = 'hunter2'", &[]).unwrap_err();
         assert!(!format!("{error:?}").contains("hunter2"));
         let config = read("[slskd]\nurl = 'u'\napi_key = 'hunter2'", &[]).unwrap();
         assert!(!format!("{config:?}").contains("hunter2"));

@@ -21,7 +21,7 @@ use vibedigger::library::catalogue;
 use vibedigger::library::moves::Folders;
 use vibedigger::library::sheet::{Cover, Sheet, write_tags};
 use vibedigger::preferences::Preferences;
-use vibedigger::providers::Torrents;
+use vibedigger::providers::{Live, Torrents};
 
 const LIBRARY: &str = "
     INSERT INTO artist (id, name, name_key) VALUES (1, 'Air', 'air');
@@ -391,9 +391,9 @@ fn start(
 ) -> (Arc<DownloadJob>, tokio::task::JoinHandle<()>) {
     let mut providers = no_providers();
     if let Some(peers) = peers {
-        providers.sharing = Some(peers.clone());
+        providers.sharing = Live::new(peers.clone());
     }
-    providers.torrents = Some(Torrents {
+    providers.torrents = Live::new(Torrents {
         search: swarm.clone(),
         client: swarm.clone(),
     });

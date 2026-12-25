@@ -12,6 +12,7 @@ use rust_embed::RustEmbed;
 use serde::Serialize;
 
 use crate::config::Secret;
+use crate::connections::Connections;
 use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
 use crate::jobs::{
@@ -21,6 +22,7 @@ use crate::{APP_NAME, APP_VERSION};
 
 mod album;
 mod artist;
+mod connections;
 mod discovery;
 mod downloads;
 mod imports;
@@ -45,6 +47,7 @@ pub struct App {
     pub downloads: Arc<DownloadJob>,
     pub imports: Arc<ImportJob>,
     pub tidy: Arc<TidyJob>,
+    pub connections: Arc<Connections>,
     /// Without one, everybody may use the app.
     pub password: Option<Secret>,
 }
@@ -103,6 +106,9 @@ pub fn router(app: App) -> Router {
         .route("/api/recycled/{id}/restore", post(downloads::restore))
         .route("/api/preferences", get(preferences::read))
         .route("/api/preferences", put(preferences::save))
+        .route("/api/connections", get(connections::read))
+        .route("/api/connections/{service}", put(connections::save))
+        .route("/api/connections/{service}", delete(connections::reset))
         .route("/api/discovery", get(discovery::page))
         .route("/api/discovery/refresh", post(discovery::refresh))
         .route("/api/tidy", get(tidy::plans))

@@ -98,7 +98,7 @@ pub struct DownloadJob {
     /// Decoding takes memory and the whole processor, so one at a time.
     checking: AsyncMutex<()>,
     wake: Arc<Notify>,
-    torrents: Option<Arc<TorrentJob>>,
+    torrents: Arc<TorrentJob>,
 }
 
 /// Why the user cannot have this.
@@ -344,10 +344,13 @@ impl DownloadJob {
         patience: Patience,
     ) -> Arc<Self> {
         let wake = Arc::new(Notify::new());
-        let torrents = providers.torrents.clone().map(|torrents| {
-            let (db, folders, wake) = (db.clone(), folders.clone(), Arc::clone(&wake));
-            TorrentJob::new(db, folders, torrents, patience.torrents, wake)
-        });
+        let torrents = TorrentJob::new(
+            db.clone(),
+            folders.clone(),
+            providers.torrents.clone(),
+            patience.torrents,
+            Arc::clone(&wake),
+        );
         Arc::new(Self {
             torrents,
             wake,
@@ -378,7 +381,7 @@ impl DownloadJob {
     }
 
     fn can_fetch(&self) -> bool {
-        self.providers.sharing.is_some() || self.torrents.is_some()
+        self.providers.sharing.get().is_some() || self.providers.torrents.get().is_some()
     }
 
     fn require_a_source(&self) -> Result<(), Refused> {
@@ -387,9 +390,16 @@ impl DownloadJob {
         self.can_fetch().then_some(()).ok_or_else(refused)
     }
 
-    fn sharing(&self) -> Result<&dyn FileSharing, Refused> {
+    /// Looks again at what was waiting, after a service was set up or changed.
+    pub async fn connections_changed(&self) -> Result<(), DbError> {
+        self.torrents.forget_searches().await;
+        self.wake.notify_one();
+        self.take_wanted().await
+    }
+
+    fn sharing(&self) -> Result<Arc<dyn FileSharing>, Refused> {
         let text = "Picking a file needs slskd. Add its address and API key to the settings";
-        let sharing = self.providers.sharing.as_deref();
+        let sharing = self.providers.sharing.get();
         sharing.ok_or_else(|| Refused::Because(text.into()))
     }
 
@@ -571,9 +581,7 @@ impl DownloadJob {
         }
         // They stop together with this.
         let mut workers = JoinSet::new();
-        if let Some(torrents) = &self.torrents {
-            workers.spawn(Arc::clone(torrents).run());
-        }
+        workers.spawn(Arc::clone(&self.torrents).run());
         loop {
             if let Err(error) = self.start_waiting(&mut workers).await {
                 tracing::error!(%error, "could not start the waiting downloads");
@@ -634,7 +642,7 @@ impl DownloadJob {
     /// Starts downloads for songs whose files are not good enough.
     pub async fn take_upgrades(&self) -> Result<(), DbError> {
         // Without a fingerprint nothing could be replaced.
-        if self.providers.sharing.is_none() || self.providers.sounds.is_none() {
+        if self.providers.sharing.get().is_none() || self.providers.sounds.is_none() {
             return Ok(());
         }
         self.db
@@ -794,8 +802,8 @@ impl DownloadJob {
         }
     }
 
-    fn require_sharing(&self) -> Result<&dyn FileSharing, Stop> {
-        let sharing = self.providers.sharing.as_deref();
+    fn require_sharing(&self) -> Result<Arc<dyn FileSharing>, Stop> {
+        let sharing = self.providers.sharing.get();
         sharing.ok_or_else(|| Stop::Give("Downloads are not set up".into()))
     }
 
@@ -889,7 +897,7 @@ impl DownloadJob {
     }
 
     async fn find_candidates(&self, row: &Row) -> Result<(), Stop> {
-        if self.providers.sharing.is_none() && self.turn_to_torrents(row).await? {
+        if self.providers.sharing.get().is_none() && self.turn_to_torrents(row).await? {
             return Ok(());
         }
         let sharing = self.require_sharing()?;
@@ -985,7 +993,7 @@ impl DownloadJob {
         // Upgrades would fetch whole albums that the user has, and a picked
         // file is never replaced by another.
         let is_missing = row.reason == "missing" && !row.is_picked && !row.uses_torrents;
-        if self.torrents.is_none() || !is_missing {
+        if self.providers.torrents.get().is_none() || !is_missing {
             return Ok(false);
         }
         self.clean_up(row.id).await?;
@@ -1006,11 +1014,11 @@ impl DownloadJob {
     }
 
     async fn find_torrent(&self, row: &Row) -> Result<(), Stop> {
-        let (Some(torrents), Some(track)) = (&self.torrents, row.track) else {
+        let Some(track) = row.track else {
             return Err(Stop::Give("The song cannot be looked for".into()));
         };
         loop {
-            match torrents.attach(row.id, track).await? {
+            match self.torrents.attach(row.id, track).await? {
                 Attached::Yes => return Ok(()),
                 Attached::No(reason) => return Err(Stop::Give(reason)),
                 Attached::Outage(name, error) => self.sit_out(row.id, name, &error).await?,
@@ -1027,8 +1035,8 @@ impl DownloadJob {
         let held = self.held_path(row, &offer.path)?;
         // A crash can come between putting it there and saving so.
         if !self.has_size(&held, offer.size) {
-            let transfer = self.start_transfer(row, sharing).await?;
-            self.watch_transfer(row, sharing, &transfer).await?;
+            let transfer = self.start_transfer(row, &*sharing).await?;
+            self.watch_transfer(row, &*sharing, &transfer).await?;
             self.hold(&offer.path, offer.size, &held).await?;
             let _ = sharing.drop_transfer(&offer.user, &transfer).await;
         }
@@ -1706,7 +1714,7 @@ impl DownloadJob {
     }
 
     async fn drop_transfer(&self, row: &Row) {
-        let sharing = self.providers.sharing.as_deref();
+        let sharing = self.providers.sharing.get();
         let candidate = row.candidate();
         let (Some(sharing), Some(one)) = (sharing, candidate) else {
             return;
@@ -1735,7 +1743,7 @@ impl DownloadJob {
         let Some(row) = self.db.read(move |c| load(c, id)).await? else {
             return Ok(());
         };
-        if let (Some(search), Some(sharing)) = (&row.search, self.providers.sharing.as_deref()) {
+        if let (Some(search), Some(sharing)) = (&row.search, self.providers.sharing.get()) {
             let _ = sharing.drop_search(search).await;
         }
         self.drop_transfer(&row).await;
