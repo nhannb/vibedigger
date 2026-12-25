@@ -22,6 +22,7 @@ mod imports;
 mod lyrics;
 mod notices;
 mod tidy;
+mod torrents;
 
 pub use backup::back_up_daily;
 pub use discography::DiscographyJob;
@@ -31,6 +32,7 @@ pub use imports::{ImportJob, Tick};
 pub use lyrics::LyricsJob;
 pub use notices::NoticeJob;
 pub use tidy::TidyJob;
+pub use torrents::{TorrentJob, TorrentPatience};
 
 const SCAN: &str = "scan";
 const SCAN_EVERY: Duration = Duration::from_secs(60 * 60);

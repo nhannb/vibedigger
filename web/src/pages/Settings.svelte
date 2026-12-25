@@ -142,6 +142,19 @@
       that you have, open “Tidy up”.
     </p>
 
+    <h2>Torrents</h2>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.links} />
+        Link files into the library instead of copying them
+      </label>
+    </p>
+    <p class="quiet">
+      A linked file takes no extra space while its torrent is shared. A file that needs other tags
+      or a cover is copied first, so the torrent’s own file never changes. So is every file if the
+      library is on another disk.
+    </p>
+
     <h2>Without asking</h2>
     <p class="quiet">
       These run on their own after each scan. While they are off, “Tidy up” shows what they would

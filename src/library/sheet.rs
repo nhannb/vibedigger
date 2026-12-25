@@ -109,7 +109,33 @@ impl Sheet {
         pairs.retain(|(_, is, should)| !should.is_empty() && is != should);
         pairs
     }
+
+    /// Whether the file can stay as it is: its visible tags are right, it has a
+    /// cover if there is one, and no ids of another release.
+    pub fn is_in(&self, path: &Path, has_cover: bool) -> bool {
+        let Ok((_, tags)) = super::tags::read(path) else {
+            return false;
+        };
+        let file = catch_unwind(|| lofty::read_from_path(path));
+        let Ok(Ok(file)) = file else {
+            return false;
+        };
+        let Some(tag) = file.primary_tag() else {
+            return false;
+        };
+        let is_foreign = OTHER_RELEASE
+            .iter()
+            .any(|key| tag.get_string(*key).is_some());
+        self.differences(&tags).is_empty() && !is_foreign && (tag.picture_count() > 0 || !has_cover)
+    }
 }
+
+/// Ids of whoever shared a file point to another release.
+const OTHER_RELEASE: [ItemKey; 3] = [
+    ItemKey::MusicBrainzReleaseId,
+    ItemKey::MusicBrainzReleaseGroupId,
+    ItemKey::MusicBrainzTrackId,
+];
 
 /// A picture as it came from a provider.
 #[derive(Debug, Clone)]
@@ -226,12 +252,7 @@ fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>) {
             tag.insert_text(key, value.to_owned());
         }
     }
-    // Ids of whoever shared the file point to another release.
-    for key in [
-        ItemKey::MusicBrainzReleaseId,
-        ItemKey::MusicBrainzReleaseGroupId,
-        ItemKey::MusicBrainzTrackId,
-    ] {
+    for key in OTHER_RELEASE {
         tag.remove_key(key);
     }
     if tag.picture_count() == 0

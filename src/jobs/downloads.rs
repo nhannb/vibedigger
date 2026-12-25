@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 
 use super::notices::NoticeJob;
+use super::torrents::{Attached, TorrentJob, TorrentPatience};
 use crate::contracts::{FileSharing, LibraryPath, Outcome, ProviderError, Transfer, TransferState};
 use crate::db::{Db, DbError};
 use crate::library::incoming::{self, Original};
@@ -67,6 +69,7 @@ pub struct Patience {
     pub stalled: Duration,
     /// Until a service that does not answer is asked again.
     pub outage: Duration,
+    pub torrents: TorrentPatience,
 }
 
 impl Default for Patience {
@@ -77,6 +80,7 @@ impl Default for Patience {
             picked: Duration::from_secs(12 * 60 * 60),
             stalled: Duration::from_secs(3 * 60),
             outage: Duration::from_secs(30),
+            torrents: TorrentPatience::default(),
         }
     }
 }
@@ -93,7 +97,8 @@ pub struct DownloadJob {
     active: Mutex<HashSet<i64>>,
     /// Decoding takes memory and the whole processor, so one at a time.
     checking: AsyncMutex<()>,
-    wake: Notify,
+    wake: Arc<Notify>,
+    torrents: Option<Arc<TorrentJob>>,
 }
 
 /// Why the user cannot have this.
@@ -161,12 +166,14 @@ struct Row {
     held: Option<String>,
     existing: Option<i64>,
     original: Option<Original>,
+    uses_torrents: bool,
 }
 
 fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
     c.prepare_cached(
         "SELECT id, track_id, reason, state, is_picked, search_id, candidates, place, asked_at,
-                transfer_id, held_path, existing_file_id, import_path, import_size, import_mtime_ns
+                transfer_id, held_path, existing_file_id, import_path, import_size, import_mtime_ns,
+                uses_torrents
          FROM download WHERE id = ?1",
     )?
     .query_row([id], |row| {
@@ -181,6 +188,7 @@ fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
         };
         Ok(Row {
             original,
+            uses_torrents: row.get(15)?,
             id: row.get(0)?,
             track: row.get(1)?,
             reason: row.get(2)?,
@@ -204,6 +212,33 @@ impl Row {
     fn candidate(&self) -> Option<&Judged> {
         self.candidates.get(self.place)
     }
+}
+
+/// What to look for. `existing` is the file that is to be replaced.
+pub fn wish(
+    c: &Connection,
+    id: i64,
+    track: i64,
+    existing: Option<i64>,
+) -> rusqlite::Result<Option<Wish>> {
+    let preferences = Preferences::load(c)?;
+    let Some(sheet) = Sheet::of_track(c, track)? else {
+        return Ok(None);
+    };
+    let seconds = c.query_row(
+        "SELECT coalesce(track.duration_ms, file.duration_ms) FROM track
+                 LEFT JOIN file ON file.id = ?2 WHERE track.id = ?1",
+        params![track, existing],
+        |row| row.get::<_, Option<i64>>(0),
+    )?;
+    let existing = best_file(c, track, &preferences)?.map(|(_, quality)| quality);
+    Ok(Some(Wish {
+        title: sheet.title,
+        artist: sheet.artist,
+        album: sheet.album,
+        seconds: seconds.and_then(|ms| u32::try_from((ms + 500) / 1000).ok()),
+        existing: existing.filter(|_| row_wants_better(c, id).unwrap_or(true)),
+    }))
 }
 
 /// The best file of a track that is in place, with its quality.
@@ -308,7 +343,14 @@ impl DownloadJob {
         notices: Arc<NoticeJob>,
         patience: Patience,
     ) -> Arc<Self> {
+        let wake = Arc::new(Notify::new());
+        let torrents = providers.torrents.clone().map(|torrents| {
+            let (db, folders, wake) = (db.clone(), folders.clone(), Arc::clone(&wake));
+            TorrentJob::new(db, folders, torrents, patience.torrents, wake)
+        });
         Arc::new(Self {
+            torrents,
+            wake,
             db,
             folders,
             providers,
@@ -318,7 +360,6 @@ impl DownloadJob {
             import_slots: Arc::new(Semaphore::new(IMPORTERS)),
             active: Mutex::default(),
             checking: AsyncMutex::new(()),
-            wake: Notify::new(),
         })
     }
 
@@ -333,14 +374,21 @@ impl DownloadJob {
 
     /// Whether files can be fetched, and whether they can be recognised.
     pub fn abilities(&self) -> (bool, bool) {
-        (
-            self.providers.sharing.is_some(),
-            self.providers.sounds.is_some(),
-        )
+        (self.can_fetch(), self.providers.sounds.is_some())
+    }
+
+    fn can_fetch(&self) -> bool {
+        self.providers.sharing.is_some() || self.torrents.is_some()
+    }
+
+    fn require_a_source(&self) -> Result<(), Refused> {
+        let text = "Downloads are not set up. Add the address and key of a service to the settings";
+        let refused = || Refused::Because(text.into());
+        self.can_fetch().then_some(()).ok_or_else(refused)
     }
 
     fn sharing(&self) -> Result<&dyn FileSharing, Refused> {
-        let text = "Downloads are not set up. Add slskd's address and API key to the settings";
+        let text = "Picking a file needs slskd. Add its address and API key to the settings";
         let sharing = self.providers.sharing.as_deref();
         sharing.ok_or_else(|| Refused::Because(text.into()))
     }
@@ -416,7 +464,7 @@ impl DownloadJob {
 
     /// Looks for a song now, and then again and again until it is found.
     pub async fn want(&self, track: i64) -> Result<(), Refused> {
-        self.sharing()?;
+        self.require_a_source()?;
         let wanted = self.db.write(move |tx| {
             let home = home::home_of(tx, track)?;
             if home::is_owned(tx, home)? {
@@ -432,7 +480,7 @@ impl DownloadJob {
 
     /// Wants every song that an album lacks. Answers how many those are.
     pub async fn complete_album(&self, album: i64) -> Result<usize, Refused> {
-        self.sharing()?;
+        self.require_a_source()?;
         let songs = self.db.write(move |tx| {
             let target = home::target_of(tx, album)?;
             let songs = home::songs_to_complete(tx, target)?;
@@ -523,6 +571,9 @@ impl DownloadJob {
         }
         // They stop together with this.
         let mut workers = JoinSet::new();
+        if let Some(torrents) = &self.torrents {
+            workers.spawn(Arc::clone(torrents).run());
+        }
         loop {
             if let Err(error) = self.start_waiting(&mut workers).await {
                 tracing::error!(%error, "could not start the waiting downloads");
@@ -550,7 +601,7 @@ impl DownloadJob {
 
     /// Starts downloads for the wanted songs whose time has come.
     pub async fn take_wanted(&self) -> Result<(), DbError> {
-        if self.providers.sharing.is_none() {
+        if !self.can_fetch() {
             return Ok(());
         }
         self.db
@@ -640,6 +691,7 @@ impl DownloadJob {
             .read(|c| {
                 c.prepare(&format!(
                     "SELECT id, is_picked, import_path IS NOT NULL FROM download WHERE state IN {WORKING}
+                         AND NOT (uses_torrents AND state = 'transferring')
                      ORDER BY is_picked DESC, state = 'queued', reason = 'upgrade', id"
                 ))?
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -689,6 +741,9 @@ impl DownloadJob {
             };
             let done = match row.state.as_str() {
                 "queued" if row.original.is_some() => self.take_in(&row).await,
+                "queued" | "searching" if row.uses_torrents => self.find_torrent(&row).await,
+                // It goes on when the torrent has the file.
+                "transferring" if row.uses_torrents => return,
                 "queued" | "searching" => self.find_candidates(&row).await,
                 "transferring" => self.transfer(&row).await,
                 "checking" => self.check(&row).await,
@@ -834,6 +889,9 @@ impl DownloadJob {
     }
 
     async fn find_candidates(&self, row: &Row) -> Result<(), Stop> {
+        if self.providers.sharing.is_none() && self.turn_to_torrents(row).await? {
+            return Ok(());
+        }
         let sharing = self.require_sharing()?;
         let id = row.id;
         if let Some(old) = &row.search {
@@ -845,24 +903,8 @@ impl DownloadJob {
         let existing = row.existing;
         let read = self.db.read(move |c| {
             let preferences = Preferences::load(c)?;
-            let Some(sheet) = Sheet::of_track(c, track)? else {
-                return Ok(None);
-            };
-            let seconds = c.query_row(
-                "SELECT coalesce(track.duration_ms, file.duration_ms) FROM track
-                 LEFT JOIN file ON file.id = ?2 WHERE track.id = ?1",
-                params![track, existing],
-                |row| row.get::<_, Option<i64>>(0),
-            )?;
-            let existing = best_file(c, track, &preferences)?.map(|(_, quality)| quality);
-            let wish = Wish {
-                title: sheet.title,
-                artist: sheet.artist,
-                album: sheet.album,
-                seconds: seconds.and_then(|ms| u32::try_from((ms + 500) / 1000).ok()),
-                existing: existing.filter(|_| row_wants_better(c, id).unwrap_or(true)),
-            };
-            Ok(Some((wish, preferences)))
+            let wish = wish(c, id, track, existing)?;
+            Ok(wish.map(|wish| (wish, preferences)))
         });
         let Some((wish, preferences)) = read.await? else {
             return Err(Stop::Give("The song is no longer listed".into()));
@@ -925,12 +967,54 @@ impl DownloadJob {
         if is_picked || is_found {
             Ok(())
         } else {
+            if self.turn_to_torrents(row).await? {
+                return Ok(());
+            }
             let count = ranked.len();
             Err(Stop::Give(if count == 0 {
                 "Nobody shares it right now".into()
             } else {
                 "None of the files that were found fits".into()
             }))
+        }
+    }
+
+    /// Looks among torrents for a missing song that nobody shares. False if that
+    /// is not possible, or was done.
+    async fn turn_to_torrents(&self, row: &Row) -> Result<bool, DbError> {
+        // Upgrades would fetch whole albums that the user has, and a picked
+        // file is never replaced by another.
+        let is_missing = row.reason == "missing" && !row.is_picked && !row.uses_torrents;
+        if self.torrents.is_none() || !is_missing {
+            return Ok(false);
+        }
+        self.clean_up(row.id).await?;
+        let id = row.id;
+        let turn = self.db.write(move |tx| {
+            tx.execute(
+                &format!(
+                    "UPDATE download SET state = 'searching', uses_torrents = 1, candidates = NULL,
+                         place = 0, size = NULL, done_bytes = 0, queue_place = NULL,
+                         held_path = NULL, error = NULL, updated_at = ?2
+                     WHERE id = ?1 AND state NOT IN {ENDED}"
+                ),
+                [id, unix_now()],
+            )
+        });
+        turn.await?;
+        Ok(true)
+    }
+
+    async fn find_torrent(&self, row: &Row) -> Result<(), Stop> {
+        let (Some(torrents), Some(track)) = (&self.torrents, row.track) else {
+            return Err(Stop::Give("The song cannot be looked for".into()));
+        };
+        loop {
+            match torrents.attach(row.id, track).await? {
+                Attached::Yes => return Ok(()),
+                Attached::No(reason) => return Err(Stop::Give(reason)),
+                Attached::Outage(name, error) => self.sit_out(row.id, name, &error).await?,
+            }
         }
     }
 
@@ -1419,10 +1503,20 @@ impl DownloadJob {
                 None => None,
             };
             let (db, folders) = (self.db.clone(), self.folders.clone());
-            let existing = row.existing;
+            let (existing, uses_torrents) = (row.existing, row.uses_torrents);
             blocking(move || {
                 let song = bring_in(
-                    &db, &folders, id, track, &held, &sheet, &template, cover, existing, is_import,
+                    &db,
+                    &folders,
+                    id,
+                    track,
+                    &held,
+                    &sheet,
+                    &template,
+                    cover,
+                    existing,
+                    is_import,
+                    uses_torrents,
                 );
                 if let Err(error) = &song
                     && !held.starts_with("quarantine/")
@@ -1489,6 +1583,20 @@ impl DownloadJob {
 
     /// Goes on with the next best file.
     async fn try_next(&self, row: &Row, reason: &str, same_user: bool) -> Result<(), DbError> {
+        if row.uses_torrents {
+            // The next torrent, if there is one.
+            let (id, reason) = (row.id, reason.to_owned());
+            let again = self.db.write(move |tx| {
+                tx.execute(
+                    &format!(
+                        "UPDATE download SET state = 'searching', held_path = NULL, error = ?2,
+                             updated_at = ?3 WHERE id = ?1 AND state NOT IN {ENDED}"
+                    ),
+                    params![id, reason, unix_now()],
+                )
+            });
+            return again.await.map(|_| ());
+        }
         self.drop_transfer(row).await;
         let user = row.candidate().map(|one| one.offer.user.clone());
         let next = row
@@ -1503,6 +1611,9 @@ impl DownloadJob {
         let next = next.filter(|(place, _)| !row.is_picked && *place < TRIES * 2);
         let tried = self.tried(row.id).await?;
         let Some((place, one)) = next.filter(|_| tried + 1 < TRIES) else {
+            if self.turn_to_torrents(row).await? {
+                return Ok(());
+            }
             return self.end(row, "failed", Some(reason.to_owned())).await;
         };
         let (id, size, reason) = (row.id, one.offer.size, reason.to_owned());
@@ -1719,13 +1830,17 @@ fn bring_in(
     cover: Option<Cover>,
     existing: Option<i64>,
     is_import: bool,
+    uses_torrents: bool,
 ) -> Result<(), MoveError> {
     let from = Spot::work(held)?;
     let file = folders.full(&from);
     if !file.is_file() {
         return Err(MoveError::Gone(held.to_owned()));
     }
-    if let Err(error) = write_tags(&file, sheet, cover.as_ref()) {
+    // Writing makes a copy, so a file that is shared with a torrent is only
+    // changed if it has to be.
+    let stays = uses_torrents && is_linked(&file) && sheet.is_in(&file, cover.is_some());
+    if !stays && let Err(error) = write_tags(&file, sheet, cover.as_ref()) {
         // It is the right song all the same.
         tracing::warn!(held, error, "could not write the tags");
     }
@@ -1748,6 +1863,11 @@ fn bring_in(
     step.track = Some(track);
     step.download = Some(download);
     moves::carry_out(db, folders, &step)
+}
+
+/// Whether the file has another name somewhere.
+fn is_linked(file: &Path) -> bool {
+    fs::metadata(file).is_ok_and(|found| found.nlink() > 1)
 }
 
 /// Why a file is in the recycle bin.
