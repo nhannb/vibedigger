@@ -224,3 +224,28 @@ async fn a_clip_is_somewhere_else_and_not_kept() {
         assert_eq!(ask(1).await.unwrap().status(), status);
     }
 }
+
+#[tokio::test]
+async fn the_overview_has_wanted_songs_and_the_latest_albums() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO track (id, album_id, artist_credit, title) VALUES
+                 (3, 1, 'AC/DC', 'Riff Raff'), (4, 3, 'Air', 'Run');
+             INSERT INTO file (track_id, path, size, mtime_ns, format, added_at) VALUES
+                 (3, 'c.mp3', 1, 1, 'mp3', 9), (2, 'b.mp3', 1, 1, 'mp3', 9);
+             INSERT INTO wanted (track_id, added_at, next_try_at) VALUES (4, 1, 1);",
+        )
+    })
+    .await
+    .unwrap();
+    let library = json(&router, "/api/library").await;
+    assert_eq!(library["wanted"], 1);
+    let latest = library["latest"].as_array().unwrap();
+    // Each album once, and none without files.
+    let ids: Vec<_> = latest.iter().map(|album| album["id"].clone()).collect();
+    assert_eq!(ids, [2, 1]);
+    let first = json!({"id": 2, "title": "Moon Safari", "artist": "Air", "cover_url": null,
+                       "added_at": 9});
+    assert_eq!(latest[0], first);
+}

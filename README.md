@@ -209,6 +209,13 @@ ngplus1.com, in light or dark.
 For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
 change.
 
+## Numbers for a dashboard
+
+`GET /api/library` answers with JSON: the counts of `artists`, `albums`, `files`, `downloading`,
+`quarantined` and `wanted` songs, and in `latest` the six albums that got a file last, each with
+`title`, `artist`, `cover_url` and `added_at` in seconds since 1970. With a password set, send it as
+Basic authentication, with any user name.
+
 ## Memory
 
 `python3 tools/memory/measure.py` measures the release build on a made-up library of 100,000 songs:
