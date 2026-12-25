@@ -213,6 +213,23 @@ async fn links_find_an_artist_whom_a_search_would_miss() {
 }
 
 #[tokio::test]
+async fn a_link_found_on_the_way_makes_the_first_provider_the_base_at_once() {
+    let mut one = Shelf::new("one").artist("x", "AIR (FR)", &[("Moon Safari", "1998", 10)]);
+    one.artists[0].0.image_url = Some("https://one.test/x.jpg".to_owned());
+    let one = Arc::new(one);
+    let two = Arc::new(Shelf::new("two").artist("9", "Air", &[("Moon Safari", "1998", 10)]));
+    let mut ids = Shelf::new("ids").artist("mbid-air", "Air", &[("Moon Safari", "1998", 10)]);
+    ids.uses_mbids = true;
+    let links = Links([("mbid-air".to_owned(), vec!["https://one.test/x".to_owned()])].into());
+    let site = Site::new(&[&one, &two, &Arc::new(ids)], links).await;
+    let page = site.read().await;
+    let is_base = |i: usize| page["sources"][i]["is_base"] == true;
+    assert_eq!([is_base(0), is_base(1), is_base(2)], [true, false, false]);
+    assert_eq!(card(&page, "Moon Safari")["source"], "one");
+    assert_eq!(page["image_url"], "https://one.test/x.jpg");
+}
+
+#[tokio::test]
 async fn a_wrong_match_can_be_corrected() {
     let one = Arc::new(
         Shelf::new("one")

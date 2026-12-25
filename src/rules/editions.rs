@@ -309,12 +309,19 @@ fn near(a: &Release, b: &Release) -> bool {
     }
 }
 
-/// One day, or one year where a source knows no more. iTunes then says the
-/// first of January.
+/// Within a week, or one year where a source knows no more. iTunes then says
+/// the first of January.
 fn same_date(a: &Release, b: &Release) -> bool {
-    let is_vague = |date: &str| date.len() <= 4 || date.ends_with("-01-01");
-    match (a.date.as_deref(), b.date.as_deref()) {
-        (Some(a), Some(b)) => a == b || ((is_vague(a) || is_vague(b)) && a.get(..4) == b.get(..4)),
+    let is_vague = |date: &str| date.len() < 10 || date.ends_with("-01-01");
+    let day = |date: &str| date.get(8..10).and_then(|day| day.parse::<u8>().ok());
+    let (Some(a), Some(b)) = (a.date.as_deref(), b.date.as_deref()) else {
+        return false;
+    };
+    if is_vague(a) || is_vague(b) {
+        return a.get(..4) == b.get(..4);
+    }
+    match (day(a), day(b)) {
+        (Some(one), Some(other)) => a.get(..7) == b.get(..7) && one.abs_diff(other) <= 7,
         _ => false,
     }
 }
@@ -536,6 +543,10 @@ mod tests {
             (
                 from("deezer", "Vivo Por Ella", "2024-08-30", 1),
                 from("itunes", "Vivo Por Ella (feat. KAROL G)", "2024-08-30", 1),
+            ),
+            (
+                from("itunes", "Anh Đếch Cần Gì (feat. Vũ.)", "2018-11-14", 1),
+                from("musicbrainz", "Anh Đếch Cần Gì", "2018-11-15", 1),
             ),
             (
                 from("deezer", "Verdi: Aida", "2016-07-22", 33),
