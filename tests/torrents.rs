@@ -48,7 +48,7 @@ struct Added {
     /// Its files, each with whether it is wanted.
     files: Vec<(PathBuf, String, bool)>,
     is_started: bool,
-    has_shared: bool,
+    ratio: f64,
 }
 
 /// Lists torrents and downloads them, all at once.
@@ -105,7 +105,7 @@ impl Swarm {
 
     fn share(&self) {
         for one in self.added.lock().unwrap().iter_mut() {
-            one.has_shared = true;
+            one.ratio = 1.0;
         }
     }
 }
@@ -177,7 +177,7 @@ impl TorrentClient for Swarm {
                 title,
                 files: files.map(|(from, path)| (from, path, true)).collect(),
                 is_started: false,
-                has_shared: false,
+                ratio: 0.0,
             });
             Ok(())
         })
@@ -197,7 +197,7 @@ impl TorrentClient for Swarm {
                     } else {
                         TorrentState::Stopped
                     },
-                    has_shared: one.has_shared,
+                    ratio: one.ratio,
                     folders: vec!["/nowhere".into(), self.folder.join(label)],
                 })
             })
@@ -321,6 +321,15 @@ impl World {
             .db
             .read(move |c| c.query_row(sql, [], |row| row.get(0)));
         answer.await.unwrap()
+    }
+
+    async fn choose(&self, change: impl FnOnce(&mut Preferences) + Send + 'static) {
+        let save = self.db.write(move |tx| {
+            let mut preferences = Preferences::load(tx)?;
+            change(&mut preferences);
+            preferences.save(tx)
+        });
+        save.await.unwrap();
     }
 
     async fn run(&self, sql: &'static str) {
@@ -488,14 +497,68 @@ async fn a_file_with_the_right_tags_is_linked_and_not_copied() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn without_limits_a_torrent_is_kept_until_one_is_set() {
+    let world = World::new().await;
+    world
+        .choose(|preferences| {
+            preferences.seed_ratio = None;
+            preferences.seed_hours = None;
+        })
+        .await;
+    let good = world.flac();
+    world.swarm.list(FIRST, 5, &[(&good, SEXY_BOY)]);
+    world.job.want(12).await.unwrap();
+    world
+        .until("SELECT count(*) = 1 FROM torrent WHERE finished_at IS NOT NULL")
+        .await;
+    world.swarm.share();
+    world
+        .run("UPDATE torrent SET finished_at = unixepoch() - 1000 * 3600")
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        world.ask::<String>("SELECT state FROM torrent").await,
+        "running"
+    );
+
+    world
+        .choose(|preferences| preferences.seed_ratio = Some(2.0))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        world.ask::<String>("SELECT state FROM torrent").await,
+        "running"
+    );
+    world
+        .choose(|preferences| preferences.seed_hours = Some(999))
+        .await;
+    world.until("SELECT state = 'gone' FROM torrent").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_album_takes_every_file_and_imports_only_the_wanted_song() {
+    let world = World::new().await;
+    world
+        .choose(|preferences| preferences.whole_albums = true)
+        .await;
+    let good = world.flac();
+    world.swarm.list(
+        FIRST,
+        5,
+        &[(&good, ALL_I_NEED), (&good, SEXY_BOY), (&good, COVER)],
+    );
+    world.job.want(12).await.unwrap();
+    world.until_over().await;
+    assert_eq!(world.swarm.log(), [&format!("add {FIRST}"), "start"]);
+    assert!(world.torrent(ALL_I_NEED).exists());
+    assert!(world.torrent(COVER).exists());
+    assert_eq!(world.ask::<i64>("SELECT count(*) FROM file").await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn links_can_be_switched_off() {
     let world = World::new().await;
-    let without = |tx: &rusqlite::Transaction<'_>| {
-        let mut preferences = Preferences::load(tx)?;
-        preferences.links = false;
-        preferences.save(tx)
-    };
-    world.db.write(without).await.unwrap();
+    world.choose(|preferences| preferences.links = false).await;
     let good = world.tagged_flac().await;
     world.swarm.list(FIRST, 5, &[(&good, SEXY_BOY)]);
     world.job.want(12).await.unwrap();

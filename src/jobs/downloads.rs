@@ -25,7 +25,7 @@ use crate::db::{Db, DbError};
 use crate::library::incoming::{self, Original};
 use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, free_place, holding};
 use crate::library::scan::unix_now;
-use crate::library::sheet::{Cover, Extras, Sheet, write_extras, write_tags};
+use crate::library::sheet::{Cover, Extras, Sheet, write_extras, write_own_tags, write_tags};
 use crate::library::{catalogue, home, lyrics, measure, tags};
 use crate::preferences::Preferences;
 use crate::providers::Providers;
@@ -1878,7 +1878,12 @@ fn bring_in(
         && extras.is_empty()
         && is_linked(&file)
         && sheet.is_in(&file, cover.is_some());
-    if !stays && let Err(error) = write_tags(&file, sheet, cover.as_ref()) {
+    let write = if is_import {
+        write_own_tags
+    } else {
+        write_tags
+    };
+    if !stays && let Err(error) = write(&file, sheet, cover.as_ref()) {
         // It is the right song all the same.
         tracing::warn!(held, error, "could not write the tags");
     }

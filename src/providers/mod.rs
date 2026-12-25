@@ -18,6 +18,7 @@ use crate::contracts::{
 pub mod acoustid;
 pub mod audiodb;
 pub mod deezer;
+pub mod discogs;
 mod http;
 pub mod itunes;
 pub mod listenbrainz;
@@ -33,6 +34,7 @@ pub mod wikipedia;
 use acoustid::AcoustId;
 use audiodb::AudioDb;
 use deezer::Deezer;
+use discogs::Discogs;
 use itunes::Itunes;
 use listenbrainz::{ListenBrainz, Plays};
 use lrclib::Lrclib;
@@ -57,6 +59,8 @@ pub struct Providers {
     /// In order of preference. The first that knows an artist is the base of
     /// the discography, and the others fill its gaps.
     pub discographies: Vec<Arc<dyn Discography>>,
+    /// Asked about releases that are imported, and nothing else.
+    pub editions: Vec<Arc<dyn Discography>>,
     pub registry: Arc<dyn ArtistRegistry>,
     /// Asked in this order until one has a text.
     pub biographers: Vec<Arc<dyn Biographer>>,
@@ -77,6 +81,11 @@ pub struct Providers {
 }
 
 impl Providers {
+    /// Everybody who can say what a release is.
+    pub fn catalogues(&self) -> impl Iterator<Item = &Arc<dyn Discography>> {
+        self.discographies.iter().chain(&self.editions)
+    }
+
     pub fn new(config: &Config) -> anyhow::Result<Self> {
         let settings = &config.metadata;
         let client = http::client(settings.contact.as_deref())?;
@@ -138,8 +147,14 @@ impl Providers {
                 }
             }
         });
+        let editions = config.discogs.iter().map(|settings| {
+            let token = settings.token.expose();
+            Arc::new(Discogs::new(client.clone(), discogs::URL, token)) as Arc<dyn Discography>
+        });
+        let editions = editions.collect();
         Ok(Self {
             discographies: vec![deezer.clone(), itunes, musicbrainz.clone()],
+            editions,
             registry: musicbrainz.clone(),
             biographers: vec![audiodb, wikipedia],
             similar: listenbrainz,

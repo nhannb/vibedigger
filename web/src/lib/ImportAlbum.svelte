@@ -139,6 +139,7 @@
       kind(one.release),
       year(one.release.date),
       one.release.tracks ? count(one.release.tracks, "song") : "",
+      one.edition,
       `from ${album?.services.find(({ id }) => id === one.release.source)?.name}`,
     ]
       .filter(Boolean)

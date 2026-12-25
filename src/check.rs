@@ -102,6 +102,15 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
             Outcome::AccessError(error) => bad(format!("{name}: {error}")),
         });
     }
+    for provider in &providers.editions {
+        let name = provider.name();
+        let found = provider.search_albums("Pablo Honey", Some("Radiohead"));
+        findings.push(match found.await {
+            Outcome::Results(_) => good(format!("{name} answers")),
+            Outcome::Empty => bad(format!("{name} answers, but does not know Pablo Honey")),
+            Outcome::AccessError(error) => bad(format!("{name}: {error}")),
+        });
+    }
     // Radiohead's MusicBrainz id. Their links lead to the biographies.
     let mbid = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
     let links = match providers.registry.look_up(mbid).await {

@@ -63,7 +63,8 @@ struct Song {
 }
 
 pub async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<AlbumPage>, Failure> {
-    let providers = app.discography.providers().discographies.clone();
+    let providers = app.discography.providers().catalogues().cloned();
+    let providers: Vec<_> = providers.collect();
     let name = move |source: &str| {
         let provider = providers.iter().find(|provider| provider.id() == source);
         provider.map(|provider| provider.name())

@@ -126,14 +126,16 @@ torrent of its album. Set up both `[prowlarr]`, which searches, and `[qbittorren
 Without slskd, torrents are the only source.
 
 - It takes the torrent with the best quality on your list, and then the most seeders. In qBittorrent
-  only the files of songs you want are switched on.
+  only the files of songs you want are switched on, unless **Settings** says to download every file.
+  Only the wanted songs go into the library either way.
 - Each finished file gets the same checks as any other download. If one fails, or a torrent gets no
   new data for six hours, the next one is tried, up to three for a song.
 - A file is **linked** into the library if its tags and cover are right, which takes no extra space.
   Otherwise it is copied and the copy gets its tags, so the file that is being shared never changes.
   Many files need that. You can switch links off in **Settings**.
 - A torrent is removed with its files once it has shared as much as it took (ratio 1.0), or 72 hours
-  after its last wanted song arrived. The song in the library stays.
+  after its last wanted song arrived. Change both in **Settings**. An empty field sets no limit, and
+  with both empty a torrent is kept until you remove it. The song in the library stays.
 - Each torrent gets a tag of its own, such as `vibedigger-1766650000-12`, and a folder with that name
   inside the folder of its category. The app changes only torrents with its tags. A torrent that you
   have in qBittorrent already is left alone, and another one is taken.
@@ -152,10 +154,18 @@ Put albums or songs into the import folder, `/data/import` unless you set anothe
 copied.
 
 1. Each album gets a proposed match, by its tags or else by its folder and file names. If none fits,
-   it says so and proposes nothing.
-2. You can pick another release, search for one, and change the song of any file or leave it out.
-3. The page shows where each file would go, and which file you have already. Nothing has moved yet.
-4. The files that you tick get the same checks as downloads, then their tags, cover and name.
+   it says so and proposes nothing. The list says how sure it is, and marks a match under 85% as
+   doubtful.
+2. With a Discogs token, set as `discogs.token`, a catalog number in your tags finds the exact
+   pressing, and **Settings** can put a medium or country first. Without a number or a wish, Discogs
+   is only asked when nobody else knows the album.
+3. You can pick another release, search for one, and change the song of any file or leave it out.
+4. The page shows where each file would go, and which file you have already. Nothing has moved yet.
+5. The files that you tick get the same checks as downloads, then their tags, cover and name.
+
+A file keeps its MusicBrainz release ids, as Picard or beets write them, if its tags already name the
+album and number it is imported as. Ids in downloaded files are removed, because every sharer may
+have tagged another release.
 
 A file that fails goes to the quarantine, and its original stays in the import folder. An original is
 removed only once its song is in the library. Other files, such as booklets, stay.
@@ -199,6 +209,9 @@ ticked. A file that changed since the list was made is left alone.
 - **Rename files** follows the template, `{artist}/{year} - {album}/{disc}-{track} {title}` at first.
 - **Lyrics** lists the songs without lyrics, and looks for those that you leave ticked. They arrive one
   after the other, one or two a second.
+
+The same page can **check all files** for damage: each one is decoded, and those that are damaged or
+cut off are listed with why. Nothing is changed. A file is listed until it changes on disk.
 
 The settings page can let each task run on its own after every scan. The quarantine and the recycle
 bin are emptied of what is older than 30 days.
@@ -267,6 +280,7 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `metadata.country`, the iTunes store to ask first | `VIBEDIGGER_METADATA_COUNTRY` | `US` |
 | `metadata.contact`, see below | `VIBEDIGGER_METADATA_CONTACT` | none |
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
+| `discogs.token` | `VIBEDIGGER_DISCOGS_TOKEN` | |
 
 Releases are looked up at Deezer, iTunes and MusicBrainz, biographies at TheAudioDB and Wikipedia,
 similar artists at ListenBrainz and lyrics at LRCLIB. None needs a key. MusicBrainz asks every app

@@ -93,6 +93,15 @@ pub fn closeness(files: &[Heard], songs: &[ReleaseSong], found: &[Option<usize>]
     each.sum()
 }
 
+/// How sure it is that the files are the release, from 0 to 100. The songs
+/// count for most, then the album's and the artist's names.
+pub fn sureness(closeness: f64, files: usize, album: f64, artist: Option<f64>) -> u8 {
+    // A file fits at best by its title, place and length.
+    let songs = closeness / (1.5 * files.max(1) as f64);
+    let names = artist.map_or(album, |artist| f64::midpoint(album, artist));
+    ((0.7 * songs + 0.3 * names).clamp(0.0, 1.0) * 100.0).round() as u8
+}
+
 /// Whether so many of the files fit that the release may be proposed.
 pub fn is_likely(found: &[Option<usize>]) -> bool {
     let count = found.iter().flatten().count();
@@ -172,6 +181,12 @@ pub fn read_name(name: &str, artist: Option<&str>) -> Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_perfect_fit_is_certain_and_a_half_one_is_not() {
+        assert_eq!(sureness(3.0, 2, 1.0, Some(1.0)), 100);
+        assert_eq!(sureness(1.5, 2, 1.0, None), 65);
+    }
 
     fn song(disc: u32, number: u32, title: &str, seconds: u64) -> ReleaseSong {
         ReleaseSong {

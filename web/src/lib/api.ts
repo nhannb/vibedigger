@@ -133,6 +133,7 @@ export interface FoundAlbum {
   artist_id: string;
   artist: string;
   release: Release;
+  edition?: string;
   known: number | null;
 }
 
@@ -173,6 +174,7 @@ export interface ImportCard {
   matched: number;
   looked: boolean;
   error: string | null;
+  score: number | null;
 }
 
 export interface ImportList extends Page<ImportCard> {
@@ -393,6 +395,11 @@ export interface Preferences {
   template: string;
   lyrics: boolean;
   links: boolean;
+  seed_ratio: number | null;
+  seed_hours: number | null;
+  whole_albums: boolean;
+  preferred_media: string;
+  preferred_country: string;
   replaygain: boolean;
   genres: boolean;
   automatic: Record<Task, boolean>;
@@ -441,4 +448,12 @@ export async function call<T>(method: "POST" | "PUT", path: string, body?: unkno
 
 export async function startScan(acceptMissing: boolean) {
   await fetch(`/api/scan?accept_missing=${acceptMissing}`, { method: "POST" });
+}
+
+/** The check for damaged files. */
+export interface Health {
+  running: boolean;
+  done: number;
+  total: number;
+  damaged: number;
 }

@@ -110,6 +110,7 @@ fn found_album(item: Item) -> Option<FoundAlbum> {
         artist_id: item.artist_id?.to_string(),
         artist: item.artist_name.clone()?,
         release: release(item)?,
+        edition: None,
     })
 }
 
