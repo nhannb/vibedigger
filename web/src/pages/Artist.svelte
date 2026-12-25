@@ -1,6 +1,6 @@
 <!-- An artist, with everything they released and how much of it is here. -->
 <script lang="ts">
-  import { get, send, type ArtistDetail, type Card } from "../lib/api.ts";
+  import { addArtist, get, send, type ArtistDetail, type Card } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import { ago, count, number, year } from "../lib/format.ts";
   import Match from "../lib/Match.svelte";
@@ -11,6 +11,7 @@
   let error = $state("");
   let show = $state<"all" | "missing" | "here">("all");
   let withOthers = $state(false);
+  let wholeText = $state(false);
   let imageFailed = $state(false);
   let timer: ReturnType<typeof setTimeout>;
   let isGone = false;
@@ -31,6 +32,14 @@
     try {
       await send(method, `artists/${id}/${path}`, body);
       await load();
+    } catch (reason) {
+      error = (reason as Error).message;
+    }
+  }
+
+  async function openSimilar(one: ArtistDetail["similar"][number]) {
+    try {
+      location.hash = `#/artist/${one.id ?? (await addArtist(one))}`;
     } catch (reason) {
       error = (reason as Error).message;
     }
@@ -131,6 +140,23 @@
     </div>
   </div>
 
+  {#if artist.about}
+    <div class={["about", wholeText && "open"]}>
+      <p id="about">{artist.about.text}</p>
+      <button
+        type="button"
+        aria-expanded={wholeText}
+        aria-controls="about"
+        onclick={() => (wholeText = !wholeText)}
+      >
+        {wholeText ? "Show less" : "Show more"}
+      </button>
+      <span class="quiet">
+        From <a href={artist.about.url} target="_blank" rel="noreferrer">{artist.about.source}</a>
+      </span>
+    </div>
+  {/if}
+
   <div class="filters">
     <label>
       Show
@@ -175,6 +201,15 @@
       {artist.albums.length > 0 ? "Nothing matches this filter." : "No releases are known yet."}
     </p>
   {/each}
+
+  {#if artist.similar.length > 0}
+    <h2>Similar artists</h2>
+    <ul class="similar">
+      {#each artist.similar as one (one.mbid ?? one.name)}
+        <li><button type="button" onclick={() => openSimilar(one)}>{one.name}</button></li>
+      {/each}
+    </ul>
+  {/if}
 
   {#if artist.sources.length > 0}
     <details>
@@ -223,6 +258,28 @@
   }
   h2 span {
     font-weight: 400;
+  }
+  .about {
+    max-width: 44rem;
+    margin-top: 1rem;
+  }
+  .about p {
+    white-space: pre-line;
+    margin: 0 0 0.5rem;
+  }
+  .about:not(.open) p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .similar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    list-style: none;
+    padding: 0;
   }
   .filters {
     display: flex;
