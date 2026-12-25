@@ -46,8 +46,24 @@ docker run -p 127.0.0.1:8077:8077 -v ./config:/config -v /path/to/data:/data \
     ghcr.io/nhannb/vibedigger:latest
 ```
 
+Or with Docker Compose, save this as `compose.yaml` and run `docker compose up -d`:
+
+```yaml
+services:
+  vibedigger:
+    image: ghcr.io/nhannb/vibedigger:latest
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:8077:8077"
+    volumes:
+      - ./config:/config
+      - /path/to/data:/data
+```
+
 Replace `/path/to/data` with the folder that contains your `music` folder, then open
-<http://127.0.0.1:8077>. User 1000 must be able to write to both folders.
+<http://127.0.0.1:8077>. User 1000 must be able to write to both folders. To add downloads, use the
+[full Compose file](compose.example.yaml).
 
 AI agents wrote most of this project, with some human review. It is new, so keep a backup of your music.
 The published image supports x86-64 only.
