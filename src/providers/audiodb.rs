@@ -34,8 +34,11 @@ struct Artists {
 struct Artist {
     #[serde(rename = "idArtist")]
     id: String,
-    #[serde(rename = "strBiographyEN")]
+    /// The English text. It used to be under the second name.
+    #[serde(rename = "strBiography")]
     biography: Option<String>,
+    #[serde(rename = "strBiographyEN")]
+    old_biography: Option<String>,
 }
 
 impl AudioDb {
@@ -62,7 +65,7 @@ impl Biographer for AudioDb {
             let found = self.service.get("/artist-mb.php", &[("i", mbid)]).await;
             let read = |found: Artists| {
                 let artist = found.artists?.into_iter().next()?;
-                let text = artist.biography?.trim().to_owned();
+                let text = artist.biography.or(artist.old_biography)?.trim().to_owned();
                 (!text.is_empty()).then(|| Biography {
                     text,
                     url: format!("https://www.theaudiodb.com/artist/{}", artist.id),
