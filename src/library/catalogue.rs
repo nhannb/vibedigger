@@ -363,6 +363,9 @@ fn target(rows: &[Row], family: &[usize]) -> Option<usize> {
     if family.iter().any(|&i| rows[i].is_listed()) {
         candidates.retain(|&i| rows[i].is_listed());
     }
+    // Of equal editions the first listed wins: put those with files first, so
+    // that Merge does not move them from one to the other.
+    candidates.sort_by_key(|&i| !rows[i].has_files);
     let releases: Vec<Release> = candidates
         .iter()
         .map(|&i| rows[i].release.clone())

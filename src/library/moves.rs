@@ -202,6 +202,9 @@ pub fn carry_out(db: &Db, folders: &Folders, step: &Move) -> Result<(), MoveErro
     if !from.is_file() {
         return Err(MoveError::Gone(step.from.path().to_string()));
     }
+    if step.from.text() == step.to.text() {
+        return refile(db, step.clone());
+    }
     if to.symlink_metadata().is_ok() && !is_same_file(step, &from, &to) {
         return Err(MoveError::Taken(step.to.path().to_string()));
     }
@@ -218,6 +221,23 @@ pub fn carry_out(db: &Db, folders: &Folders, step: &Move) -> Result<(), MoveErro
     lyrics::follow(&from, &to, step.leaves_lyrics);
     finish(db, folders, id, step.clone())?;
     clean_up_after(folders, &step.from);
+    Ok(())
+}
+
+/// Files a file under another track, and leaves it where it is. All in one go:
+/// [`recover`] would take such a move, half done, for a copy to clean up.
+fn refile(db: &Db, step: Move) -> Result<(), MoveError> {
+    db.write_blocking(move |tx| {
+        let id = write_down(tx, &step)?;
+        tx.execute(
+            "UPDATE file SET track_id = coalesce(?2, track_id) WHERE id = ?1",
+            params![step.file, step.track],
+        )?;
+        if let Spot::Music(path) = &step.to {
+            note_change(tx, path, unix_now())?;
+        }
+        set_state(tx, id, "done")
+    })?;
     Ok(())
 }
 
