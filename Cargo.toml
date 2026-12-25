@@ -23,6 +23,7 @@ tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "sig
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 # Without float_roundtrip, recorded numbers can be read one digit off.
