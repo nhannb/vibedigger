@@ -75,6 +75,15 @@ Missing songs are amber, not red. A library with many gaps must not look like a 
 - An album card has two links: one to the album and one to its artist.
 - Search, page numbers, and the address of the page work the same in both views.
 
+## Discover
+
+- Start with three suggested artists and the reason for each. The others open on request.
+- Show large pictures only if at least one of the three has a stored picture. Otherwise use rows with a
+  small disc.
+- Show one "Because you listen to" group at a time. Each arrow names the artist that it moves to.
+- Say what a click does before the user chooses an artist.
+- Keep new releases from followed artists together, with their dates and song counts.
+
 ## Behavior
 
 - Keep the labels of busy buttons and announce progress to screen readers.
