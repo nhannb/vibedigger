@@ -75,6 +75,8 @@ pub fn router(app: App) -> Router {
         .route("/api/albums/{id}/target", put(album::lock_edition))
         .route("/api/albums/{id}/target", delete(album::unlock_edition))
         .route("/api/albums/{id}/complete", post(downloads::complete_album))
+        .route("/api/albums/{id}/torrents", get(downloads::torrents))
+        .route("/api/albums/{id}/torrents", post(downloads::pick_torrent))
         .route("/api/tracks/{id}/clip", get(album::clip))
         .route("/api/tracks/{id}/search", post(downloads::search))
         .route("/api/tracks/{id}/want", post(downloads::want))

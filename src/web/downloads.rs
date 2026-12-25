@@ -173,6 +173,69 @@ pub async fn pick(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize)]
+pub struct Torrent {
+    id: String,
+    title: String,
+    indexer: String,
+    size: u64,
+    seeders: Option<u32>,
+    quality: Option<String>,
+    refusal: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Torrents {
+    offers: Vec<Torrent>,
+}
+
+pub async fn torrents(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+) -> Result<Json<Torrents>, Failure> {
+    let found = app.downloads.torrents_for(id).await?;
+    // Not the link, which is between vibedigger and the site.
+    let offers = found.into_iter().map(|one| Torrent {
+        id: one.offer.id,
+        title: one.offer.title,
+        indexer: one.offer.indexer,
+        size: one.offer.size,
+        seeders: one.offer.seeders,
+        quality: one.quality,
+        refusal: one.refusal,
+    });
+    Ok(Json(Torrents {
+        offers: offers.collect(),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct PickTorrent {
+    offer: String,
+}
+
+#[derive(Serialize)]
+pub struct PickedTorrent {
+    songs: usize,
+    busy: usize,
+}
+
+pub async fn pick_torrent(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(pick): Json<PickTorrent>,
+) -> Result<Json<PickedTorrent>, Failure> {
+    // The songs of the edition to complete may not be known yet.
+    let target = app.db.read(move |c| crate::library::home::target_of(c, id));
+    let read = app.discography.open_album(target.await?).await?;
+    read.map_err(Failure::Provider)?;
+    let picked = app.downloads.pick_torrent(id, &pick.offer).await?;
+    Ok(Json(PickedTorrent {
+        songs: picked.songs,
+        busy: picked.busy,
+    }))
+}
+
 pub async fn cancel(State(app): State<App>, Path(id): Path<i64>) -> Result<StatusCode, Failure> {
     app.downloads.cancel(id).await?;
     Ok(StatusCode::NO_CONTENT)
