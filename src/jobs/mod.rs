@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::db::{Db, DbError};
 use crate::library::scan::{self, Progress, unix_now};
 
+mod about;
 mod discography;
 
 pub use discography::DiscographyJob;

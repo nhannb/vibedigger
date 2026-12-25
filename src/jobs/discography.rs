@@ -11,7 +11,10 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, params};
 use tokio::sync::Semaphore;
 
-use crate::contracts::{Discography, FoundArtist, Outcome, ProviderError, Release};
+use super::about;
+use crate::contracts::{
+    ArtistRecord, ArtistRef, Discography, FoundArtist, Outcome, ProviderError, Release,
+};
 use crate::db::{Db, DbError};
 use crate::library::catalogue;
 use crate::library::scan::unix_now;
@@ -58,6 +61,8 @@ struct Artist {
     mbid: Option<String>,
     image_url: Option<String>,
     matches: HashMap<String, Match>,
+    /// Pages elsewhere, and genres, from the registry.
+    record: ArtistRecord,
     /// The albums here, for telling artists of one name apart.
     albums: HashSet<String>,
 }
@@ -182,7 +187,7 @@ impl DiscographyJob {
             return Ok(());
         };
         let mut errors = Vec::new();
-        let mut genres = self.follow_links(&mut artist, &mut errors).await;
+        self.follow_links(&mut artist, &mut errors).await;
 
         // An outage stops here. Going on would make another provider the base
         // for a day, and turn the page upside down.
@@ -229,7 +234,7 @@ impl DiscographyJob {
                 Outcome::Results(found) => {
                     if provider.uses_mbids() && self.mbid(&artist).is_none() {
                         artist.mbid = Some(found.artist_id.clone());
-                        genres = self.follow_links(&mut artist, &mut errors).await;
+                        self.follow_links(&mut artist, &mut errors).await;
                     }
                     ids.push((provider.id(), found.artist_id));
                     image_url = image_url.or(found.image_url);
@@ -251,6 +256,11 @@ impl DiscographyJob {
         releases.extend(gaps.singles);
 
         let source = base_provider.id();
+        let about = ArtistRef {
+            name: artist.name.clone(),
+            mbid: self.mbid(&artist),
+        };
+        let record = std::mem::take(&mut artist.record);
         self.db
             .write(move |tx| {
                 catalogue::store_releases(tx, id, &releases, &silent)?;
@@ -273,10 +283,12 @@ impl DiscographyJob {
                 tx.execute(
                     "UPDATE artist SET releases_source = ?2, image_url = ?3,
                          genres = coalesce(?4, genres) WHERE id = ?1",
-                    params![id, source, image_url, catalogue::list_text(&genres)],
+                    params![id, source, image_url, catalogue::list_text(&record.genres)],
                 )
             })
             .await?;
+        let links = record.links;
+        about::read(&self.db, &self.providers, id, &about, &links, &mut errors).await?;
         self.save_status(id, true, errors).await?;
         self.read_songs(id).await
     }
@@ -309,6 +321,7 @@ impl DiscographyJob {
                                 mbid: row.get(1)?,
                                 image_url: row.get(2)?,
                                 matches: HashMap::new(),
+                                record: ArtistRecord::default(),
                                 albums: HashSet::new(),
                             })
                         },
@@ -348,17 +361,17 @@ impl DiscographyJob {
     }
 
     /// Finds the artist at other providers through the links that people keep
-    /// for a MusicBrainz id. Returns the genres.
-    async fn follow_links(&self, artist: &mut Artist, errors: &mut Vec<String>) -> Vec<String> {
+    /// for a MusicBrainz id.
+    async fn follow_links(&self, artist: &mut Artist, errors: &mut Vec<String>) {
         let Some(mbid) = self.mbid(artist) else {
-            return Vec::new();
+            return;
         };
         let record = match self.providers.registry.look_up(&mbid).await {
             Outcome::Results(record) => record,
-            Outcome::Empty => return Vec::new(),
+            Outcome::Empty => return,
             Outcome::AccessError(error) => {
                 errors.push(format!("Links to other services: {error}"));
-                return Vec::new();
+                return;
             }
         };
         for provider in &self.providers.discographies {
@@ -372,7 +385,7 @@ impl DiscographyJob {
                 artist.matches.insert(provider.id().to_owned(), found);
             }
         }
-        record.genres
+        artist.record = record;
     }
 
     /// Reads song lists: first where the size of an edition decides which one

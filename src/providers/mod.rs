@@ -3,12 +3,15 @@
 use std::sync::Arc;
 
 use crate::config::Metadata;
-use crate::contracts::{ArtistRegistry, Discography};
+use crate::contracts::{ArtistRegistry, Biographer, Discography, SimilarArtists};
 
+pub mod audiodb;
 pub mod deezer;
 mod http;
 pub mod itunes;
+pub mod listenbrainz;
 pub mod musicbrainz;
+pub mod wikipedia;
 
 /// The providers in use.
 #[derive(Clone)]
@@ -17,6 +20,9 @@ pub struct Providers {
     /// the discography, and the others fill its gaps.
     pub discographies: Vec<Arc<dyn Discography>>,
     pub registry: Arc<dyn ArtistRegistry>,
+    /// Asked in this order until one has a text.
+    pub biographers: Vec<Arc<dyn Biographer>>,
+    pub similar: Arc<dyn SimilarArtists>,
 }
 
 impl Providers {
@@ -29,10 +35,26 @@ impl Providers {
         Ok(Self {
             discographies: vec![
                 Arc::new(deezer::Deezer::new(client.clone(), deezer::URL)),
-                Arc::new(itunes::Itunes::new(client, itunes::URL, &settings.country)),
+                Arc::new(itunes::Itunes::new(
+                    client.clone(),
+                    itunes::URL,
+                    &settings.country,
+                )),
                 musicbrainz.clone(),
             ],
             registry: musicbrainz,
+            biographers: vec![
+                Arc::new(audiodb::AudioDb::new(client.clone(), audiodb::URL)),
+                Arc::new(wikipedia::Wikipedia::new(
+                    client.clone(),
+                    wikipedia::URL,
+                    wikipedia::WIKIDATA_URL,
+                )),
+            ],
+            similar: Arc::new(listenbrainz::ListenBrainz::new(
+                client,
+                listenbrainz::LABS_URL,
+            )),
         })
     }
 }

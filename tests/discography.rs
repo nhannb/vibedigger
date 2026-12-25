@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use common::{Links, Shelf};
+use common::{Links, Reader, Shelf};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use vibedigger::contracts::Discography;
@@ -31,6 +31,7 @@ const LIBRARY: &str = "
 struct Site {
     _folder: tempfile::TempDir,
     db: Db,
+    reader: Arc<Reader>,
     router: Router,
 }
 
@@ -39,12 +40,15 @@ impl Site {
         let folder = tempfile::tempdir().unwrap();
         let db = Db::open(&folder.path().join("test.db")).unwrap();
         db.write(|t| t.execute_batch(LIBRARY)).await.unwrap();
+        let reader = Arc::new(Reader::default());
         let providers = Providers {
             discographies: shelves
                 .iter()
                 .map(|&shelf| Arc::clone(shelf) as Arc<dyn Discography>)
                 .collect(),
             registry: Arc::new(links),
+            biographers: vec![Arc::clone(&reader) as _],
+            similar: Arc::clone(&reader) as _,
         };
         let app = App {
             scan: ScanJob::new(db.clone(), folder.path().join("music")),
@@ -54,6 +58,7 @@ impl Site {
         Self {
             _folder: folder,
             db,
+            reader,
             router: router(app),
         }
     }
@@ -312,4 +317,39 @@ async fn the_users_choice_of_an_edition_stands() {
     assert_eq!((&moon["id"], &moon["songs"]), (&json!(1), &json!(4)));
     site.send("DELETE", "albums/1/target", Value::Null).await;
     assert_eq!(card(&site.page().await, "Moon Safari")["songs"], 6);
+}
+
+#[tokio::test]
+async fn a_biography_and_similar_artists_are_read_and_kept() {
+    let one = Arc::new(Shelf::new("one").artist("air", "Air", &[("Moon Safari", "1998", 10)]));
+    let links = ["https://one.test/air", "wiki"].map(str::to_owned).to_vec();
+    let site = Site::new(&[&one], Links([("mbid-air".to_owned(), links)].into())).await;
+    site.db
+        .write(|t| t.execute("UPDATE artist SET mbid = 'mbid-air'", []))
+        .await
+        .unwrap();
+
+    *site.reader.is_down.lock().unwrap() = true;
+    let page = site.read().await;
+    assert_eq!(page["about"], Value::Null);
+    let error = page["error"].as_str().unwrap();
+    assert!(error.starts_with("Biography from reader"), "{error}");
+    assert_eq!(page["similar"][0]["name"], "Zero 7");
+
+    // Asked for again, and then kept without asking.
+    *site.reader.is_down.lock().unwrap() = false;
+    let about = json!({
+        "text": "About mbid-air.", "source": "reader", "url": "https://wiki.test/air"
+    });
+    assert_eq!(site.read().await["about"], about);
+    *site.reader.is_down.lock().unwrap() = true;
+    let page = site.read().await;
+    assert_eq!((&page["about"], &page["error"]), (&about, &Value::Null));
+
+    // A similar artist can be opened, and then the page links there.
+    let new = json!({ "name": "Zero 7", "mbid": "mbid-zero" });
+    assert_eq!(page["similar"][0]["id"], Value::Null);
+    let added = site.send("POST", "artists", new.clone()).await;
+    assert_eq!(site.send("POST", "artists", new).await, added);
+    assert_eq!(site.page().await["similar"][0]["id"], added["id"]);
 }

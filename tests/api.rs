@@ -23,6 +23,8 @@ async fn app(sql: &'static str) -> (tempfile::TempDir, Db, Router) {
     let providers = Providers {
         discographies: Vec::new(),
         registry: Arc::new(common::Links::default()),
+        biographers: Vec::new(),
+        similar: Arc::new(common::Reader::default()),
     };
     let discography = DiscographyJob::new(db.clone(), providers);
     let app = App {

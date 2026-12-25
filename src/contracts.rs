@@ -140,6 +140,21 @@ impl<T> From<Result<Option<T>, ProviderError>> for Outcome<T> {
     }
 }
 
+/// Tells who an artist is.
+pub trait Biographer: Send + Sync {
+    fn name(&self) -> &'static str;
+    /// `links` are the artist's pages elsewhere, from an [`ArtistRecord`].
+    fn about<'a>(&'a self, mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Biography {
+    /// Plain text, with a line break between paragraphs.
+    pub text: String,
+    /// Where it can be read in full, which must be shown with the text.
+    pub url: String,
+}
+
 /// Where the user's listening history is kept.
 pub trait ListeningHistory: Send + Sync {
     fn id(&self) -> &'static str;
@@ -164,6 +179,7 @@ pub struct PlayedArtist {
 /// Which artists sound like a given one.
 pub trait SimilarArtists: Send + Sync {
     fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
     /// Similar artists, most similar first.
     fn similar_to<'a>(
         &'a self,

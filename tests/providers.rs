@@ -4,10 +4,15 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vibedigger::contracts::{ArtistRegistry, Discography, Outcome, ProviderError};
+use vibedigger::contracts::{
+    ArtistRef, ArtistRegistry, Biographer, Discography, Outcome, ProviderError, SimilarArtists,
+};
+use vibedigger::providers::audiodb::AudioDb;
 use vibedigger::providers::deezer::Deezer;
 use vibedigger::providers::itunes::Itunes;
+use vibedigger::providers::listenbrainz::ListenBrainz;
 use vibedigger::providers::musicbrainz::MusicBrainz;
+use vibedigger::providers::wikipedia::Wikipedia;
 use vibedigger::rules::discography::ReleaseKind;
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -287,4 +292,64 @@ fn artist_addresses_are_recognised() {
     ] {
         assert_eq!(deezer.artist_id_in(url).as_deref(), id, "{url}");
     }
+}
+
+#[tokio::test]
+async fn a_biography_from_theaudiodb() {
+    let server = MockServer::start().await;
+    let known = json!({"artists": [{"idArtist": "111", "strBiographyEN": " A French duo.\n"}]});
+    for (id, body) in [(AIR, known), ("nobody", json!({"artists": null}))] {
+        Mock::given(path("/artist-mb.php"))
+            .and(query_param("i", id))
+            .respond_with(ok(body))
+            .mount(&server)
+            .await;
+    }
+    let audiodb = AudioDb::new(client(), &server.uri());
+    let about = results(audiodb.about(AIR, &[]).await);
+    assert_eq!(about.text, "A French duo.");
+    assert_eq!(about.url, "https://www.theaudiodb.com/artist/111");
+    assert_eq!(audiodb.about("nobody", &[]).await, Outcome::Empty);
+}
+
+#[tokio::test]
+async fn a_biography_from_wikipedia_by_way_of_wikidata() {
+    let server = MockServer::start().await;
+    let item = json!({"entities": {"Q1": {"sitelinks": {"enwiki": {"title": "Air (band)"}}}}});
+    answer(&server, "/items", item).await;
+    let page = json!({"title": "Air (band)", "extract": "Air are a duo.",
+                      "fullurl": "https://en.wikipedia.org/wiki/Air_(band)"});
+    Mock::given(path("/articles"))
+        .and(query_param("titles", "Air (band)"))
+        .respond_with(ok(json!({"query": {"pages": [page]}})))
+        .mount(&server)
+        .await;
+    let at = |path: &str| format!("{}{path}", server.uri());
+    let wikipedia = Wikipedia::new(client(), &at("/articles"), &at("/items"));
+    let links = ["https://www.wikidata.org/wiki/Q1".to_owned()];
+    let about = results(wikipedia.about(AIR, &links).await);
+    assert_eq!(about.text, "Air are a duo.");
+    assert_eq!(about.url, "https://en.wikipedia.org/wiki/Air_(band)");
+    assert_eq!(wikipedia.about(AIR, &[]).await, Outcome::Empty);
+}
+
+#[tokio::test]
+async fn similar_artists_are_scored_against_the_best() {
+    let server = MockServer::start().await;
+    let row =
+        |id: &str, name: &str, score: u32| json!({"artist_mbid": id, "name": name, "score": score});
+    let rows = json!([
+        row("b", "Zero 7", 50),
+        row("a", "Röyksopp", 200),
+        row(AIR, "Air", 900)
+    ]);
+    answer(&server, "/similar-artists/json", rows).await;
+    let listenbrainz = ListenBrainz::new(client(), &server.uri());
+    let air = ArtistRef {
+        name: "Air".into(),
+        mbid: Some(AIR.into()),
+    };
+    let similar = results(listenbrainz.similar_to(&air, 10).await);
+    let similar: Vec<_> = similar.iter().map(|a| (a.name.as_str(), a.score)).collect();
+    assert_eq!(similar, [("Röyksopp", 1.0), ("Zero 7", 0.25)]);
 }

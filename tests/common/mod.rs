@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use vibedigger::contracts::{
-    Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, ProviderError,
-    Release, ReleaseSong,
+    Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Discography,
+    FoundArtist, Outcome, ProviderError, Release, ReleaseSong, SimilarArtist, SimilarArtists,
 };
 use vibedigger::rules::discography::ReleaseKind;
 
@@ -142,5 +142,54 @@ impl ArtistRegistry for Links {
             links: links.clone(),
         });
         Box::pin(async move { record.map_or(Outcome::Empty, Outcome::Results) })
+    }
+}
+
+/// Knows everybody whose links say "wiki", and that Zero 7 sounds like them.
+#[derive(Default)]
+pub struct Reader {
+    pub is_down: Mutex<bool>,
+}
+
+impl Biographer for Reader {
+    fn name(&self) -> &'static str {
+        "reader"
+    }
+
+    fn about<'a>(&'a self, mbid: &'a str, links: &'a [String]) -> Answer<'a, Outcome<Biography>> {
+        let answer = if *self.is_down.lock().unwrap() {
+            Outcome::AccessError(ProviderError::RateLimited)
+        } else if links.iter().any(|link| link == "wiki") {
+            Outcome::Results(Biography {
+                text: format!("About {mbid}."),
+                url: "https://wiki.test/air".to_owned(),
+            })
+        } else {
+            Outcome::Empty
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+impl SimilarArtists for Reader {
+    fn id(&self) -> &'static str {
+        "reader"
+    }
+
+    fn name(&self) -> &'static str {
+        "reader"
+    }
+
+    fn similar_to<'a>(
+        &'a self,
+        _artist: &'a ArtistRef,
+        _limit: usize,
+    ) -> Answer<'a, Outcome<Vec<SimilarArtist>>> {
+        let zero_7 = SimilarArtist {
+            name: "Zero 7".to_owned(),
+            mbid: Some("mbid-zero".to_owned()),
+            score: 1.0,
+        };
+        Box::pin(async move { Outcome::Results(vec![zero_7]) })
     }
 }
