@@ -4,6 +4,12 @@ permissions:
   contents: read
 jobs:
   live:
+    strategy:
+      fail-fast: false
+      matrix:
+        artist: ["Michael Bublé", "Andrea Bocelli", "Vũ", "Lân Nhã", "Trúc Nhân", audiodb]
+    env:
+      ARTIST: ${{ matrix.artist }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
