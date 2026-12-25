@@ -26,6 +26,17 @@ The artists, albums, and covers in the screenshots are fictional.
 - **The published Docker image supports x86-64 only.** For other processors, you must build the image
   yourself.
 
+## Memory use
+
+| State | Memory |
+| --- | --- |
+| Idle | 24 MB |
+| 24 clients reading lists | 26 MB |
+| Scanning, searching, and importing | 38 MB at most |
+
+Measured with a generated library of 100,000 songs on x86-64. These figures do not include ffmpeg,
+slskd, or your media server. See the [benchmark](docs/development.md#memory-benchmark).
+
 ## What vibedigger does
 
 - Shows which albums and songs of an artist you have, and which you are missing.
@@ -36,12 +47,6 @@ The artists, albums, and covers in the screenshots are fictional.
 
 vibedigger does not play video, stream to mobile apps, manage playlists, or load plugins. The play
 button on an album page is for checking a song. Use a media server, such as Plex, to listen.
-
-## Resource use
-
-In [a benchmark](docs/development.md#memory-benchmark) with a generated library of 100,000 songs,
-vibedigger used 25 MB of memory when idle and a maximum of 41 MB. These figures do not include
-ffmpeg, slskd, or your media server.
 
 ## Quickstart
 

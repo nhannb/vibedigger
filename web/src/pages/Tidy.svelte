@@ -11,6 +11,7 @@
     type Task,
   } from "../lib/api.ts";
   import CheckFiles from "../lib/CheckFiles.svelte";
+  import History from "../lib/History.svelte";
   import { ago, count, number } from "../lib/format.ts";
   import { address, route } from "../lib/route.svelte.ts";
 
@@ -51,13 +52,6 @@
 
   const plan = $derived(plans?.find((one) => one.task === task));
   const isBusy = $derived(plan?.state === "making" || plan?.state === "applying");
-  /** Earlier ones that can still be taken back. */
-  const undoable = $derived(
-    task === "retag" || task === "lyrics"
-      ? []
-      : (plans ?? []).filter((one) => one.task === task && one.state === "done" && one.done > 0),
-  );
-
   async function load(task: Task, page: number) {
     clearTimeout(timer);
     try {
@@ -165,13 +159,13 @@
     >
       {plan ? "Look again" : "See what would change"}
     </button>
-    {#each undoable as one (one.id)}
-      <button type="button" disabled={isBusy} onclick={() => act(one.id, "undo")}>
-        Undo {count(one.done, "change")} from {ago(one.applied_at ?? one.created_at)}
-      </button>
-    {/each}
   </p>
 {/if}
+
+{#snippet history()}
+  <History {plans} {tasks} undo={(id) => act(id, "undo")} />
+{/snippet}
+{#if plans && !showsBoxes}{@render history()}{/if}
 
 {#if lyrics && lyrics.waiting + lyrics.found + lyrics.instrumental + lyrics.none > 0}
   <p>
@@ -247,6 +241,8 @@
     </nav>
   {/if}
 {/if}
+
+{#if showsBoxes}{@render history()}{/if}
 
 <CheckFiles />
 

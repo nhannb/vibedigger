@@ -148,10 +148,10 @@ It needs ffmpeg and about 1 GB of temporary disk space.
 
 | State | Measured | Limit |
 | --- | --- | --- |
-| Idle after the first scan | 25 MB | 30 MB |
+| Idle after the first scan | 24 MB | 30 MB |
 | 24 clients reading lists | 26 MB | 50 MB |
-| Scan, search, import, and preview of 100,000 changes | 41 MB | 100 MB |
+| Scan, search, import, and preview of 100,000 changes | 38 MB | 100 MB |
 
-The app keeps about 39 MB after this work. ffmpeg runs as a separate program and is not counted. The
+The app keeps about 37 MB after this work. ffmpeg runs as a separate program and is not counted. The
 Docker image sets `MALLOC_` variables so that memory is released sooner. Without them, the maximum is
 64 MB.
