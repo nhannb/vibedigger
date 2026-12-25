@@ -35,7 +35,9 @@
     position: relative;
     aspect-ratio: 1;
     overflow: hidden;
-    background: var(--line);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
   }
   img {
     position: absolute;
@@ -59,6 +61,8 @@
     overflow-wrap: anywhere;
     font-size: 1.1rem;
     line-height: 1.2;
+    font-family: var(--mono);
+    letter-spacing: -0.03em;
     font-weight: 700;
     color: var(--quiet);
     background: linear-gradient(

@@ -44,38 +44,42 @@
 
 <svelte:window onhashchange={follow} />
 
-<header>
-  <a class="name" href="#/artists">vibedigger</a>
-  <nav>
-    {#each Object.entries(links) as [page, text] (page)}
-      <a href="#/{page}" aria-current={route.page === page ? "page" : undefined}>{text}</a>
-    {/each}
-  </nav>
-  <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
-</header>
+<div class="shell">
+  <header>
+    <a class="name" href="#/artists">vibedigger</a>
+    <nav>
+      {#each Object.entries(links) as [page, text] (page)}
+        <a href="#/{page}" aria-current={page.startsWith(route.page) ? "page" : undefined}>{text}</a>
+      {/each}
+    </nav>
+    <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
+  </header>
 
-{#if unreachable}
-  <p class="status" role="status">The app is not answering.</p>
-{:else}
-  <Status {library} {refresh} />
-{/if}
+  <div class="content">
+    {#if unreachable}
+      <p class="status" role="status">The app is not answering.</p>
+    {:else}
+      <Status {library} {refresh} />
+    {/if}
 
-<main>
-  {#if route.page === "artists"}
-    <Artists {version} />
-  {:else if route.page === "albums"}
-    <Albums {version} />
-  {:else if route.page === "artist"}
-    {#key route.argument}
-      <Artist id={Number(route.argument)} {version} />
-    {/key}
-  {:else if route.page === "album"}
-    {#key route.argument}
-      <Album id={Number(route.argument)} {version} />
-    {/key}
-  {:else if route.page === "files" && isProblem(route.argument)}
-    <Files problem={route.argument} {version} />
-  {:else}
-    <p>This page does not exist.</p>
-  {/if}
-</main>
+    <main>
+      {#if route.page === "artists"}
+        <Artists {version} />
+      {:else if route.page === "albums"}
+        <Albums {version} />
+      {:else if route.page === "artist"}
+        {#key route.argument}
+          <Artist id={Number(route.argument)} {version} />
+        {/key}
+      {:else if route.page === "album"}
+        {#key route.argument}
+          <Album id={Number(route.argument)} {version} />
+        {/key}
+      {:else if route.page === "files" && isProblem(route.argument)}
+        <Files problem={route.argument} {version} />
+      {:else}
+        <p>This page does not exist.</p>
+      {/if}
+    </main>
+  </div>
+</div>
