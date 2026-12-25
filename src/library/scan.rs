@@ -50,7 +50,7 @@ pub enum ScanError {
     Folder(PathBuf, io::Error),
     #[error("the music folder is empty, but the library has {0} files. Is the drive connected?")]
     Empty(usize),
-    #[error("{lost} of {known} files are gone. Is a drive disconnected? Nothing was changed")]
+    #[error("{lost} of {known} files are gone. Is a drive disconnected? Nothing was changed.")]
     TooManyLost { lost: usize, known: usize },
     #[error(transparent)]
     Database(#[from] DbError),
