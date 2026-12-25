@@ -206,9 +206,13 @@ fn cards(
             let here = rows.iter().filter_map(|row| Some(owned.get(&row.id)?.here));
             count.here = here.max().unwrap_or(0);
         }
-        // Sorted by the shown release. The id leads back to the card.
+        // The album came out with its first edition, whichever is shown.
+        let dates = releases.iter().filter_map(|release| release.date.clone());
+        let date = dates.filter(|date| !date.is_empty()).min();
+        // The id leads back to the card.
         order.push(Release {
             id: family.to_string(),
+            date: date.clone(),
             ..shown.clone()
         });
         let source = providers.iter().find(|p| p.id() == shown.source);
@@ -216,7 +220,7 @@ fn cards(
             id: target.id,
             title: shown.title.clone(),
             kind: shown.kind,
-            release_date: shown.date.clone(),
+            release_date: date,
             cover_url: shown.cover_url.clone().or(edition.cover_url.clone()),
             also: shown.also.clone(),
             source: source.map(|p| p.name()),

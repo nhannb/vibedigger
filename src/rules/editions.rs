@@ -2,11 +2,12 @@
 //! from. From SoulSync's `core/edition_grouping.py` and
 //! `core/metadata/canonical_version.py`.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::discography::{ReleaseKind, name_key, release_year};
+use super::discography::{ReleaseKind, clearly_other_size, name_key, release_year};
 use super::text::{pattern, ratio, strip};
 use crate::contracts::Release;
 
@@ -177,6 +178,7 @@ pub fn choose_editions(
 /// SoulSync groups by type and [`family_key`]. This also keeps apart releases
 /// that share one plain title and came out in other years, such as Weezer's
 /// several albums called "Weezer". Fused, only one of them would be completed.
+/// And it joins what two sources only wrote differently, see [`joined`].
 pub fn families(releases: &[Release]) -> Vec<Vec<usize>> {
     let key = |release: &Release| {
         let kind = match release.kind {
@@ -195,17 +197,130 @@ pub fn families(releases: &[Release]) -> Vec<Vec<usize>> {
             Some((_, group)) => group.push(i),
         }
     }
-    groups
+    let albums = groups
         .into_iter()
         .flat_map(|((_, title, _), group)| split_by_year(releases, &title, group))
-        .collect()
+        .collect();
+    joined(releases, albums)
+}
+
+/// Joins the groups that are one album under two sources' ways of writing it:
+/// "Crazy [Live]" and "Crazy (Live)", or a reissue that one source dates by
+/// its first release and the other by its own.
+fn joined(releases: &[Release], groups: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let written: Vec<Written> = releases.iter().map(Written::new).collect();
+    // How often each source has a title. Of Weezer's albums called "Weezer"
+    // the number of songs says nothing.
+    let mut albums: HashMap<(&str, &str), usize> = HashMap::new();
+    for group in &groups {
+        let names = group.iter().map(|&i| {
+            let source = releases[i].source.as_str();
+            (source, written[i].title.as_str())
+        });
+        for name in names.collect::<HashSet<_>>() {
+            *albums.entry(name).or_default() += 1;
+        }
+    }
+    let is_only = |i: usize| albums[&(releases[i].source.as_str(), written[i].title.as_str())] == 1;
+    let is_one = |a: usize, b: usize| {
+        let (one, other) = (&releases[a], &releases[b]);
+        if one.source == other.source || clearly_other_size(one, other) {
+            return false;
+        }
+        let same_size = one.tracks.is_some() && one.tracks == other.tracks;
+        if one.kind != other.kind && !same_size && one.tracks.is_some() && other.tracks.is_some() {
+            return false;
+        }
+        if written[a].title != written[b].title {
+            // A guest or a composer that only one source names.
+            return written[a].is_shorter(&written[b], same_date(one, other), near(one, other))
+                || written[b].is_shorter(&written[a], same_date(one, other), near(one, other));
+        }
+        let is_long = one.tracks.is_some_and(|tracks| tracks >= LONG_ENOUGH);
+        near(one, other) || (same_size && is_long && is_only(a) && is_only(b))
+    };
+    let mut albums: Vec<Vec<usize>> = Vec::new();
+    for group in groups {
+        let known = albums
+            .iter_mut()
+            .find(|album| album.iter().any(|&a| group.iter().any(|&b| is_one(a, b))));
+        match known {
+            Some(album) => album.extend(group),
+            None => albums.push(group),
+        }
+    }
+    albums
+}
+
+/// With this many songs, the same number of them is no coincidence.
+const LONG_ENOUGH: u32 = 5;
+
+/// A title without what sources write differently.
+struct Written {
+    title: String,
+    /// Without the guests, if it names any.
+    without_guests: Option<String>,
+    /// Without the composer before the colon, if there is one.
+    without_composer: Option<String>,
+}
+
+impl Written {
+    fn new(release: &Release) -> Self {
+        static GUESTS: LazyLock<Regex> =
+            LazyLock::new(|| pattern(r"\s*[(\[](?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]"));
+        let family = family_key(&release.title);
+        let without_guests = GUESTS.replace(&family, " ");
+        let composer = family.split_once(": ").map(|(_, title)| plain(title));
+        Self {
+            title: plain(&family),
+            without_guests: (without_guests != family).then(|| plain(&without_guests)),
+            without_composer: composer,
+        }
+    }
+
+    /// Whether this is the other title without its guests or its composer. A
+    /// version with a guest is often a later recording, so the date must agree.
+    fn is_shorter(&self, other: &Self, same_date: bool, near: bool) -> bool {
+        (same_date && other.without_guests.as_ref() == Some(&self.title))
+            || (near && other.without_composer.as_ref() == Some(&self.title))
+    }
+}
+
+/// The words of a title that count: no punctuation, and not "the", "EP" or
+/// "version", which sources add as they like.
+fn plain(title: &str) -> String {
+    let key = name_key(&title.replace(['(', ')', '[', ']'], " "));
+    let words = key.split(' ');
+    let words: Vec<&str> = words
+        .filter(|word| !["the", "ep", "version"].contains(word))
+        .collect();
+    if words.is_empty() {
+        key
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Years at most one apart, or unknown.
+fn near(a: &Release, b: &Release) -> bool {
+    match (release_year(a), release_year(b)) {
+        (Some(a), Some(b)) => (a - b).abs() <= 1,
+        _ => true,
+    }
+}
+
+/// One day, or one year where a source knows no more. iTunes then says the
+/// first of January.
+fn same_date(a: &Release, b: &Release) -> bool {
+    let is_vague = |date: &str| date.len() <= 4 || date.ends_with("-01-01");
+    match (a.date.as_deref(), b.date.as_deref()) {
+        (Some(a), Some(b)) => a == b || ((is_vague(a) || is_vague(b)) && a.get(..4) == b.get(..4)),
+        _ => false,
+    }
 }
 
 fn split_by_year(releases: &[Release], title: &str, group: Vec<usize>) -> Vec<Vec<usize>> {
-    let same_year = |a: usize, b: usize| match (year(releases, a), year(releases, b)) {
-        (Some(a), Some(b)) => (a - b).abs() <= 1,
-        _ => true,
-    };
+    let same_year = |a: usize, b: usize| near(&releases[a], &releases[b]);
     let (plain, worded): (Vec<usize>, Vec<usize>) = group
         .iter()
         .partition(|&&i| name_key(&releases[i].title) == title);
@@ -232,10 +347,6 @@ fn split_by_year(releases: &[Release], title: &str, group: Vec<usize>) -> Vec<Ve
         albums.push(others);
     }
     albums
-}
-
-fn year(releases: &[Release], i: usize) -> Option<i32> {
-    release_year(&releases[i])
 }
 
 /// The position of the edition to complete. An edition of unknown size is only
@@ -402,6 +513,74 @@ mod tests {
             release("Weezer", "1995", 10),
         ];
         assert_eq!(families(&weezer), [vec![0, 3], vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn two_ways_of_writing_one_release_are_one() {
+        let from = |source: &str, title: &str, date: &str, tracks: u32| {
+            let mut release = release(title, date, tracks);
+            release.source = source.into();
+            release.tracks = Some(tracks).filter(|n| *n > 0);
+            if tracks == 1 {
+                release.kind = ReleaseKind::Single;
+            }
+            release
+        };
+        let same = |a: Release, b: Release| families(&[a, b]).len() == 1;
+        // Real answers about Michael Bublé and Andrea Bocelli.
+        for (a, b) in [
+            (
+                from("deezer", "Crazy (with Jon Batiste) (Live)", "2022-08-26", 1),
+                from("itunes", "Crazy (with Jon Batiste) [Live]", "2022-08-26", 1),
+            ),
+            (
+                from("deezer", "Vivo Por Ella", "2024-08-30", 1),
+                from("itunes", "Vivo Por Ella (feat. KAROL G)", "2024-08-30", 1),
+            ),
+            (
+                from("deezer", "Verdi: Aida", "2016-07-22", 33),
+                from("musicbrainz", "Aida", "2016-07-22", 0),
+            ),
+            (
+                from("deezer", "Sogno", "2015-02-09", 14),
+                from("itunes", "Sogno", "1999-01-01", 14),
+            ),
+        ] {
+            assert!(same(a.clone(), b.clone()), "{} | {}", a.title, b.title);
+        }
+        for (a, b) in [
+            // A later version with a guest, and one of a single source.
+            (
+                from("deezer", "Spicy Margarita", "2024-03-01", 1),
+                from(
+                    "itunes",
+                    "Spicy Margarita (feat. Maria Becerra)",
+                    "2024-05-03",
+                    1,
+                ),
+            ),
+            (
+                from("deezer", "Viaggio Italiano", "1997-10-06", 16),
+                from("deezer", "Viaggio Italiano", "2008-02-01", 16),
+            ),
+            // The single and the album of one name.
+            (
+                from("deezer", "Higher", "2022-03-25", 13),
+                from("itunes", "Higher", "2022-03-10", 1),
+            ),
+            (
+                from("deezer", "White Christmas", "2012-12-12", 1),
+                from("itunes", "White Christmas", "2019-11-01", 1),
+            ),
+        ] {
+            assert!(!same(a.clone(), b.clone()), "{} | {}", a.title, b.title);
+        }
+        let weezer = [
+            from("deezer", "Weezer", "1994", 10),
+            from("deezer", "Weezer", "2001", 10),
+            from("itunes", "Weezer", "2008", 10),
+        ];
+        assert_eq!(families(&weezer).len(), 3);
     }
 
     #[test]
