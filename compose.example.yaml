@@ -1,0 +1,72 @@
+# slskd, vibedigger and Plex on one server.
+#
+# Everything is below one folder on one disk, so that a finished download moves
+# into the library at once:
+#
+#   /srv/data/downloads   slskd writes here, and vibedigger takes from here
+#   /srv/data/music       the library: vibedigger writes, Plex reads
+#
+# Put the secrets into a file named .env next to this one:
+#
+#   SOULSEEK_USERNAME=...           your Soulseek account
+#   SOULSEEK_PASSWORD=...
+#   SLSKD_PASSWORD=...              for slskd's own page, where the user is slskd
+#   SLSKD_API_KEY=...               at least 16 characters that you make up
+#   VIBEDIGGER_PASSWORD=...         for the login of vibedigger
+#   VIBEDIGGER_ACOUSTID_APP_KEY=... from https://acoustid.org/my-applications
+#   VIBEDIGGER_ACOUSTID_USER_KEY=.. from https://acoustid.org/api-key
+#   VIBEDIGGER_MEDIA_SERVER_TOKEN=. your Plex token
+#
+# Then: docker compose up -d && docker compose exec vibedigger vibedigger check
+services:
+  vibedigger:
+    image: ghcr.io/nhannb/vibedigger:latest
+    restart: unless-stopped
+    # The owner of /srv/data, as in `id -u` and `id -g`.
+    user: "1000:1000"
+    ports:
+      - "8077:8077"
+    volumes:
+      - ./vibedigger:/config
+      - /srv/data:/data
+    environment:
+      VIBEDIGGER_PASSWORD: ${VIBEDIGGER_PASSWORD:?set it in .env}
+      VIBEDIGGER_SLSKD_URL: http://slskd:5030
+      VIBEDIGGER_SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+      VIBEDIGGER_ACOUSTID_APP_KEY: ${VIBEDIGGER_ACOUSTID_APP_KEY:-}
+      VIBEDIGGER_ACOUSTID_USER_KEY: ${VIBEDIGGER_ACOUSTID_USER_KEY:-}
+      # Take these three out if you have no Plex.
+      VIBEDIGGER_MEDIA_SERVER: plex
+      VIBEDIGGER_MEDIA_SERVER_URL: http://plex:32400
+      VIBEDIGGER_MEDIA_SERVER_TOKEN: ${VIBEDIGGER_MEDIA_SERVER_TOKEN:-}
+      # The music as Plex sees it.
+      VIBEDIGGER_MEDIA_SERVER_MUSIC_PATH: /data/music
+
+  slskd:
+    image: slskd/slskd:latest
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "5030:5030"
+      - "50300:50300"
+    volumes:
+      - ./slskd:/app
+      - /srv/data:/data
+    environment:
+      SLSKD_SLSK_USERNAME: ${SOULSEEK_USERNAME:-}
+      SLSKD_SLSK_PASSWORD: ${SOULSEEK_PASSWORD:-}
+      # Without one, slskd lets anybody in with the password "slskd".
+      SLSKD_PASSWORD: ${SLSKD_PASSWORD:?set it in .env}
+      SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+      SLSKD_DOWNLOADS_DIR: /data/downloads
+      # Sharing your music is what makes others share with you.
+      SLSKD_SHARED_DIR: /data/music
+
+  plex:
+    image: plexinc/pms-docker:latest
+    restart: unless-stopped
+    ports:
+      - "32400:32400"
+    volumes:
+      - ./plex:/config
+      - /srv/data/music:/data/music:ro

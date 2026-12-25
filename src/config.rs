@@ -13,12 +13,12 @@ use crate::contracts::PathMapping;
 /// An empty section means the top level.
 const ENV: &[(&str, &str, &str)] = &[
     ("VIBEDIGGER_LISTEN", "", "listen"),
+    ("VIBEDIGGER_PASSWORD", "", "password"),
     ("VIBEDIGGER_DATA_DIR", "", "data_dir"),
     ("VIBEDIGGER_MUSIC_DIR", "library", "music_dir"),
     ("VIBEDIGGER_DOWNLOADS_DIR", "library", "downloads_dir"),
     ("VIBEDIGGER_SLSKD_URL", "slskd", "url"),
     ("VIBEDIGGER_SLSKD_API_KEY", "slskd", "api_key"),
-    ("VIBEDIGGER_SLSKD_DOWNLOADS_PATH", "slskd", "downloads_path"),
     ("VIBEDIGGER_MEDIA_SERVER", "media_server", "provider"),
     ("VIBEDIGGER_MEDIA_SERVER_URL", "media_server", "url"),
     ("VIBEDIGGER_MEDIA_SERVER_TOKEN", "media_server", "token"),
@@ -43,6 +43,8 @@ const OTHER_ENV: &[&str] = &["VIBEDIGGER_CONFIG", "VIBEDIGGER_LOG"];
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub listen: SocketAddr,
+    /// Asked for by the browser, with any user name. Without one there is no login.
+    pub password: Option<Secret>,
     /// Holds the database.
     pub data_dir: PathBuf,
     pub library: Library,
@@ -66,8 +68,6 @@ pub struct Library {
 pub struct Slskd {
     pub url: String,
     pub api_key: Secret,
-    /// The downloads folder as slskd sees it, when that differs.
-    pub downloads_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -143,6 +143,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 8077)),
+            password: None,
             data_dir: "data".into(),
             library: Library::default(),
             slskd: None,
@@ -213,19 +214,23 @@ impl Config {
             target.insert((*key).to_owned(), value.into());
         }
         // toml's own message would quote the line, which can hold a key.
-        table
-            .try_into()
-            .map_err(|error: toml::de::Error| anyhow::anyhow!("wrong setting: {}", error.message()))
+        let config: Self = { table.try_into() }.map_err(|error: toml::de::Error| {
+            anyhow::anyhow!("wrong setting: {}", error.message())
+        })?;
+        // It would look like a login and let everybody in.
+        if (config.password.as_ref()).is_some_and(|password| password.expose().is_empty()) {
+            bail!("the password is empty. Leave it out if you want none");
+        }
+        Ok(config)
     }
 
     pub fn database_file(&self) -> PathBuf {
         self.data_dir.join("vibedigger.db")
     }
 
-    /// The downloads folder here and in slskd.
-    pub fn downloads_mapping(&self) -> PathMapping {
-        let theirs = self.slskd.as_ref().and_then(|s| s.downloads_path.clone());
-        mapping(&self.library.downloads_dir, theirs)
+    /// Whether anyone who reaches the address can use the app.
+    pub fn is_open_to_others(&self) -> bool {
+        self.password.is_none() && !self.listen.ip().is_loopback()
     }
 
     /// The music folder here and in the media server.
@@ -260,6 +265,10 @@ mod tests {
         assert!(config.listen.ip().is_loopback());
         assert_eq!(config.listening.provider, ListeningKind::Owned);
         assert!(config.media_server.is_none());
+        assert!(!config.is_open_to_others());
+        let env = [("VIBEDIGGER_LISTEN", "0.0.0.0:80")];
+        assert!(read("", &env).unwrap().is_open_to_others());
+        assert!(!read("password = 'x'", &env).unwrap().is_open_to_others());
     }
 
     #[test]
@@ -296,6 +305,7 @@ mod tests {
     fn mistakes_are_reported_and_secrets_stay_hidden() {
         assert!(read("lisen = 'x'", &[]).is_err());
         assert!(read("", &[("VIBEDIGGER_SLSKD_KEY", "x")]).is_err());
+        assert!(read("password = ''", &[]).is_err());
         assert!(read("[media_server]\nprovider = 'winamp'", &[]).is_err());
 
         let error = read("[slskd]\napi_key = 'hunter2'", &[]).unwrap_err();

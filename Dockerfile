@@ -23,6 +23,8 @@ COPY LICENSE NOTICE /usr/share/doc/vibedigger/
 # The user can be changed with `user:` in compose, to match the music's owner.
 RUN install -d -o 1000 -g 1000 /config
 USER 1000:1000
+# Without these, memory that was needed once is never given back.
+ENV MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=100000 MALLOC_MMAP_THRESHOLD_=100000
 ENV VIBEDIGGER_LISTEN=0.0.0.0:8077 VIBEDIGGER_DATA_DIR=/config
 VOLUME /config
 EXPOSE 8077
