@@ -1,5 +1,7 @@
 <!-- A cover that is grey where songs are missing. Colour rises with each song. -->
 <script lang="ts">
+  import { thumbnail } from "./thumbnail.ts";
+
   interface Props {
     url: string | null;
     title: string;
@@ -9,20 +11,21 @@
   let { url, title, share }: Props = $props();
 
   let failed = $state<string>();
+  const src = $derived(url ? thumbnail(url) : null);
 </script>
 
 <span class={["cover", share === undefined && "plain"]} style:--share={share ?? 0}>
-  {#if url && url !== failed}
+  {#if src && url !== failed}
     <img
       class={share === undefined ? undefined : "grey"}
-      src={url}
+      {src}
       alt=""
       loading="lazy"
       referrerpolicy="no-referrer"
-      onerror={() => (failed = url)}
+      onerror={() => (failed = url ?? undefined)}
     />
     {#if share}
-      <img class="owned" src={url} alt="" loading="lazy" referrerpolicy="no-referrer" />
+      <img class="owned" {src} alt="" loading="lazy" referrerpolicy="no-referrer" />
     {/if}
   {:else}
     <span class="blank" aria-hidden="true">{title}</span>

@@ -111,6 +111,13 @@ settings**.
   database, and therefore also in the database backups. Protect the data folder.
 - Your Soulseek account name and password are settings of slskd, not of vibedigger.
 
+## Covers
+
+Some covers come from the Cover Art Archive, which answers slowly. vibedigger keeps a copy of each of
+these in the `covers` folder in the data folder and does not fetch it again. The folder uses at most
+200 MB; the oldest covers are removed first. You can delete the folder at any time. To see a cover that
+changed at the Cover Art Archive, delete the folder and clear your browser's cache.
+
 ## Backups
 
 vibedigger copies its database to the `backups` folder in the data folder once a day and keeps the last
