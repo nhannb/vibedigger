@@ -41,3 +41,11 @@ export function ago(seconds: number) {
   if (hours < 1) return "less than an hour ago";
   return hours < 48 ? `${count(hours, "hour")} ago` : `${count(Math.floor(hours / 24), "day")} ago`;
 }
+
+/** The time of day, with the date if that was not today. */
+export function clock(seconds: number) {
+  const date = new Date(seconds * 1000);
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
+}

@@ -465,3 +465,45 @@ async fn a_surplus_copy_leaves_its_lyrics_to_the_one_that_stays() {
     walk(&work, &work, &mut found);
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[tokio::test]
+async fn undoing_an_older_run_first_takes_back_the_newer_ones() {
+    let world = World::new().await;
+    world.file("ten.mp3", "a/poor.mp3", 41).await;
+    world.file("ten.flac", "a/good.flac", 41).await;
+    let before = world.files().await;
+    let app = app(&world.db, world.root.path(), no_providers());
+    let rename = world.plan(Task::Rename).await;
+    world.apply(rename).await;
+    let surplus = world.plan(Task::Duplicates).await;
+    world.apply(surplus).await;
+    let runs = world.db.read(tidy::runs).await.unwrap();
+    let ids: Vec<i64> = runs.iter().map(|run| run.id).collect();
+    assert_eq!(ids, [surplus, rename]);
+    assert_eq!((runs[1].files, runs[1].album.as_str()), (2, "1990 - Demos"));
+
+    // The recycled file gets a new number, and the rename still finds it.
+    assert_eq!(app.tidy.undo(rename).await.unwrap(), Some(0));
+    assert_eq!(world.files().await, before);
+    assert!(world.db.read(tidy::runs).await.unwrap().is_empty());
+    assert_eq!(app.tidy.undo(rename).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_go_back_can_be_tried_again() {
+    let world = World::new().await;
+    world.file("ten.mp3", "x/one.mp3", 41).await;
+    let plan = world.plan(Task::Rename).await;
+    world.apply(plan).await;
+    // Something else took its old name.
+    fs::create_dir_all(world.music("x")).unwrap();
+    fs::write(world.music("x/one.mp3"), "in the way").unwrap();
+    assert_eq!(world.undo(plan).await, 1);
+    let runs = world.db.read(tidy::runs).await.unwrap();
+    assert_eq!((runs[0].id, runs[0].files), (plan, 1));
+
+    fs::remove_file(world.music("x/one.mp3")).unwrap();
+    assert_eq!(world.undo(plan).await, 0);
+    assert!(world.music("x/one.mp3").is_file());
+    assert!(world.db.read(tidy::runs).await.unwrap().is_empty());
+}

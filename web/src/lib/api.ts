@@ -366,6 +366,16 @@ export interface Plan {
   skipped: number;
 }
 
+/** An applied plan with files that can still go back. */
+export interface Run {
+  id: number;
+  task: Task;
+  applied_at: number;
+  files: number;
+  album: string;
+  albums: number;
+}
+
 /** The songs at each point of the search for lyrics. */
 export interface LyricsCount {
   waiting: number;

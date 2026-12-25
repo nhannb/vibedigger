@@ -206,6 +206,13 @@ changed after the list was made is skipped.
 | Rename files | Applies the name template. The default is `{artist}/{year} - {album}/{disc}-{track} {title}`. |
 | Lyrics | Lists songs without lyrics and searches for the selected songs, one or two per second. |
 
+### Undo a run
+
+**History** on the **Tidy up** page lists each run that moved files, from all tasks, newest first.
+**Undo** takes back the newest run. **Undo back to** takes back that run and all newer runs, newest
+first. If a file cannot go back, its run stays in the list, so that you can try again. A run stays in the
+list for 30 days.
+
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
 

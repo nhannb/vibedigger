@@ -580,7 +580,38 @@ pub fn restore(db: &Db, folders: &Folders, recycled: i64) -> Result<(), MoveErro
     let mut step = Move::new(Kind::Restore, Spot::work(&path)?, Spot::music(&original)?);
     step.track = track;
     carry_out(db, folders, &step)?;
+    follow_restored(db, &path, &original)?;
     remove_work_folder(folders, &path);
+    Ok(())
+}
+
+/// A restored file gets a new number. Earlier moves of it have to know that,
+/// or they could not be undone.
+fn follow_restored(db: &Db, recycled: &str, original: &str) -> Result<(), MoveError> {
+    let work = Spot::work(recycled)?.text();
+    let original = original.to_owned();
+    db.write_blocking(move |tx| {
+        let sql = "SELECT file_id FROM file_op WHERE kind = 'recycle' AND to_path = ?1
+                   ORDER BY id DESC LIMIT 1";
+        let old: Option<i64> = tx
+            .query_row(sql, [work], |row| row.get(0))
+            .optional()?
+            .flatten();
+        let sql = "SELECT id FROM file WHERE path = ?1";
+        let new: Option<i64> = tx.query_row(sql, [original], |row| row.get(0)).optional()?;
+        let (Some(old), Some(new)) = (old, new) else {
+            return Ok(());
+        };
+        tx.execute(
+            "UPDATE plan_change SET file_id = ?2 WHERE file_id = ?1",
+            [old, new],
+        )?;
+        tx.execute(
+            "UPDATE file_op SET file_id = ?2 WHERE file_id = ?1",
+            [old, new],
+        )?;
+        Ok(())
+    })?;
     Ok(())
 }
 
