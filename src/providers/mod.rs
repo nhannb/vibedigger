@@ -10,8 +10,8 @@ use anyhow::Context;
 
 use crate::config::{Config, ListeningKind, MediaServerKind, Secret};
 use crate::contracts::{
-    ArtistRegistry, Biographer, Discography, FileSharing, ListeningHistory, MediaServer, Pictures,
-    RecordingRegistry, SimilarArtists, SoundRegistry,
+    ArtistRegistry, Biographer, Discography, FileSharing, ListeningHistory, LyricsSource,
+    MediaServer, Pictures, RecordingRegistry, SimilarArtists, SoundRegistry,
 };
 
 pub mod acoustid;
@@ -20,6 +20,7 @@ pub mod deezer;
 mod http;
 pub mod itunes;
 pub mod listenbrainz;
+pub mod lrclib;
 pub mod musicbrainz;
 pub mod pictures;
 pub mod plex;
@@ -31,6 +32,7 @@ use audiodb::AudioDb;
 use deezer::Deezer;
 use itunes::Itunes;
 use listenbrainz::{ListenBrainz, Plays};
+use lrclib::Lrclib;
 use musicbrainz::MusicBrainz;
 use pictures::WebPictures;
 use plex::Plex;
@@ -49,6 +51,8 @@ pub struct Providers {
     pub similar: Arc<dyn SimilarArtists>,
     pub recordings: Arc<dyn RecordingRegistry>,
     pub pictures: Arc<dyn Pictures>,
+    /// Asked in this order until one has the song.
+    pub lyrics: Vec<Arc<dyn LyricsSource>>,
     /// These three only exist when the user has set them up.
     pub sharing: Option<Arc<dyn FileSharing>>,
     pub sounds: Option<Arc<dyn SoundRegistry>>,
@@ -105,6 +109,7 @@ impl Providers {
             biographers: vec![audiodb, wikipedia],
             similar: listenbrainz,
             recordings: musicbrainz,
+            lyrics: vec![Arc::new(Lrclib::new(client.clone(), lrclib::URL))],
             pictures: Arc::new(WebPictures::new(client)),
             sharing,
             sounds,

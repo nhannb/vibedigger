@@ -132,7 +132,8 @@ impl TidyJob {
     pub async fn undo(&self, plan: i64) -> Result<Option<usize>, DbError> {
         let _busy = self.busy.lock().await;
         let is_done = self.db.read(move |c| {
-            let sql = "SELECT state = 'done' AND task != 'retag' FROM plan WHERE id = ?1";
+            let sql =
+                "SELECT state = 'done' AND task NOT IN ('retag', 'lyrics') FROM plan WHERE id = ?1";
             c.query_row(sql, [plan], |row| row.get(0)).optional()
         });
         if is_done.await? != Some(true) {
@@ -162,6 +163,7 @@ impl TidyJob {
                 Task::Duplicates => automatic.duplicates,
                 Task::Retag => automatic.retag,
                 Task::Rename => automatic.rename,
+                Task::Lyrics => automatic.lyrics,
             };
             if !is_on {
                 continue;

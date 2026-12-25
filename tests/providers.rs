@@ -6,14 +6,15 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use vibedigger::contracts::{
     ArtistRef, ArtistRegistry, Biographer, Discography, FileSharing, LibraryPath, ListeningHistory,
-    MediaServer, Outcome, PathMapping, Period, ProviderError, SimilarArtists, SoundRegistry,
-    TransferState,
+    Lyrics, LyricsSource, MediaServer, Outcome, PathMapping, Period, ProviderError, SimilarArtists,
+    Singing, SoundRegistry, TransferState,
 };
 use vibedigger::providers::acoustid::AcoustId;
 use vibedigger::providers::audiodb::AudioDb;
 use vibedigger::providers::deezer::Deezer;
 use vibedigger::providers::itunes::Itunes;
 use vibedigger::providers::listenbrainz::{ListenBrainz, Plays};
+use vibedigger::providers::lrclib::Lrclib;
 use vibedigger::providers::musicbrainz::MusicBrainz;
 use vibedigger::providers::plex::Plex;
 use vibedigger::providers::slskd::Slskd;
@@ -676,4 +677,70 @@ async fn albums_are_found_by_any_words() {
     let albums = results(musicbrainz.search_albums("moon safari", None).await);
     assert_eq!(albums[0].artist, "Air");
     assert_eq!(results(musicbrainz.release(AIR).await), albums[0]);
+}
+
+#[tokio::test]
+async fn lyrics_from_lrclib() {
+    let server = MockServer::start().await;
+    let song = |title: &str| Singing {
+        title: title.into(),
+        artist: "Air feat. Beth Hirsch".into(),
+        album: "Moon Safari".into(),
+        duration_ms: 268_400,
+    };
+    let found = |artist: &str, seconds: f64, plain: Value, synced: Value| {
+        json!({"id": 1, "trackName": "All I Need", "artistName": artist, "albumName": "x",
+               "duration": seconds, "instrumental": false, "plainLyrics": plain,
+               "syncedLyrics": synced})
+    };
+    let exact = found(
+        "Air",
+        268.0,
+        json!("All I need"),
+        json!("[00:20.10] All I need"),
+    );
+    Mock::given(path("/api/get"))
+        .and(query_param("track_name", "All I Need"))
+        .and(query_param("artist_name", "Air feat. Beth Hirsch"))
+        .and(query_param("album_name", "Moon Safari"))
+        .and(query_param("duration", "268"))
+        .respond_with(ok(exact))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let lrclib = Lrclib::new(client(), &server.uri());
+    let timed = Lyrics::Timed("[00:20.10] All I need".into());
+    assert_eq!(results(lrclib.lyrics(&song("All I Need")).await), timed);
+
+    // Without an exact match, only the same song by the same artist will do.
+    let missing = json!({"code": 404, "name": "TrackNotFound", "message": "Failed to find"});
+    Mock::given(path("/api/get"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(missing))
+        .mount(&server)
+        .await;
+    let list = json!([
+        found("Someone", 268.0, json!("no"), json!("[00:01.00] no")),
+        found("Air", 300.0, json!("no"), json!("[00:01.00] no")),
+        found("Air", 268.0, json!("plain"), Value::Null),
+        found("Air", 270.0, Value::Null, json!("[00:01.00] yes")),
+    ]);
+    Mock::given(path("/api/search"))
+        .and(query_param("track_name", "All I Need"))
+        .and(query_param("artist_name", "Air"))
+        .respond_with(ok(list))
+        .mount(&server)
+        .await;
+    let timed = Lyrics::Timed("[00:01.00] yes".into());
+    assert_eq!(results(lrclib.lyrics(&song("All I Need")).await), timed);
+    Mock::given(path("/api/search"))
+        .and(query_param("track_name", "Kelly"))
+        .respond_with(ok(json!([])))
+        .mount(&server)
+        .await;
+    assert_eq!(lrclib.lyrics(&song("Kelly")).await, Outcome::Empty);
+    server.reset().await;
+    let broken = Mock::given(path("/api/get")).respond_with(ResponseTemplate::new(400));
+    broken.mount(&server).await;
+    let answer = lrclib.lyrics(&song("Kelly")).await;
+    assert!(matches!(answer, Outcome::AccessError(_)), "{answer:?}");
 }

@@ -347,10 +347,16 @@ async fn own_an_mp3(world: &World) {
 async fn an_mp3_makes_way_for_a_flac_and_can_come_back() {
     let world = World::new().await;
     own_an_mp3(&world).await;
+    let music = world.root.path().join("music");
+    fs::write(music.join("Air/old.lrc"), "[00:01.00] la").unwrap();
     world.peers.share("ann", SEXY_BOY, &world.flac());
     world.job.take_upgrades().await.unwrap();
     world.until_over().await;
-    assert_eq!(world.music(), HashSet::from([IMPORTED.to_owned()]));
+    let lyrics = IMPORTED.replace(".flac", ".lrc");
+    assert_eq!(
+        world.music(),
+        HashSet::from([IMPORTED.to_owned(), lyrics.clone()])
+    );
     let old: String = world.ask("SELECT original_path FROM recycled").await;
     assert_eq!(old, "Air/old.mp3");
 
@@ -364,7 +370,11 @@ async fn an_mp3_makes_way_for_a_flac_and_can_come_back() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(world.music().len(), 2);
+    assert_eq!(world.music().len(), 4);
+    for lyrics in [&lyrics, "Air/old.lrc"] {
+        let text = fs::read_to_string(music.join(lyrics)).unwrap();
+        assert_eq!(text, "[00:01.00] la");
+    }
     let track: i64 = world
         .ask("SELECT track_id FROM file WHERE path = 'Air/old.mp3'")
         .await;

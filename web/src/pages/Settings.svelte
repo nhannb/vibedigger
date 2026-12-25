@@ -42,6 +42,7 @@
     retag: "Correct tags",
     duplicates: "Recycle surplus copies of a song",
     merge: "Move songs to the edition that is being completed",
+    lyrics: "Fetch missing lyrics",
   };
 </script>
 
@@ -127,6 +128,18 @@
     <p class="quiet">
       You can use {"{artist}"}, {"{album}"}, {"{year}"}, {"{disc}"}, {"{track}"} and {"{title}"}.
       New downloads get this name. For files that you have, open “Tidy up”.
+    </p>
+
+    <h2>Lyrics</h2>
+    <p>
+      <label>
+        <input type="checkbox" bind:checked={preferences.lyrics} />
+        Look for the lyrics of new songs
+      </label>
+    </p>
+    <p class="quiet">
+      They are saved beside the song. Lyrics that are there already are never replaced. For songs
+      that you have, open “Tidy up”.
     </p>
 
     <h2>Without asking</h2>

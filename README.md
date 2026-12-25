@@ -134,9 +134,22 @@ A song that you have already is not ticked. If you tick it, the old file goes to
 Any other file that has the name is left alone, and the new one gets a "(2)". An album that no service
 lists cannot be imported.
 
+## Lyrics
+
+After a song is imported, the app looks for its lyrics at [LRCLIB](https://lrclib.net) and saves them
+beside it: `1-02 Sexy Boy.lrc`, with the time of each line. Lyrics without times go into a `.txt`
+file, which Plex shows too. This happens after the import, which never waits for it. It is on until
+you switch it off in **Settings**.
+
+Lyrics must have the same title, artist and length as the song. When LRCLIB does not answer, the song
+stays on the list. When it has none, the app asks again after 30 days, four times at most.
+
+Lyrics that are there are never overwritten. They follow their song when it is renamed, merged,
+recycled, replaced by a better file or imported from your folder.
+
 ## Tidy up
 
-Four tasks put the library in order. Each lists every change first, and does only what you leave
+Five tasks put the library in order. Each lists every change first, and does only what you leave
 ticked. A file that changed since the list was made is left alone.
 
 - **Merge editions** moves songs from other editions and singles to the edition being completed.
@@ -144,6 +157,8 @@ ticked. A file that changed since the list was made is left alone.
   tags.
 - **Correct tags** writes what the providers list. This one cannot be undone.
 - **Rename files** follows the template, `{artist}/{year} - {album}/{disc}-{track} {title}` at first.
+- **Lyrics** lists the songs without lyrics, and looks for those that you leave ticked. They arrive one
+  after the other, one or two a second.
 
 The settings page can let each task run on its own after every scan. The quarantine and the recycle
 bin are emptied of what is older than 30 days.
@@ -201,9 +216,9 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
 
 Releases are looked up at Deezer, iTunes and MusicBrainz, biographies at TheAudioDB and Wikipedia,
-and similar artists at ListenBrainz. None needs a key. MusicBrainz asks every app for a web address
-or email to write to, and may block one without it. Put yours in `metadata.contact`. It is sent to
-all of them with each request.
+similar artists at ListenBrainz and lyrics at LRCLIB. None needs a key. MusicBrainz asks every app
+for a web address or email to write to, and may block one without it. Put yours in
+`metadata.contact`. It is sent to all of them with each request.
 
 `VIBEDIGGER_LOG` sets the log level, for example `debug`.
 

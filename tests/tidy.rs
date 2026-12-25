@@ -10,7 +10,7 @@ use std::path::Path;
 use common::{app, no_providers, noise};
 use vibedigger::contracts::LibraryPath;
 use vibedigger::db::Db;
-use vibedigger::library::moves::Folders;
+use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{Progress, look_at, scan};
 use vibedigger::library::sheet::{Sheet, write_tags};
 use vibedigger::library::tidy::{self, Task};
@@ -421,4 +421,47 @@ async fn tasks_run_on_their_own_only_when_they_are_switched_on() {
     app.tidy.run_automatic().await.unwrap();
     let files = world.files().await;
     assert!(files.contains_key("Air/1990 - Demos/1-01 One.mp3"));
+}
+
+#[tokio::test]
+async fn lyrics_go_where_their_song_goes() {
+    let world = World::new().await;
+    world.file("ten.mp3", "x/one.mp3", 41).await;
+    fs::write(world.music("x/one.lrc"), "[00:01.00] one").unwrap();
+    fs::write(world.music("x/one.jpg"), "a picture").unwrap();
+    let plan = world.plan(Task::Rename).await;
+    world.apply(plan).await;
+    let lyrics = world.music("Air/1990 - Demos/1-01 One.lrc");
+    assert_eq!(fs::read_to_string(&lyrics).unwrap(), "[00:01.00] one");
+    assert!(!world.music("x/one.lrc").exists() && world.music("x/one.jpg").is_file());
+    assert_eq!(world.undo(plan).await, 0);
+    assert!(!lyrics.exists() && world.music("x/one.lrc").is_file());
+}
+
+#[tokio::test]
+async fn a_surplus_copy_leaves_its_lyrics_to_the_one_that_stays() {
+    let world = World::new().await;
+    world.file("ten.mp3", "a/poor.mp3", 41).await;
+    world.file("ten.flac", "a/good.flac", 41).await;
+    fs::write(world.music("a/poor.lrc"), "[00:01.00] one").unwrap();
+    let plan = world.plan(Task::Duplicates).await;
+    world.apply(plan).await;
+    assert!(!world.music("a/poor.lrc").exists());
+    let kept = fs::read_to_string(world.music("a/good.lrc")).unwrap();
+    assert_eq!(kept, "[00:01.00] one");
+    assert_eq!(world.undo(plan).await, 0);
+    assert!(world.music("a/poor.lrc").is_file() && world.music("a/good.lrc").is_file());
+
+    // The recycle bin forgets the lyrics with the file.
+    let plan = world.plan(Task::Duplicates).await;
+    world.apply(plan).await;
+    let work = world.folders.work();
+    let mut found = Vec::new();
+    walk(&work, &work, &mut found);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let emptied = world.blocking(|db, folders| moves::delete_older(db, folders, -10));
+    emptied.await.unwrap();
+    found.clear();
+    walk(&work, &work, &mut found);
+    assert!(found.is_empty(), "{found:?}");
 }
