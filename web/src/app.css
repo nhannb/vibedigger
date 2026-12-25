@@ -1,32 +1,58 @@
-/* The NG+ look of ngplus1.com: warm charcoal or cream, ember orange, hairlines, monospace titles. */
+/* Two looks: the dark green default, and NG+ after ngplus1.com. */
 @font-face {
   font-family: "JetBrains Mono";
   src: url("./fonts/jetbrains-mono.woff2") format("woff2");
   font-weight: 100 800;
   font-display: swap;
 }
+/* The default: black and charcoal with a bright green, like the big music apps */
 :root {
-  color-scheme: light dark;
-  --paper: light-dark(#fefaf0, #1a1614);
-  --surface: light-dark(#fffdf5, #26201c);
-  --raised: light-dark(#f7f1e4, #302823);
-  --line: light-dark(#ebe1cd, #3a302a);
-  --line-strong: light-dark(#d0c0a2, #5a4b42);
-  --text: light-dark(#282319, #dcdad7);
-  --quiet: light-dark(#645a46, #b3a59b);
-  --accent: #f05a22;
-  --accent-text: light-dark(#b8400f, #f05a22);
-  --accent-fill: #c94c1d;
-  --accent-fill-hover: #b5441a;
-  --ok: light-dark(#2f7d4f, #3e9a65);
+  color-scheme: dark;
+  --paper: #121212;
+  --sidebar: #000;
+  --surface: #181818;
+  --raised: #282828;
+  --line: #2a2a2a;
+  --line-strong: #535353;
+  --current: #282828;
+  --text: #fff;
+  --quiet: #b3b3b3;
+  --accent: #1ed760;
+  --accent-text: #1ed760;
+  --accent-fill: #1ed760;
+  --accent-fill-hover: #3be477;
+  --on-accent: #000;
+  --ok: #1ed760;
   --radius: 8px;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --button-radius: 999px;
+  --display: system-ui, sans-serif;
   font:
     15px/1.5 system-ui,
     sans-serif;
   color: var(--text);
   background: var(--paper);
   accent-color: var(--accent-fill);
+}
+/* NG+: warm charcoal or cream, ember orange, hairlines, monospace titles */
+:root[data-theme="ng"] {
+  color-scheme: light dark;
+  --paper: light-dark(#fefaf0, #1a1614);
+  --sidebar: var(--paper);
+  --surface: light-dark(#fffdf5, #26201c);
+  --raised: light-dark(#f7f1e4, #302823);
+  --line: light-dark(#ebe1cd, #3a302a);
+  --line-strong: light-dark(#d0c0a2, #5a4b42);
+  --current: var(--line);
+  --text: light-dark(#282319, #dcdad7);
+  --quiet: light-dark(#645a46, #b3a59b);
+  --accent: #f05a22;
+  --accent-text: light-dark(#b8400f, #f05a22);
+  --accent-fill: #c94c1d;
+  --accent-fill-hover: #b5441a;
+  --on-accent: #fff;
+  --ok: light-dark(#2f7d4f, #3e9a65);
+  --button-radius: 8px;
+  --display: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 body {
   margin: 0;
@@ -47,8 +73,9 @@ header {
   flex-direction: column;
   gap: 1.25rem;
   padding: 1rem 0.75rem;
+  background: var(--sidebar);
   border-right: 1px solid var(--line);
-  font-family: var(--mono);
+  font-family: var(--display);
   font-size: 0.9rem;
   letter-spacing: -0.03em;
 }
@@ -74,8 +101,12 @@ header a {
   content: "";
   width: 0.7rem;
   height: 0.7rem;
-  rotate: 45deg;
+  border-radius: 50%;
   background: var(--accent);
+}
+[data-theme="ng"] .name::before {
+  border-radius: 0;
+  rotate: 45deg;
 }
 nav a {
   padding: 0.35rem 0.6rem;
@@ -86,7 +117,14 @@ nav a:hover {
 }
 header nav a[aria-current] {
   color: var(--accent-text);
-  background: var(--line);
+  background: var(--current);
+}
+.theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.1rem;
 }
 .content {
   width: 100%;
@@ -132,7 +170,7 @@ a {
 }
 h1,
 h2 {
-  font-family: var(--mono);
+  font-family: var(--display);
   letter-spacing: -0.03em;
 }
 h1 {
@@ -140,7 +178,7 @@ h1 {
   margin: 1.25rem 0 0.75rem;
   text-wrap: balance;
 }
-main h1::before {
+[data-theme="ng"] main h1::before {
   content: "\276F" / "";
   margin-right: 0.4em;
   color: var(--accent);
@@ -163,6 +201,7 @@ input[type="checkbox"] {
 button,
 select {
   cursor: pointer;
+  border-radius: var(--button-radius);
 }
 button:hover:not(:disabled) {
   background: var(--raised);

@@ -288,7 +288,7 @@
     border-radius: var(--radius);
   }
   .follow {
-    color: #fff;
+    color: var(--on-accent);
     background: var(--accent-fill);
     border-color: var(--accent-fill);
   }

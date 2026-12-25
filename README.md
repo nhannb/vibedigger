@@ -54,6 +54,9 @@ you have on any edition counts. On the album's page you can pick another edition
 If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
 the right artist.
 
+The pages are dark with green by default. The **Theme** menu switches this browser to NG+, the look of
+ngplus1.com, in light or dark.
+
 For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
 change.
 

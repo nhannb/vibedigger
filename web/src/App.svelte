@@ -2,6 +2,7 @@
   import { get, startScan, type Library, type Problem } from "./lib/api.ts";
   import { follow, route } from "./lib/route.svelte.ts";
   import Status from "./lib/Status.svelte";
+  import { savedTheme, useTheme } from "./lib/theme.ts";
   import Album from "./pages/Album.svelte";
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
@@ -10,6 +11,7 @@
 
   let library = $state.raw<Library>();
   let unreachable = $state(false);
+  let theme = $state(savedTheme());
   /** Goes up when a scan ends, so that open lists are read again. */
   let version = $state(0);
   let timer: ReturnType<typeof setTimeout>;
@@ -54,6 +56,13 @@
         </a>
       {/each}
     </nav>
+    <label class="theme">
+      Theme
+      <select bind:value={theme} onchange={() => useTheme(theme)}>
+        <option value="green">Green</option>
+        <option value="ng">NG+</option>
+      </select>
+    </label>
     <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
   </header>
 
