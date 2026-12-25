@@ -205,6 +205,33 @@ export interface Target {
 
 export type Task = "rename" | "retag" | "duplicates" | "merge";
 
+/** What a library task would change, or did. */
+export interface Plan {
+  id: number;
+  task: Task;
+  state: "making" | "ready" | "applying" | "done" | "undone";
+  note: string | null;
+  created_at: number;
+  applied_at: number | null;
+  changes: number;
+  chosen: number;
+  done: number;
+  skipped: number;
+}
+
+export interface Change {
+  id: number;
+  path: string;
+  to: string | null;
+  /** Each as its name, what the file says, and what it should say. */
+  tags: [string, string, string][];
+  keeps: string | null;
+  note: string | null;
+  chosen: boolean;
+  state: "planned" | "done" | "skipped";
+  error: string | null;
+}
+
 export interface Preferences {
   targets: Target[];
   good_enough: number;
