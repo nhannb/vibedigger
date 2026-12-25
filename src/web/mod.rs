@@ -13,11 +13,12 @@ use serde::Serialize;
 
 use crate::contracts::ProviderError;
 use crate::db::{Db, DbError};
-use crate::jobs::{DiscographyJob, DownloadJob, Refused, ScanJob, TidyJob};
+use crate::jobs::{DiscographyJob, DiscoveryJob, DownloadJob, Refused, ScanJob, TidyJob};
 use crate::{APP_NAME, APP_VERSION};
 
 mod album;
 mod artist;
+mod discovery;
 mod downloads;
 mod library;
 mod preferences;
@@ -34,6 +35,7 @@ pub struct App {
     pub db: Db,
     pub scan: Arc<ScanJob>,
     pub discography: Arc<DiscographyJob>,
+    pub discovery: Arc<DiscoveryJob>,
     pub downloads: Arc<DownloadJob>,
     pub tidy: Arc<TidyJob>,
 }
@@ -82,6 +84,8 @@ pub fn router(app: App) -> Router {
         .route("/api/recycled/{id}/restore", post(downloads::restore))
         .route("/api/preferences", get(preferences::read))
         .route("/api/preferences", put(preferences::save))
+        .route("/api/discovery", get(discovery::page))
+        .route("/api/discovery/refresh", post(discovery::refresh))
         .route("/api/tidy", get(tidy::plans))
         .route("/api/tidy/{task}", post(tidy::make))
         .route("/api/plans/{id}", get(tidy::changes))

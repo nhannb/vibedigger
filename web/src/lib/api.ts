@@ -205,6 +205,24 @@ export interface Target {
 
 export type Task = "rename" | "retag" | "duplicates" | "merge";
 
+export interface Suggestion {
+  name: string;
+  mbid: string | null;
+  /** Who led to it, and the share of each. */
+  because: [string, number][];
+}
+
+export interface Discovery {
+  checked_at: number;
+  history: string;
+  error: string | null;
+  artists: Suggestion[];
+  shelves: { seed: string; artists: Suggestion[] }[];
+  running: boolean;
+  follows: boolean;
+  releases: (Album & { cover_url: string | null; songs: number | null })[];
+}
+
 /** What a library task would change, or did. */
 export interface Plan {
   id: number;

@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::config::Config;
-use crate::contracts::{ArtistRef, Outcome, ProviderError};
+use crate::contracts::{ArtistRef, Outcome, Period, ProviderError};
 use crate::db::Db;
 use crate::library::measure;
 use crate::providers::Providers;
@@ -140,6 +140,17 @@ async fn own_services(providers: &Providers) -> Vec<Finding> {
         match &providers.media_server {
             Some(service) => say(service.name(), service.check().await),
             None => without("media_server", "no media server hears of new files"),
+        },
+        match &providers.history {
+            Some(service) => match service.top_artists(Period::AllTime, 1).await {
+                Outcome::Results(_) => good(format!("{} has your plays", service.name())),
+                Outcome::Empty => Finding {
+                    verdict: Verdict::Warning,
+                    text: format!("{} has not counted your plays yet", service.name()),
+                },
+                Outcome::AccessError(error) => bad(format!("{}: {error}", service.name())),
+            },
+            None => good("suggestions start from the songs in your library".into()),
         },
     ]
 }

@@ -5,14 +5,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vibedigger::contracts::{
-    ArtistRef, ArtistRegistry, Biographer, Discography, FileSharing, LibraryPath, MediaServer,
-    Outcome, PathMapping, ProviderError, SimilarArtists, SoundRegistry, TransferState,
+    ArtistRef, ArtistRegistry, Biographer, Discography, FileSharing, LibraryPath, ListeningHistory,
+    MediaServer, Outcome, PathMapping, Period, ProviderError, SimilarArtists, SoundRegistry,
+    TransferState,
 };
 use vibedigger::providers::acoustid::AcoustId;
 use vibedigger::providers::audiodb::AudioDb;
 use vibedigger::providers::deezer::Deezer;
 use vibedigger::providers::itunes::Itunes;
-use vibedigger::providers::listenbrainz::ListenBrainz;
+use vibedigger::providers::listenbrainz::{ListenBrainz, Plays};
 use vibedigger::providers::musicbrainz::MusicBrainz;
 use vibedigger::providers::plex::Plex;
 use vibedigger::providers::slskd::Slskd;
@@ -578,4 +579,36 @@ async fn plex_scans_everything_if_it_takes_no_folder_but_not_too_often() {
     // The folders stay on the list until the next scan is allowed.
     let again = plex.folders_changed(&folder).await;
     assert_eq!(again, Err(ProviderError::RateLimited));
+}
+
+#[tokio::test]
+async fn listenbrainz_counts_plays() {
+    let server = MockServer::start().await;
+    let at = "/1/stats/user/a%20b/artists";
+    let artists = json!({"payload": {"count": 2, "artists": [
+        {"artist_name": "Air", "artist_mbid": AIR, "listen_count": 40},
+        {"artist_name": "Zero 7", "artist_mbids": ["z"], "listen_count": 7},
+        {"artist_name": "Air & Beck", "artist_mbids": [AIR, "b"], "listen_count": 1}]}});
+    Mock::given(path(at))
+        .and(query_param("range", "all_time"))
+        .and(header("authorization", "Token secret"))
+        .respond_with(ok(artists))
+        .mount(&server)
+        .await;
+    Mock::given(path(at))
+        .and(query_param("range", "month"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let plays = Plays::new(client(), &server.uri(), "a b", Some("secret"));
+    let found = results(plays.top_artists(Period::AllTime, 100).await);
+    let found: Vec<_> = found.iter().map(|a| (a.mbid.as_deref(), a.plays)).collect();
+    assert_eq!(found, [(Some(AIR), 40), (Some("z"), 7), (None, 1)]);
+    assert_eq!(plays.top_artists(Period::Month, 100).await, Outcome::Empty);
+    let nobody = Plays::new(client(), &server.uri(), "nobody", None);
+    let answer = nobody.top_artists(Period::AllTime, 1).await;
+    assert!(matches!(
+        answer,
+        Outcome::AccessError(ProviderError::BadResponse(_))
+    ));
 }
