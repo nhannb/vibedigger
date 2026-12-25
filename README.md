@@ -29,6 +29,17 @@ Select an image to see it at full size.
 
 The artists, albums, and covers in the screenshots are fictional.
 
+## Opinionated by design
+
+vibedigger makes some choices for you, so that there is less to configure.
+
+- **It does one job.** It completes and tidies a music library. It is not a media server.
+- **One copy of each song is enough.** A song that you have on another edition is not downloaded again.
+- **The most complete edition wins.** You can pick another on the album page.
+- **A download must pass its checks** before it enters your library.
+- **You approve changes to your files.** Automatic tasks are off until you turn them on.
+- **No plugins and no playlists.** Fewer parts mean less to set up and maintain.
+
 ## Simple to run
 
 - **One container.** The web pages and the database are built in. You do not need a separate database
@@ -75,7 +86,7 @@ slskd, or your media server. See the [benchmark](docs/development.md#memory-benc
   AcoustID, confirms which song the file contains.
 - Imports your own files, and lists proposed changes before it renames, retags, or removes anything.
 
-vibedigger does not play video, stream to mobile apps, manage playlists, or load plugins. The play
+vibedigger does not play video or stream to mobile apps. The play
 button on an album page is for checking a song. Use a media server to listen.
 
 ## Quickstart
