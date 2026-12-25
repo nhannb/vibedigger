@@ -1,6 +1,7 @@
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::Context;
 use tokio::net::TcpListener;
@@ -9,12 +10,16 @@ use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
-use vibedigger::{APP_NAME, APP_VERSION, web};
+use vibedigger::jobs::ScanJob;
+use vibedigger::library::scan::{self, Progress};
+use vibedigger::web::{self, App};
+use vibedigger::{APP_NAME, APP_VERSION};
 
 const HELP: &str = "\
 Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
+  scan       Compare the music folder with the library once
   check      Check the settings, folders and database
   version    Print the version
 
@@ -25,6 +30,7 @@ fn main() -> ExitCode {
     let command = std::env::args().nth(1);
     let result = match command.as_deref() {
         None | Some("serve") => serve(),
+        Some("scan") => run_scan(),
         Some("check") => run_check(),
         Some("version" | "--version") => {
             println!("{APP_NAME} {APP_VERSION}");
@@ -63,46 +69,69 @@ fn run_check() -> anyhow::Result<ExitCode> {
     })
 }
 
-fn serve() -> anyhow::Result<ExitCode> {
-    let filter = EnvFilter::try_from_env("VIBEDIGGER_LOG").unwrap_or_else(|_| "info".into());
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_ansi(std::io::stdout().is_terminal())
-        .init();
-    let config = load_config()?;
-    let db = Db::open(&config.database_file())?;
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     // Tokio allows 512 blocking threads by default. In an early test of this
     // app they took more memory than everything else together.
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(8)
         .enable_all()
-        .build()?
-        .block_on(async {
-            let listener = TcpListener::bind(config.listen)
-                .await
-                .with_context(|| format!("cannot listen on {}", config.listen))?;
-            tracing::info!(
-                version = APP_VERSION,
-                "listening on http://{}",
-                listener.local_addr()?
+        .build()
+}
+
+fn start_logging() {
+    let filter = EnvFilter::try_from_env("VIBEDIGGER_LOG").unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+}
+
+fn run_scan() -> anyhow::Result<ExitCode> {
+    start_logging();
+    let config = load_config()?;
+    let db = Db::open(&config.database_file())?;
+    let report = runtime()?.block_on(async move {
+        let music_dir = config.library.music_dir;
+        let task = move || scan::scan(&db, &music_dir, false, &Progress::default());
+        tokio::task::spawn_blocking(task).await
+    })??;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn serve() -> anyhow::Result<ExitCode> {
+    start_logging();
+    let config = load_config()?;
+    let db = Db::open(&config.database_file())?;
+    runtime()?.block_on(async {
+        let listener = TcpListener::bind(config.listen)
+            .await
+            .with_context(|| format!("cannot listen on {}", config.listen))?;
+        tracing::info!(
+            version = APP_VERSION,
+            "listening on http://{}",
+            listener.local_addr()?
+        );
+        if !config.listen.ip().is_loopback() {
+            tracing::warn!(
+                "there is no login yet: anyone who can reach this address can use the app"
             );
-            if !config.listen.ip().is_loopback() {
-                tracing::warn!(
-                    "there is no login yet: anyone who can reach this address can use the app"
-                );
+        }
+        let mut terminate = signal(SignalKind::terminate())?;
+        let stop = async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
             }
-            let mut terminate = signal(SignalKind::terminate())?;
-            let stop = async move {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = terminate.recv() => {}
-                }
-                tracing::info!("stopping");
-            };
-            axum::serve(listener, web::router(db))
-                .with_graceful_shutdown(stop)
-                .await?;
-            Ok(ExitCode::SUCCESS)
-        })
+            tracing::info!("stopping");
+        };
+        let scan = ScanJob::new(db.clone(), config.library.music_dir);
+        tokio::spawn(Arc::clone(&scan).run_hourly());
+        axum::serve(listener, web::router(App { db, scan }))
+            .with_graceful_shutdown(stop)
+            .await?;
+        // A scan saves its work in small steps, so it can be dropped here.
+        std::process::exit(0)
+    })
 }

@@ -4,14 +4,19 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** milestone 0 of 8. It starts, keeps a database and reports its health. It does not read
-music yet.
+**Status:** milestone 1 of 8. It indexes a music folder and lists its artists, albums and songs. It
+never changes, moves or deletes a music file yet.
 
 ## Run it
 
+The pages are written in Svelte. Build them once, and again after changing them. Node is needed
+only for this.
+
 ```sh
+npm --prefix web ci && npm --prefix web run build
 cargo run              # http://127.0.0.1:8077
 cargo run -- check     # are the folders and the database set up?
+cargo run -- scan      # index the music folder once, without the web page
 ```
 
 With Docker, mount one parent folder that holds both music and downloads. Two separate mounts turn
@@ -27,6 +32,20 @@ yourself.
 
 The container runs as user 1000, who must be able to write to both folders. There is no login yet,
 so do not open the port to a network you do not trust.
+
+## Scanning
+
+The app scans at the start and every hour. It reads only new and changed files. A file that moved
+keeps its song, and a file that vanished is marked as missing, not forgotten.
+
+If the folder is empty, or more than a fifth of the files (and at least 10) are gone, a drive is
+probably offline. The scan then stops and changes nothing. If the files are really gone, the page
+has a button to say so.
+
+Hidden files, linked folders and Synology's `@eaDir` are skipped.
+
+For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
+change.
 
 ## Settings
 

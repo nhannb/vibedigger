@@ -3,4 +3,5 @@
 //! These are translated from SoulSync and tested against its recorded answers
 //! in `tests/golden/`.
 
+pub mod discography;
 pub mod text;
