@@ -3,7 +3,9 @@
   import { addArtist, get, send, type ArtistDetail, type Card } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import { ago, count, number, year } from "../lib/format.ts";
+  import Icon from "../lib/Icon.svelte";
   import Match from "../lib/Match.svelte";
+  import { trail } from "../lib/trail.svelte.ts";
 
   let { id, version }: { id: number; version: number } = $props();
 
@@ -50,21 +52,27 @@
     void load();
   });
   $effect(() => {
+    if (artist) trail.items = [{ text: "Artists", href: "#/artists" }, { text: artist.name }];
+  });
+  $effect(() => {
     // Reads the releases if the list is old.
     void act("POST", "releases");
     return () => {
       isGone = true;
       clearTimeout(timer);
+      trail.items = [];
     };
   });
 
+  const image = $derived(artist?.image_url && !imageFailed ? artist.image_url : null);
   const isOther = (card: Card) => card.also.length > 0 || card.kind === "compilation";
   const isComplete = (card: Card) => card.songs !== null && card.owned >= card.songs;
   /** Every song is here, though some are on another album. */
   const isCovered = (card: Card) =>
     card.songs !== null && card.owned + card.elsewhere >= card.songs;
-  const share = (card: Card) =>
-    card.owned === 0 ? 0 : card.songs ? Math.min(1, card.owned / card.songs) : 1;
+  const part = (card: Card, songs: number) =>
+    card.songs ? Math.min(1, songs / card.songs) : songs > 0 ? 1 : 0;
+  const filters = { all: "All", missing: "Missing songs", here: "In library" } as const;
 
   /** Nearly everything is from here, so only the rest says who lists it. */
   const base = $derived(artist?.sources.find((source) => source.is_base)?.name);
@@ -89,47 +97,29 @@
   function songs(card: Card) {
     if (card.songs === null) return card.owned > 0 ? `${count(card.owned, "song")} here` : "";
     if (isComplete(card)) return "Complete";
-    if (isCovered(card) && card.owned === 0) return "Owned on other albums";
+    if (card.elsewhere > 0) {
+      if (card.owned === 0 && isCovered(card)) return "All on other albums";
+      const rest = card.songs - card.owned - card.elsewhere;
+      const here = `${number(card.owned)} here, ${number(card.elsewhere)} elsewhere`;
+      return rest > 0 ? `${here}, ${number(rest)} missing` : here;
+    }
     if (card.owned > 0) return `${number(card.owned)} of ${count(card.songs, "song")}`;
-    return `Missing, ${count(card.songs, "song")}`;
+    return `${number(card.songs)} missing`;
   }
 </script>
 
 {#if artist}
-  <div class="top">
-    {#if artist.image_url && !imageFailed}
-      <img
-        src={artist.image_url}
-        alt=""
-        referrerpolicy="no-referrer"
-        onerror={() => (imageFailed = true)}
-      />
+  <div class="hero">
+    {#if image}
+      <img src={image} alt="" referrerpolicy="no-referrer" onerror={() => (imageFailed = true)} />
     {/if}
     <div>
-      <h1>{artist.name}</h1>
-      {#if artist.genres.length > 0}
-        <ul class="genres">
-          {#each artist.genres as genre (genre)}<li>{genre}</li>{/each}
-        </ul>
-      {/if}
-      <p>
-        <button
-          type="button"
-          class="follow"
-          aria-pressed={artist.followed}
-          onclick={() => act("PUT", "followed", { followed: !artist?.followed })}
-        >
-          {artist.followed ? "Following" : "Follow"}
-        </button>
-        <button
-          type="button"
-          disabled={artist.reading}
-          onclick={() => act("POST", "releases?even_if_fresh=true")}
-        >
-          Check for releases
-        </button>
+      <p class="kicker">
+        Artist{artist.genres.length > 0 ? ` / ${artist.genres.join(" · ")}` : ""}
       </p>
-      <p class="status" role="status">
+      <h1>{artist.name}</h1>
+      <p class="facts" role="status">
+        {#if artist.albums.length > 0}{count(artist.albums.length, "release")} ·{/if}
         {#if artist.reading}
           Reading what this artist released…
         {:else if artist.checked_at}
@@ -138,6 +128,25 @@
           Releases have not been read yet.
         {/if}
         {#if artist.followed}New releases are looked for every day.{/if}
+      </p>
+      <p class="buttons">
+        <button
+          type="button"
+          class="follow"
+          aria-pressed={artist.followed}
+          onclick={() => act("PUT", "followed", { followed: !artist?.followed })}
+        >
+          {#if artist.followed}<Icon name="check" />{/if}
+          {artist.followed ? "Following" : "Follow"}
+        </button>
+        <button
+          type="button"
+          disabled={artist.reading}
+          onclick={() => act("POST", "releases?even_if_fresh=true")}
+        >
+          <Icon name="scan" />
+          Check for releases
+        </button>
       </p>
       {#if artist.error}
         <p class="status">Not everything could be read. {artist.error}.</p>
@@ -163,14 +172,17 @@
   {/if}
 
   <div class="filters">
-    <label>
-      Show
-      <select bind:value={show}>
-        <option value="all">everything</option>
-        <option value="missing">what misses songs</option>
-        <option value="here">what is here</option>
-      </select>
-    </label>
+    <div class="tabs" role="group" aria-label="Show">
+      {#each Object.entries(filters) as [value, text] (value)}
+        <button
+          type="button"
+          aria-pressed={show === value}
+          onclick={() => (show = value as typeof show)}
+        >
+          {text}
+        </button>
+      {/each}
+    </div>
     {#if others > 0}
       <label>
         <input type="checkbox" bind:checked={withOthers} />
@@ -185,14 +197,19 @@
       {#each group.cards as card (card.id)}
         <li>
           <a href="#/album/{card.id}">
-            <Cover url={card.cover_url} title={card.title} share={share(card)} />
+            <Cover url={card.cover_url} title={card.title} share={part(card, card.owned)} />
             <span class="title">{card.title}</span>
           </a>
-          <p class={["meta", isComplete(card) && "complete"]}>
-            {[year(card.release_date), songs(card)].filter(Boolean).join(", ")}
+          <p class={["meta", isComplete(card) && "complete", !isCovered(card) && "gap"]}>
+            <span class="year">{year(card.release_date)}</span>
+            <span>{isComplete(card) ? "✓ " : ""}{songs(card)}</span>
           </p>
-          {#if card.elsewhere > 0 && !(isCovered(card) && card.owned === 0)}
-            <p class="quiet">{count(card.elsewhere, "song")} on other albums</p>
+          {#if card.songs !== null}
+            <!-- The line above says the same in words. -->
+            <div class={["bar", isCovered(card) && "complete"]} aria-hidden="true">
+              <span style:width="{part(card, card.owned) * 100}%"></span>
+              <span class="elsewhere" style:width="{part(card, card.elsewhere) * 100}%"></span>
+            </div>
           {/if}
           {#if card.edition}<p class="quiet">Counted for “{card.edition}”</p>{/if}
           {#if card.source !== base}
@@ -236,61 +253,63 @@
 {#if error}<p role="alert">{error}</p>{/if}
 
 <style>
-  .top img {
-    width: 11rem;
-    height: 11rem;
-    object-fit: cover;
-    border-radius: var(--radius);
-  }
-  .top > div {
-    flex: 1 1 18rem;
-  }
-  .top p {
-    margin: 0.5rem 0 0;
-  }
-  h1 {
-    font-size: 2.4rem;
-    line-height: 1.1;
-    margin: 0;
-  }
-  h2 {
-    font-size: 1.1rem;
-    margin: 2.25rem 0 0.9rem;
-  }
-  h2 span {
-    font-weight: 400;
-    margin-left: 0.35rem;
-  }
-  .genres {
+  .hero {
+    position: relative;
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    list-style: none;
-    margin: 0.75rem 0 0;
-    padding: 0;
-  }
-  .genres li {
-    padding: 0.05rem 0.6rem;
-    font-size: 0.8rem;
-    color: var(--quiet);
+    min-height: 16rem;
+    overflow: hidden;
     background: var(--raised);
     border-radius: var(--radius);
   }
-  .follow {
+  .hero img {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 55%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 30%;
+    mask-image: linear-gradient(to right, transparent, #000 60%);
+  }
+  .hero > div {
+    position: relative;
+    align-self: center;
+    box-sizing: border-box;
+    max-width: 62%;
+    padding: 2rem 2.4rem;
+  }
+  .hero h1 {
+    margin: 0.5rem 0;
+  }
+  .hero p {
+    margin: 0.5rem 0 0;
+  }
+  .facts {
+    color: var(--quiet);
+  }
+  .hero .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+  }
+  h2 {
+    margin: 2.25rem 0 1rem;
+  }
+  .follow,
+  .follow:hover:not(:disabled) {
     color: var(--on-accent);
     background: var(--accent-fill);
     border-color: var(--accent-fill);
   }
-  .follow:hover:not(:disabled) {
-    background: var(--accent-fill-hover);
-  }
   .follow[aria-pressed="true"] {
-    color: var(--accent-text);
-    background: transparent;
+    color: var(--paper);
+    background: var(--text);
+    border-color: var(--text);
   }
   .about {
     max-width: 44rem;
-    margin-top: 1.25rem;
+    margin-top: 1.5rem;
   }
   .about p {
     white-space: pre-line;
@@ -318,16 +337,50 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
     gap: 0.5rem 1.5rem;
-    margin-top: 1.5rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid var(--line);
+    margin-top: 1.75rem;
+  }
+  .filters .tabs {
+    margin: 0;
   }
   .meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 0.5rem;
     color: var(--quiet);
+  }
+  .meta > span:last-child {
+    margin-left: auto;
+  }
+  .year {
+    font-family: var(--mono);
+    color: var(--quiet);
+  }
+  .meta.gap {
+    color: var(--gap);
   }
   .meta.complete {
     color: var(--ok);
+  }
+  .bar {
+    display: flex;
+    height: 0.25rem;
+    margin-top: 0.5rem;
+    overflow: hidden;
+    color: var(--gap);
+    background: var(--line);
+    border-radius: 3px;
+  }
+  .bar.complete {
+    color: var(--ok);
+  }
+  .bar span {
+    background: currentColor;
+  }
+  .bar .elsewhere {
+    opacity: 0.45;
   }
   details {
     margin-top: 2.5rem;
@@ -339,5 +392,22 @@
   .sources {
     list-style: none;
     padding: 0;
+  }
+  @media (max-width: 47.5rem) {
+    .hero {
+      flex-direction: column;
+    }
+    .hero img {
+      position: static;
+      order: 2;
+      width: 100%;
+      height: 12rem;
+      mask-image: linear-gradient(transparent, #000 45%);
+    }
+    .hero > div {
+      align-self: stretch;
+      max-width: none;
+      padding: 1.25rem 1rem 0.75rem;
+    }
   }
 </style>
