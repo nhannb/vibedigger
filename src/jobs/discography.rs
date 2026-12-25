@@ -66,6 +66,8 @@ struct Artist {
     record: ArtistRecord,
     /// The albums here, for telling artists of one name apart.
     albums: HashSet<String>,
+    /// Some releases were stored before.
+    is_listed: bool,
 }
 
 struct Match {
@@ -215,6 +217,9 @@ impl DiscographyJob {
                 .await?;
             return self.save_status(id, true, errors).await;
         };
+        if !artist.is_listed {
+            self.show_first(id, &base).await?;
+        }
         let mut known = artist.albums.clone();
         known.extend(base.releases.iter().map(album_key));
         let mut others: Vec<_> = (self.providers.discographies.iter().enumerate())
@@ -297,6 +302,22 @@ impl DiscographyJob {
         self.read_songs(id).await
     }
 
+    /// Stores what the base has at once, so that a new artist's page need not
+    /// wait for the slower providers.
+    async fn show_first(&self, id: i64, base: &Found) -> Result<(), DbError> {
+        let (releases, image_url) = (base.releases.clone(), base.image_url.clone());
+        self.db
+            .write(move |tx| {
+                catalogue::store_releases(tx, id, &releases, &[])?;
+                tx.execute(
+                    "UPDATE artist SET image_url = coalesce(?2, image_url) WHERE id = ?1",
+                    params![id, image_url],
+                )
+            })
+            .await?;
+        Ok(())
+    }
+
     fn place(&self, provider: &str) -> usize {
         let mut providers = self.providers.discographies.iter();
         providers.position(|p| p.id() == provider).unwrap_or(0)
@@ -348,6 +369,7 @@ impl DiscographyJob {
                                 matches: HashMap::new(),
                                 record: ArtistRecord::default(),
                                 albums: HashSet::new(),
+                                is_listed: false,
                             })
                         },
                     )
@@ -364,7 +386,9 @@ impl DiscographyJob {
                         Ok((row.get(0)?, Match { id, basis }))
                     })?
                     .collect::<rusqlite::Result<_>>()?;
-                artist.albums = catalogue::albums(c, id)?
+                let rows = catalogue::albums(c, id)?;
+                artist.is_listed = rows.iter().any(|row| !row.release.source.is_empty());
+                artist.albums = rows
                     .iter()
                     .filter(|row| row.has_files)
                     .map(|row| album_key(&row.release))
@@ -415,7 +439,15 @@ impl DiscographyJob {
 
     /// Reads song lists: first where the size of an edition decides which one
     /// to complete, then of the editions to complete.
+    ///
+    /// The provider with the MusicBrainz ids needs two seconds for each list.
+    /// The second kind of list is therefore only read there for albums in the
+    /// folder. The rest are read when they are opened.
     async fn read_songs(&self, artist: i64) -> Result<(), DbError> {
+        let is_slow = |source: &str| {
+            let mut providers = self.providers.discographies.iter();
+            providers.any(|provider| provider.id() == source && provider.uses_mbids())
+        };
         let mut left = SONG_LISTS;
         let mut silent = HashSet::new();
         for only_sizes in [true, false] {
@@ -428,8 +460,9 @@ impl DiscographyJob {
                 let needed = if only_sizes {
                     row.release.tracks.is_none() && editions[&row.family] > 1
                 } else {
-                    // Live albums and the like are read when they are opened.
-                    row.has_files || (row.is_target && row.release.also.is_empty())
+                    // So are live albums and the like.
+                    let is_wanted = row.is_target && row.release.also.is_empty();
+                    row.has_files || (is_wanted && !is_slow(&row.release.source))
                 };
                 needed && !row.songs_checked && !row.release.source.is_empty()
             });

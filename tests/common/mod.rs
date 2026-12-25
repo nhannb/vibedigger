@@ -2,7 +2,9 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use vibedigger::contracts::{
     Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Discography,
@@ -20,6 +22,8 @@ pub struct Shelf {
     /// By release id.
     pub songs: HashMap<String, Vec<ReleaseSong>>,
     pub is_down: Mutex<bool>,
+    /// Does not answer until this is false.
+    pub is_stuck: Arc<AtomicBool>,
 }
 
 impl Shelf {
@@ -85,7 +89,12 @@ impl Shelf {
         } else {
             found.map_or(Outcome::Empty, Outcome::Results)
         };
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            while self.is_stuck.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            answer
+        })
     }
 }
 

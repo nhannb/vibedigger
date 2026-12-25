@@ -4,6 +4,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -227,6 +228,36 @@ async fn a_link_found_on_the_way_makes_the_first_provider_the_base_at_once() {
     assert_eq!([is_base(0), is_base(1), is_base(2)], [true, false, false]);
     assert_eq!(card(&page, "Moon Safari")["source"], "one");
     assert_eq!(page["image_url"], "https://one.test/x.jpg");
+}
+
+#[tokio::test]
+async fn a_new_artist_does_not_wait_for_the_slow_providers() {
+    let one = Arc::new(Shelf::new("one").artist(
+        "air",
+        "Air",
+        &[("Moon Safari", "1998", 10), ("Talkie Walkie", "2004", 10)],
+    ));
+    let two = Arc::new(Shelf::new("two").artist(
+        "9",
+        "Air",
+        &[("Moon Safari", "1998", 10), ("Love 2", "2009", 12)],
+    ));
+    two.is_stuck.store(true, Ordering::Relaxed);
+    let site = Site::new(&[&one, &two], Links::default()).await;
+    site.send("POST", "artists/1/releases", Value::Null).await;
+    let mut page = Value::Null;
+    for _ in 0..500 {
+        page = site.send("GET", "artists/1", Value::Null).await;
+        if titles(&page).len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(titles(&page), ["Talkie Walkie", "Moon Safari"]);
+    assert_eq!(page["reading"], true);
+    two.is_stuck.store(false, Ordering::Relaxed);
+    let page = site.page().await;
+    assert_eq!(titles(&page), ["Love 2", "Talkie Walkie", "Moon Safari"]);
 }
 
 #[tokio::test]
