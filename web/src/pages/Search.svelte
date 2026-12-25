@@ -193,7 +193,7 @@
     display: block;
     margin-bottom: 0.25rem;
   }
-  input {
+  input[type="search"] {
     width: 100%;
     margin: 0;
   }

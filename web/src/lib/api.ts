@@ -159,6 +159,68 @@ export interface Opened {
   ask?: { name: string; artists: SameName[] };
 }
 
+/** An album in the import folder. */
+export interface ImportCard {
+  id: number;
+  folder: string;
+  /** What the files say. */
+  artist: string | null;
+  title: string;
+  files: number;
+  matched_artist: string | null;
+  matched_title: string | null;
+  matched: number;
+  looked: boolean;
+  error: string | null;
+}
+
+export interface ImportList extends Page<ImportCard> {
+  folder: string;
+  problem: string | null;
+  looking: boolean;
+}
+
+export interface ImportFile extends Quality {
+  id: number;
+  path: string;
+  title: string;
+  disc: number | null;
+  number: number | null;
+  duration_ms: number | null;
+  size: number;
+  read_error: string | null;
+  /** The position in the list of songs. */
+  song: number | null;
+  /** How its last import went. */
+  state: DownloadState | null;
+  error: string | null;
+}
+
+/** What an import does with one file. */
+export interface ImportStep {
+  file: number;
+  song: number;
+  path: string;
+  existing: (Quality & { id: number; path: string; size: number }) | null;
+  elsewhere: { album_id: number; album: string; unsure: boolean } | null;
+}
+
+export interface ImportDetail extends ImportCard {
+  looking: boolean;
+  /** Where releases are looked up. */
+  services: Service[];
+  release: Omit<FoundAlbum, "known"> | null;
+  songs: { disc: number; number: number; title: string; duration_ms: number | null }[];
+  others: Omit<FoundAlbum, "known">[];
+  files_in_folder: ImportFile[];
+  plan: {
+    artist: SameName | null;
+    namesakes: SameName[];
+    is_undecided: boolean;
+    files: ImportStep[];
+  } | null;
+}
+
 export type Problem = "missing" | "unreadable" | "untagged";
 
 export interface ProblemFile {
@@ -203,6 +265,8 @@ export interface Download {
   title: string;
   artist: string;
   reason: "missing" | "upgrade" | "manual";
+  /** From the import folder. */
+  is_import: boolean;
   state: DownloadState;
   size: number | null;
   done_bytes: number;

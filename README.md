@@ -4,9 +4,10 @@ A small self-hosted music library app: complete discographies, single-song downl
 fingerprint checks and automatic quality upgrades. It ports a part of
 [SoulSync](https://github.com/Nezreka/SoulSync) to Rust.
 
-**Status:** all milestones are built. It has not run on a large real library for long yet. It indexes a music folder, shows what each artist released next to what
-you have, gets the missing songs and tidies the files. It changes a file you have only when you say so
-on the page, or switch that task on in the settings.
+**Status:** all milestones are built. It has not run on a large real library for long yet. It indexes a
+music folder, shows what each artist released next to what you have, gets the missing songs, imports
+files of your own and tidies the library. It changes a file you have only when you say so on the
+page, or switch that task on in the settings.
 
 ## Run it
 
@@ -43,7 +44,7 @@ docker run -p 127.0.0.1:8077:8077 -v ./config:/config -v /path/to/data:/data \
 `latest` is the newest commit on `main`, for x86-64. Use `docker build -t vibedigger .` to build it
 yourself.
 
-The container runs as user 1000, who must be able to write to both folders.
+The container runs as user 1000, who must be able to write to these folders.
 
 Set `VIBEDIGGER_PASSWORD` if anybody else can reach the port. The app warns if it is missing. The
 password is sent as it is, so outside your own network put a proxy with HTTPS in front.
@@ -77,6 +78,15 @@ many years are between them. On the album's page you can pick another edition.
 If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
 the right artist.
 
+## Add music
+
+**Add music** finds any artist or album by name, also when you own nothing of theirs. Deezer is asked
+first, then iTunes, then MusicBrainz, and the first that knows the name answers. The page has a button
+for each of the others. A click opens the artist, to follow them, or the album, to get its songs.
+
+If you have an artist of the same name, the app asks whether it is the same one. An album that you
+opened stays listed, also when no artist's list has it.
+
 ## Downloads
 
 Set `slskd.url` and `slskd.api_key`, and an album's page offers to get one missing song or all of
@@ -104,6 +114,25 @@ the **Recycle bin**.
 
 The app keeps its own files in `.vibedigger` in the downloads folder. In slskd it touches only the
 searches and transfers that it started.
+
+## Import your own files
+
+Put albums or songs into the import folder, `/data/import` unless you set another one, and open
+**Import**. It must not be inside the music or downloads folder. On the same volume, nothing is
+copied.
+
+1. Each album gets a proposed match, by its tags or else by its folder and file names. If none fits,
+   it says so and proposes nothing.
+2. You can pick another release, search for one, and change the song of any file or leave it out.
+3. The page shows where each file would go, and which file you have already. Nothing has moved yet.
+4. The files that you tick get the same checks as downloads, then their tags, cover and name.
+
+A file that fails goes to the quarantine, and its original stays in the import folder. An original is
+removed only once its song is in the library. Other files, such as booklets, stay.
+
+A song that you have already is not ticked. If you tick it, the old file goes to the recycle bin.
+Any other file that has the name is left alone, and the new one gets a "(2)". An album that no service
+lists cannot be imported.
 
 ## Tidy up
 
@@ -160,6 +189,7 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `data_dir` | `VIBEDIGGER_DATA_DIR` | `data` |
 | `library.music_dir` | `VIBEDIGGER_MUSIC_DIR` | `/data/music` |
 | `library.downloads_dir`, where slskd's finished files appear | `VIBEDIGGER_DOWNLOADS_DIR` | `/data/downloads` |
+| `library.import_dir`, for files of your own | `VIBEDIGGER_IMPORT_DIR` | `/data/import` |
 | `slskd.url`, `.api_key` | `VIBEDIGGER_SLSKD_URL`, `_API_KEY` | |
 | `media_server.provider`: `plex` | `VIBEDIGGER_MEDIA_SERVER` | none |
 | `media_server.url`, `.token` | `VIBEDIGGER_MEDIA_SERVER_URL`, `_TOKEN` | |

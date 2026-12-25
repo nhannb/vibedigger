@@ -147,7 +147,8 @@ header nav a[aria-current] {
     border-bottom: 1px solid var(--line);
   }
   header nav {
-    flex-direction: row;
+    flex: 1 1 100%;
+    flex-flow: row wrap;
   }
   .content {
     padding: 0.75rem 1rem 3rem;

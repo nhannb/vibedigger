@@ -108,7 +108,7 @@
               {#if download.error}<br /><span class="quiet">{download.error}</span>{/if}
               {#if download.file && isRunning(download)}
                 {#if download.state !== "transferring"}<br />{/if}<span class="quiet">
-                  {fileName(download.file)} from {download.user}
+                  {fileName(download.file)} from {download.user ?? "the import folder"}
                 </span>
               {/if}
             </td>

@@ -8,7 +8,7 @@
     artists: SameName[];
     /** Called with the artist it is, or with null for somebody else. */
     choose: (id: number | null) => void;
-    cancel: () => void;
+    cancel?: () => void;
   }
   let { name, artists, choose, cancel }: Props = $props();
 
@@ -40,7 +40,7 @@
       </li>
     {/each}
     <li><button type="button" onclick={() => choose(null)}>No, somebody else</button></li>
-    <li><button type="button" onclick={cancel}>Cancel</button></li>
+    {#if cancel}<li><button type="button" onclick={cancel}>Cancel</button></li>{/if}
   </ul>
 </section>
 
