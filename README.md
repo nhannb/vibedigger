@@ -204,8 +204,8 @@ It starts from the songs in your library. To start from what you play, set `list
 
 ## Themes
 
-The pages are dark with green by default. The **Theme** menu switches this browser to NG+, the look of
-ngplus1.com, in light or dark.
+The pages are dark with green by default. The **Theme** menu switches this browser to NG+, the colours
+of ngplus1.com in light or dark, or to Paper, ink on off-white. The layout is the same in all three.
 
 For work on the pages, run the app and then `npm --prefix web run dev`, which reloads on every
 change.

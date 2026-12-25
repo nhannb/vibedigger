@@ -1,0 +1,38 @@
+<!-- The line drawings of the navigation and the main buttons. -->
+<script lang="ts" module>
+  const paths = {
+    artists:
+      "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.500-5.500s6.700 1.900 7.500 5.500",
+    albums: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z",
+    discover: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z",
+    search: "M12 5v14M5 12h14",
+    import: "M3 6.5h6l2 2.5h10v10H3Z",
+    downloads: "M12 4v11m-4.5-4.5L12 15l4.5-4.5M4 20h16",
+    tidy: "M4 20 15 9m-2-2 4 4M6 3v4M4 5h4m11 9v4m-2-2h4",
+    settings: "M4 7h16M4 12h16M4 17h16M9 5v4m6 1v4m-7 1v4",
+    scan: "M5 9a7.500 7.500 0 1 1-.5 4M4 4v5h5",
+    check: "M5 12.500 10 17.500 19.500 7",
+    menu: "M4 7h16M4 12h16M4 17h16",
+  };
+  export type IconName = keyof typeof paths;
+</script>
+
+<script lang="ts">
+  let { name }: { name: IconName } = $props();
+</script>
+
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
+
+<style>
+  svg {
+    width: 1.2rem;
+    height: 1.2rem;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vertical-align: middle;
+  }
+</style>

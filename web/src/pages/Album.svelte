@@ -2,7 +2,9 @@
   import { call, get, send, type AlbumDetail, type Song } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import Find from "../lib/Find.svelte";
-  import { count, length, number, quality, year } from "../lib/format.ts";
+  import { count, kind, length, number, quality, year } from "../lib/format.ts";
+  import Icon from "../lib/Icon.svelte";
+  import { trail } from "../lib/trail.svelte.ts";
 
   interface Props {
     id: number;
@@ -105,16 +107,46 @@
     });
   });
 
+  $effect(() => {
+    if (!album) return;
+    trail.items = [
+      { text: "Albums", href: "#/albums" },
+      { text: album.artist, href: `#/artist/${album.artist_id}` },
+      { text: album.title },
+    ];
+  });
+  $effect(() => () => void (trail.items = []));
+
   const manyDiscs = $derived(new Set(album?.songs.map((song) => song.disc)).size > 1);
   const manyArtists = $derived(album?.songs.some((song) => song.artist !== album?.artist));
-  const owned = $derived(
-    new Set(
-      album?.songs
-        .filter((song) => song.path !== null || song.elsewhere?.unsure === false)
-        .map((song) => song.track_id),
-    ).size,
+  /** A song counts once, however many files or rows it has. */
+  const ids = (songs: Song[]) => new Set(songs.map((song) => song.track_id));
+  const isAbsent = (song: Song) => song.path === null && song.elsewhere?.unsure !== false;
+  const total = $derived(ids(album?.songs ?? []).size);
+  const owned = $derived(ids(album?.songs.filter((song) => !isAbsent(song)) ?? []).size);
+  /** Songs with a file that can be read. */
+  const here = $derived(
+    ids(album?.songs.filter((song) => song.path !== null && !song.missing) ?? []),
   );
-  const total = $derived(new Set(album?.songs.map((song) => song.track_id)).size);
+  /** Songs whose files are all gone. */
+  const gone = $derived(
+    [...ids(album?.songs.filter((song) => song.missing) ?? [])].filter((id) => !here.has(id))
+      .length,
+  );
+  const elsewhere = $derived(owned - here.size - gone);
+
+  const coverage = $derived.by(() => {
+    if (here.size === total) return `All ${count(total, "song")} here`;
+    if (elsewhere === 0 && gone === 0) return `${number(owned)} of ${count(total, "song")} here`;
+    return [
+      `${number(here.size)} here`,
+      elsewhere > 0 && `${number(elsewhere)} elsewhere`,
+      total > owned && `${number(total - owned)} missing`,
+      gone > 0 && `${count(gone, "file")} gone`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  });
 </script>
 
 {#if album}
@@ -122,22 +154,29 @@
     <div class="cover">
       <Cover url={album.cover_url} title={album.title} share={total > 0 ? owned / total : 0} />
     </div>
-    <div>
+    <div class="about">
+      <p class="kicker">
+        {kind(album)}{album.release_date ? ` / ${year(album.release_date)}` : ""}
+      </p>
       <h1>{album.title}</h1>
-      <p>
+      <p class="facts">
         <a href="#/artist/{album.artist_id}">{album.artist}</a>
-        <span class="quiet">{year(album.release_date)}</span>
+        {#if total > 0}· {coverage}{/if}
       </p>
       {#if total > 0}
-        <p>
-          {owned === total
-            ? `You have all ${count(total, "song")}`
-            : `You have ${number(owned)} of ${count(total, "song")}`}
-        </p>
+        <!-- The line above says the same in words. -->
+        <div class={["bar", owned === total && "complete"]} aria-hidden="true">
+          <span style:width="{(here.size / total) * 100}%"></span>
+          <span class="elsewhere" style:width="{(elsewhere / total) * 100}%"></span>
+        </div>
         {#if started}
           <p role="status">{started} <a href="#/downloads">Show downloads</a></p>
         {:else if canDownload && owned < total}
-          <p><button type="button" onclick={complete}>Get the missing songs</button></p>
+          <p>
+            <button type="button" class="primary" onclick={complete}>
+              <Icon name="downloads" /> Get missing songs
+            </button>
+          </p>
         {/if}
       {/if}
     </div>
@@ -184,31 +223,32 @@
         </tbody>
       </table>
     </div>
-    <h2>Songs</h2>
   {/if}
 
+  <h2>
+    Songs {#if total > 0}<span class="quiet">{number(total)}</span>{/if}
+  </h2>
   {#if silent}<p class="status" role="status">{silent}</p>{/if}
   {#if reading}<p class="status" role="status">Reading the songs of this release…</p>{/if}
   {#if album.songs.length > 0}
-    <div class="scroll">
-      <table>
-        <thead>
-          <tr>
-            <th class="number">#</th>
-            <th>Song</th>
-            {#if manyArtists}<th>Artist</th>{/if}
-            <th class="number">Length</th>
-            <th>Quality</th>
-            {#if canDownload}<th></th>{/if}
-          </tr>
-        </thead>
-        <tbody>
-          {#each album.songs as song (keyOf(song))}
-            <tr class={{ absent: song.path === null }}>
-              <td class="number">
-                {manyDiscs ? `${song.disc}-${song.number ?? "?"}` : song.number}
-              </td>
-              <td>
+    <table class="songs">
+      <thead>
+        <tr>
+          <th class="number">#</th>
+          <th>Title</th>
+          <th class="number">Time</th>
+          <th>Quality</th>
+          <th class="state">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each album.songs as song (keyOf(song))}
+          <tr class={{ absent: isAbsent(song) || song.missing }}>
+            <td class="number index">
+              {manyDiscs ? `${song.disc}-${song.number ?? "?"}` : song.number}
+            </td>
+            <td class="title">
+              <div>
                 <button
                   type="button"
                   class="play"
@@ -223,49 +263,59 @@
                     />
                   </svg>
                 </button>
-                {song.title}
-              </td>
-              {#if manyArtists}<td>{song.artist}</td>{/if}
-              <td class="number">{length(song.duration_ms)}</td>
-              <td>
-                {#if song.elsewhere}
-                  {song.elsewhere.unsure ? "Maybe on" : "On"}
-                  <a href="#/album/{song.elsewhere.album_id}">{song.elsewhere.album}</a>
-                {:else}
-                  {quality(song)}{song.missing ? " (missing)" : ""}
-                {/if}
-              </td>
-              {#if canDownload}
-                <td class="number">
-                  {#if song.path === null && song.elsewhere?.unsure !== false}
-                    <button
-                      type="button"
-                      aria-label="Find {song.title}"
-                      disabled={finding === song.track_id}
-                      onclick={() => (finding = song.track_id)}
-                    >
-                      Find
-                    </button>
-                  {/if}
-                </td>
+                <span>
+                  <b>{song.title}</b>
+                  {#if manyArtists}<span class="quiet">{song.artist}</span>{/if}
+                </span>
+              </div>
+            </td>
+            <td class="number time">{length(song.duration_ms)}</td>
+            <td class="quality">
+              {#if song.elsewhere}
+                {song.elsewhere.unsure ? "Maybe on" : "On"}
+                <a href="#/album/{song.elsewhere.album_id}">{song.elsewhere.album}</a>
+              {:else if song.path === null}
+                <span class="gap">Missing</span>
+              {:else}
+                {quality(song)}
               {/if}
+            </td>
+            <td class="state">
+              {#if song.missing}
+                <span class="gap">File gone</span>
+              {:else if song.path !== null}
+                <span class="ok">✓ Owned</span>
+              {:else if song.elsewhere?.unsure === false}
+                <span class="ok">Elsewhere</span>
+              {:else if canDownload}
+                <button
+                  type="button"
+                  aria-label="Find {song.title}"
+                  disabled={finding === song.track_id}
+                  onclick={() => (finding = song.track_id)}
+                >
+                  Find
+                </button>
+              {:else}
+                <span class="gap">Not here</span>
+              {/if}
+            </td>
+          </tr>
+          {#if finding === song.track_id && song.path === null}
+            <tr class="find">
+              <td colspan="5">
+                <Find
+                  track={song.track_id}
+                  title={song.title}
+                  arrived={load}
+                  close={() => (finding = undefined)}
+                />
+              </td>
             </tr>
-            {#if finding === song.track_id && song.path === null}
-              <tr class="find">
-                <td colspan={manyArtists ? 6 : 5}>
-                  <Find
-                    track={song.track_id}
-                    title={song.title}
-                    arrived={load}
-                    close={() => (finding = undefined)}
-                  />
-                </td>
-              </tr>
-            {/if}
-          {/each}
-        </tbody>
-      </table>
-    </div>
+          {/if}
+        {/each}
+      </tbody>
+    </table>
   {:else if !reading && !error}
     <p class="quiet">The songs of this release are not known.</p>
   {/if}
@@ -289,33 +339,96 @@
 {/if}
 
 <style>
-  .top > div:last-child {
-    flex: 1 1 15rem;
-  }
-  .top p {
-    margin: 0.4rem 0;
+  .top {
+    align-items: center;
+    margin: 0.5rem 0 2.5rem;
   }
   .cover {
-    width: 11rem;
+    width: 14.5rem;
+    box-shadow: 0 5px 14px #0003;
   }
-  h1 {
-    margin: 0;
+  .about {
+    flex: 1 1 18rem;
+  }
+  .about p {
+    margin: 0.5rem 0;
+  }
+  .about h1 {
+    margin: 0.5rem 0;
+  }
+  .facts {
+    color: var(--quiet);
+  }
+  .facts a {
+    color: inherit;
+  }
+  .bar {
+    display: flex;
+    max-width: 20rem;
+    height: 0.25rem;
+    margin: 0.5rem 0 1.25rem;
+    overflow: hidden;
+    color: var(--gap);
+    background: var(--line);
+    border-radius: 3px;
+  }
+  .bar.complete {
+    color: var(--ok);
+  }
+  .bar span {
+    background: currentColor;
+  }
+  .bar .elsewhere {
+    opacity: 0.45;
   }
   h2 {
-    font-size: 1.1rem;
-    margin: 2.25rem 0 0.75rem;
+    margin: 2rem 0 0.9rem;
+  }
+  .songs td {
+    vertical-align: middle;
+  }
+  .index,
+  .time {
+    font: 0.75rem var(--mono);
+    color: var(--quiet);
+  }
+  .title > div {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .title b {
+    display: block;
+    font-weight: 600;
+  }
+  .title .quiet {
+    font-size: 0.85rem;
+  }
+  th.state,
+  td.state {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .quality a {
+    font-weight: 400;
+    text-decoration: underline;
   }
   .absent {
-    color: var(--quiet);
+    background: var(--wash);
+  }
+  .gap {
+    color: var(--gap);
+  }
+  .ok {
+    color: var(--ok);
   }
   .play {
+    flex: none;
     border: 0;
-    background: none;
-    padding: 0.35rem;
-    margin: -0.35rem 0.25rem -0.35rem -0.35rem;
+    min-height: 0;
+    padding: 0.5rem;
+    margin-left: -0.5rem;
     color: var(--quiet);
-    line-height: 0;
-    vertical-align: middle;
   }
   .play:hover,
   .play[aria-label^="Stop"] {
@@ -345,5 +458,61 @@
   }
   .find:hover {
     background: none;
+  }
+  @media (max-width: 47.5rem) {
+    .cover {
+      width: 9.5rem;
+    }
+    .about {
+      flex-basis: 100%;
+    }
+    .top {
+      gap: 1rem;
+    }
+    /* Each song becomes a small block */
+    .songs,
+    .songs tbody,
+    .songs td {
+      display: block;
+    }
+    .songs thead {
+      display: none;
+    }
+    .songs tr {
+      display: grid;
+      grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+      align-items: center;
+      padding: 0.5rem 0.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .songs td {
+      height: auto;
+      padding: 0.1rem 0.25rem;
+      border: 0;
+      text-align: left;
+    }
+    .songs .index {
+      grid-area: 1 / 1;
+    }
+    .songs .title {
+      grid-area: 1 / 2;
+    }
+    .songs .time {
+      grid-area: 2 / 1;
+      font-size: 0.65rem;
+    }
+    .songs .quality {
+      grid-area: 2 / 2;
+      font-size: 0.85rem;
+    }
+    .songs .state {
+      grid-area: 1 / 3 / 3 / 4;
+    }
+    .songs .find td {
+      grid-column: 1 / -1;
+    }
+    .play {
+      min-width: 2.75rem;
+    }
   }
 </style>

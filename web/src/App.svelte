@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { get, startScan, type Library, type Problem } from "./lib/api.ts";
+  import { count, number } from "./lib/format.ts";
+  import Icon from "./lib/Icon.svelte";
   import { follow, route } from "./lib/route.svelte.ts";
   import Status from "./lib/Status.svelte";
-  import { savedTheme, useTheme } from "./lib/theme.ts";
+  import { savedTheme, themes, useTheme } from "./lib/theme.ts";
+  import { trail, type Crumb } from "./lib/trail.svelte.ts";
   import Album from "./pages/Album.svelte";
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
@@ -45,7 +49,11 @@
     await refresh();
   }
 
-  const links = {
+  const groups = [
+    { title: "Library", pages: ["artists", "albums", "discover"] },
+    { title: "Manage", pages: ["search", "import", "downloads", "tidy", "settings"] },
+  ] as const;
+  const names = {
     artists: "Artists",
     albums: "Albums",
     discover: "Discover",
@@ -55,40 +63,138 @@
     tidy: "Tidy up",
     settings: "Settings",
   };
-  const isProblem = (name: string): name is Problem =>
-    ["missing", "unreadable", "untagged"].includes(name);
+  const problems: Problem[] = ["missing", "unreadable", "untagged"];
+  const isProblem = (name: string): name is Problem => (problems as string[]).includes(name);
+
+  /** The list that the page belongs to. */
+  const section = $derived(
+    route.page === "artist" ? "artists" : route.page === "album" ? "albums" : route.page,
+  );
+  const crumbs = $derived.by((): Crumb[] => {
+    if (route.page === "artist" || route.page === "album") {
+      return trail.items.length > 0
+        ? trail.items
+        : [{ text: names[`${route.page}s`], href: `#/${route.page}s` }];
+    }
+    const group = groups.find((g) => (g.pages as readonly string[]).includes(route.page));
+    const name = names[route.page as keyof typeof names];
+    return name && group ? [{ text: group.title }, { text: name }] : [];
+  });
+
+  let main = $state<HTMLElement>();
+  let menuOpen = $state(false);
+  let menuButton = $state<HTMLButtonElement>();
+  let rail = $state<HTMLElement>();
+
+  async function openMenu() {
+    menuOpen = true;
+    await tick();
+    rail?.querySelector<HTMLElement>("nav a")?.focus();
+  }
+
+  function closeMenu() {
+    if (!menuOpen) return;
+    menuOpen = false;
+    menuButton?.focus();
+  }
+
+  function navigate() {
+    menuOpen = false;
+    follow();
+  }
 </script>
 
-<svelte:window onhashchange={follow} />
+<svelte:window onhashchange={navigate} onkeydown={(e) => e.key === "Escape" && closeMenu()} />
 
+<a class="skip" href="#main" onclick={(e) => (e.preventDefault(), main?.focus())}>
+  Skip to the page
+</a>
 <div class="shell">
-  <header>
+  {#if menuOpen}
+    <div class="shade" role="presentation" onclick={closeMenu}></div>
+  {/if}
+  <div id="menu" class={["rail", menuOpen && "open"]} bind:this={rail}>
     <a class="name" href="#/artists">vibedigger</a>
-    <nav>
-      {#each Object.entries(links) as [page, text] (page)}
-        <a href="#/{page}" aria-current={page.startsWith(route.page) ? "page" : undefined}>
-          {text}
-        </a>
-      {/each}
-    </nav>
-    <label class="theme">
-      Theme
-      <select bind:value={theme} onchange={() => useTheme(theme)}>
-        <option value="green">Green</option>
-        <option value="ng">NG+</option>
-      </select>
-    </label>
-    <button type="button" onclick={scanNow} disabled={library?.scan.running}>Scan now</button>
-  </header>
+    {#each groups as group (group.title)}
+      <nav aria-label={group.title}>
+        <p class="kicker">{group.title}</p>
+        {#each group.pages as page (page)}
+          <a href="#/{page}" aria-current={section === page ? "page" : undefined}>
+            <Icon name={page} />
+            {names[page]}
+            {#if page === "downloads" && library && library.downloading > 0}
+              <span class="count">
+                {number(library.downloading)}<span class="hidden"> downloading</span>
+              </span>
+            {/if}
+          </a>
+        {/each}
+      </nav>
+    {/each}
+    <div class="foot">
+      {#if library}
+        <p>
+          <strong>Library</strong>
+          {count(library.artists, "artist")} · {count(library.albums, "album")}<br />
+          {count(library.files, "file")}
+        </p>
+      {/if}
+      <label>
+        Theme
+        <select bind:value={theme} onchange={() => useTheme(theme)}>
+          {#each Object.entries(themes) as [value, text] (value)}
+            <option {value}>{text}</option>
+          {/each}
+        </select>
+      </label>
+      <button type="button" onclick={scanNow} disabled={library?.scan.running}>
+        <Icon name="scan" />
+        {library?.scan.running ? "Scanning…" : "Scan now"}
+      </button>
+    </div>
+  </div>
 
   <div class="content">
+    <header>
+      <button
+        type="button"
+        class="menu"
+        aria-label="Menu"
+        aria-expanded={menuOpen}
+        aria-controls="menu"
+        bind:this={menuButton}
+        onclick={() => (menuOpen ? closeMenu() : openMenu())}
+      >
+        <Icon name="menu" />
+      </button>
+      <nav class="crumbs" aria-label="Breadcrumbs">
+        <ol>
+          {#each crumbs as crumb, i (i)}
+            <li aria-current={i === crumbs.length - 1 ? "page" : undefined}>
+              {#if crumb.href}<a href={crumb.href}>{crumb.text}</a>{:else}{crumb.text}{/if}
+            </li>
+          {/each}
+        </ol>
+      </nav>
+      <p class="problems">
+        {#if library}
+          {#if library.quarantined > 0}
+            <a href="#/downloads/quarantine">{number(library.quarantined)} in quarantine</a>
+          {/if}
+          {#each problems.filter((problem) => library![problem] > 0) as problem (problem)}
+            <a href="#/files/{problem}">{number(library[problem])} {problem}</a>
+          {/each}
+        {/if}
+      </p>
+    </header>
+
     {#if unreachable}
-      <p class="status" role="status">The app is not answering.</p>
+      <p class="notice problem" role="status">The app is not answering.</p>
     {:else}
       <Status {library} {refresh} />
     {/if}
 
-    <main>
+    <main id="main" tabindex="-1" bind:this={main}>
       {#if route.page === "artists"}
         <Artists {version} />
       {:else if route.page === "albums"}
@@ -114,7 +220,7 @@
       {:else if route.page === "import"}
         <Import />
       {:else if route.page === "downloads"}
-        <Downloads />
+        <Downloads quarantined={library?.quarantined ?? 0} />
       {:else if route.page === "tidy"}
         <Tidy />
       {:else if route.page === "settings"}
