@@ -47,19 +47,12 @@ the song on another release, vibedigger counts it as owned and does not download
 
 ## File checks
 
-vibedigger checks every downloaded file before adding it to the library:
+vibedigger checks every downloaded file before adding it to the library: that it can be decoded, that
+its length fits, that a lossless file was not made from a lossy one, and, with AcoustID, that it is the
+song that you wanted. See [How vibedigger checks a file](user-guide.md#how-vibedigger-checks-a-file).
 
-| Check | Condition for acceptance |
-| --- | --- |
-| Decoding | ffmpeg can decode the whole file, and the length matches the song. |
-| Source quality | A FLAC file was not made from an MP3 file. vibedigger detects this from missing sound above 16 kHz. |
-| Song identity | AcoustID does not identify the file as a different song. This check runs only if you configure `[acoustid]`. |
-
-If AcoustID does not recognize the sound, vibedigger imports the file and marks it as unverified.
-
-A rejected file goes to the **Quarantine**. You can review it and import it anyway. An accepted file
-receives tags, a cover, and a file name. vibedigger then tells Plex, if configured, which folder
-changed. The import does not wait for Plex.
+A rejected file goes to the **Quarantine**. An accepted file receives tags, a cover, and a file name.
+vibedigger then tells Plex, if configured, which folder changed. The import does not wait for Plex.
 
 ## Changes to your files
 

@@ -3,6 +3,49 @@
 This guide explains how to install, configure, and use vibedigger. For background, see
 [Concepts](concepts.md).
 
+## What vibedigger does
+
+- Shows which albums and songs of an artist you have, and which you are missing.
+- Downloads missing songs one at a time.
+- [Checks each file](#how-vibedigger-checks-a-file) before it enters your library.
+- Imports your own files, and lists proposed changes before it renames, retags, or removes anything.
+
+It does not play video or stream to mobile apps. The play button on an album page is for checking a
+song. Use a media server to listen.
+
+### Opinionated by design
+
+vibedigger makes some choices for you, so that there is less to configure.
+
+- **It does one job.** It completes and tidies a music library. It is not a media server.
+- **One copy of each song is enough.** A song that you have on another edition is not downloaded again.
+- **The most complete edition wins.** You can pick another on the album page.
+- **A download must pass its checks** before it enters your library.
+- **You approve changes to your files.** Automatic tasks are off until you turn them on.
+- **No plugins and no playlists.** Fewer parts mean less to set up and maintain.
+
+## Compare with beets
+
+[beets](https://github.com/beetbox/beets) is a mature and respected tool for organizing and tagging
+music. The two tools do different jobs. This table is based on the beets README and plugin list on
+25 December 2026.
+
+| Feature | vibedigger | beets |
+| --- | --- | --- |
+| How you use it | Web pages | Command line, with a configuration file |
+| Downloads missing songs | Yes | No. A plugin lists them. |
+| Long history of use with real libraries | No | Yes |
+| Uses Discogs for metadata | For imports only, with a token. Not tested with the real service. | Yes, with a plugin |
+| Writes genre and ReplayGain tags | Optional, for new songs. Artist genres and per-song gain only. | Yes, with plugins |
+| Converts audio files to other formats | No | Yes, with a plugin |
+| Manages playlists | No | Yes, with plugins |
+| Notifies Jellyfin or Navidrome of new songs | No | Yes, with plugins |
+| Can be extended with plugins or scripts | No | Yes |
+| Ready to install on ARM processors | No | Yes |
+
+- Use **beets** if accurate tags matter most to you and you are comfortable with a command line.
+- Use **vibedigger** if you want to complete your albums from a web page, with little to configure.
+
 ## Before you begin
 
 You need:
@@ -121,13 +164,54 @@ To use Soulseek, [connect slskd](#connect-the-download-services).
   next file. If no file qualifies, it searches again after 1, 2, and 4 days, and continues to double
   the interval up to 90 days.
 
-vibedigger [checks each file](concepts.md#file-checks) before importing it. To use song identification,
-get an application key and a user key from [acoustid.org](https://acoustid.org).
+vibedigger [checks each file](#how-vibedigger-checks-a-file) before importing it.
 
 In **Settings**, you can set the order of preferred qualities and turn on upgrades. An upgrade replaces
 a file only if the new file is measurably better and AcoustID confirms that it is the same song.
 
 vibedigger stores its working files in `.vibedigger` in the downloads folder.
+
+## How vibedigger checks a file
+
+Every download, and every file that you import, is checked before it enters your library. The checks
+run in this order. The first check that fails rejects the file.
+
+| Check | The file is rejected if |
+| --- | --- |
+| Format | It cannot be read, or its contents do not match its file extension. |
+| Whole file | ffmpeg cannot decode it, reports many errors, or it ends more than 3 seconds before the length it states. |
+| Length | It is more than 3 seconds shorter than the song (5 seconds for songs over 10 minutes), or more than 15 seconds longer. |
+| Real lossless | It is a lossless file, such as FLAC, that was made from a lossy file, such as MP3. |
+| Song identity | AcoustID shows that it is a different song, or a different version of it. |
+
+### Real lossless
+
+Lossy encoders remove the highest frequencies. vibedigger measures up to three 30-second parts of a
+lossless file. It rejects the file only if every measured part has sound between 13 and 15.5 kHz and
+almost none above 19.5 kHz. When in doubt, it accepts the file. It skips this check for files shorter
+than 8 seconds or with a sample rate below 44.1 kHz.
+
+This check finds clear cases only. It cannot prove that a file is a true lossless copy.
+
+### Song identity
+
+This check needs `acoustid.app_key` and `acoustid.user_key`. Get both at
+[acoustid.org](https://acoustid.org). ffmpeg makes a fingerprint from the sound, and AcoustID returns
+the recordings that match it. vibedigger compares their titles, artists, and versions (such as live or
+remix) with the song that you wanted.
+
+| Result | What happens |
+| --- | --- |
+| It is the song | The file is imported as verified. |
+| Unsure, for example AcoustID does not know the sound or does not respond | The file is imported as unverified. An upgrade is rejected instead, so your current file stays. |
+| It is another song or version | The file is rejected. |
+
+Without AcoustID keys, files are imported as unverified, and upgrades cannot replace a file.
+
+### Rejected files
+
+A rejected file goes to the **Quarantine**, where you can review it and import it anyway. vibedigger
+then tries the next file or torrent.
 
 ## Download with torrents
 
