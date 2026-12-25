@@ -27,4 +27,4 @@ echo "##ARTIST $ARTIST done $(echo "$(now) - $start" | bc)"
 curl -s $api/artists/$id | jq -c 'del(.albums, .similar) | .about.text = (.about.text // "" | .[:100])'
 echo "##CARDS"
 curl -s $api/artists/$id | jq -r '.albums[] | [.release_date, .kind, .title, .songs, .editions, .edition, .source, (.also | join("+"))] | @tsv'
-echo "##LOG"; grep -c "fewer requests" /tmp/v/log; grep -v "fewer requests" /tmp/v/log
+echo "##LOG"; grep -c "fewer requests" /tmp/v/log; cat /tmp/v/log

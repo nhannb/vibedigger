@@ -3,10 +3,25 @@ on: [push]
 permissions:
   contents: read
 jobs:
-  keys:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        artist: ["Andrea Bocelli", "Vũ"]
+    env:
+      ARTIST: ${{ matrix.artist }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
-      - run: |
-          for i in a74b1b7f-71a5-4011-9441-d0b5e4122711 c5a0a216-c33c-42dc-92b8-4b60236f8dad 0e19b7bd-a435-44d9-84e6-dd93ea1fd20b; do
-          echo "## $i"
-          curl -s "https://www.theaudiodb.com/api/v1/json/123/artist-mb.php?i=$i" | jq -c '.artists[0] // {} | with_entries(select(.key | test("iograph|MusicBrainz"))) | map_values(tostring | .[:80])'; sleep 2; done
+      - uses: actions/checkout@v7
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+      - run: rustup toolchain install 1.97 --profile minimal && rustup default 1.97 && cargo build --locked
+      - run: bash tools/live/run.sh
