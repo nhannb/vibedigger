@@ -370,7 +370,7 @@ async fn covers_from_a_slow_host_are_kept() {
     assert_eq!(answer.headers()["content-type"], "image/png");
     assert_eq!(
         answer.headers()["cache-control"],
-        "private, max-age=2592000"
+        "private, max-age=31536000, immutable"
     );
     assert_eq!(
         fs::read_dir(folder.path().join("covers")).unwrap().count(),

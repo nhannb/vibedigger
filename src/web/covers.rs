@@ -25,7 +25,6 @@ const LARGEST_KEPT: usize = 1024 * 1024;
 /// A file takes a block of the disk, even an empty one.
 const BLOCK: u64 = 4096;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-const FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// As many as a browser asks one host at once.
 const AT_ONCE: usize = 6;
 /// The folder is measured again after this many new files.
@@ -114,8 +113,7 @@ fn found(bytes: Vec<u8>) -> Option<Vec<u8>> {
     Some(bytes).filter(|bytes| !bytes.is_empty())
 }
 
-/// The kept answer, and whether it is new enough to use without asking again.
-/// A missing picture may be added by anyone, so that answer ages sooner.
+/// The kept answer, and whether it can be used without asking again.
 async fn kept(file: &Path) -> Option<(Vec<u8>, bool)> {
     let file = file.to_owned();
     let read = tokio::task::spawn_blocking(move || {
@@ -124,8 +122,9 @@ async fn kept(file: &Path) -> Option<(Vec<u8>, bool)> {
             .elapsed()
             .unwrap_or_default();
         let bytes = fs::read(&file)?;
-        let limit = if bytes.is_empty() { DAY } else { FRESH };
-        io::Result::Ok((bytes, age < limit))
+        // A picture is never fetched again. Anyone may add a missing one later.
+        let fresh = !bytes.is_empty() || age < DAY;
+        io::Result::Ok((bytes, fresh))
     });
     read.await.ok()?.ok()
 }
@@ -195,7 +194,10 @@ pub async fn cover(
         Some(bytes) => {
             let headers = [
                 (header::CONTENT_TYPE, kind(&bytes).unwrap_or("image/jpeg")),
-                (header::CACHE_CONTROL, "private, max-age=2592000"),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable",
+                ),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ];
             (headers, bytes).into_response()

@@ -114,8 +114,9 @@ settings**.
 ## Covers
 
 Some covers come from the Cover Art Archive, which answers slowly. vibedigger keeps a copy of each of
-these in the `covers` folder in the data folder, so that the next visit is fast. It keeps them for 30
-days, and uses at most 200 MB. You can delete the folder at any time.
+these in the `covers` folder in the data folder and does not fetch it again. The folder uses at most
+200 MB; the oldest covers are removed first. You can delete the folder at any time. To see a cover that
+changed at the Cover Art Archive, delete the folder and clear your browser's cache.
 
 ## Backups
 
