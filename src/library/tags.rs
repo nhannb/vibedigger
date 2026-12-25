@@ -45,6 +45,7 @@ pub struct SongTags {
     pub isrc: Option<String>,
     pub recording_mbid: Option<String>,
     pub album_artist_mbid: Option<String>,
+    pub catalog_number: Option<String>,
 }
 
 /// Reads a file, or says why it cannot be read.
@@ -123,6 +124,7 @@ fn song_tags(tag: &Tag) -> SongTags {
             None => None,
         },
         isrc: text(ItemKey::Isrc),
+        catalog_number: text(ItemKey::CatalogNumber),
         recording_mbid: text(ItemKey::MusicBrainzRecordingId).filter(|id| is_mbid(id)),
         // Several ids mean several artists, which is not the one artist of
         // that name.

@@ -104,6 +104,10 @@ pub struct FoundAlbum {
     pub artist_id: String,
     pub artist: String,
     pub release: Release,
+    /// Which pressing it is: medium, country, label and catalog number.
+    /// `None` from a provider that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
 }
 
 /// Lists what an artist has released.
@@ -124,6 +128,10 @@ pub trait Discography: Provider {
         title: &'a str,
         artist: Option<&'a str>,
     ) -> Answer<'a, Outcome<Vec<FoundAlbum>>>;
+    /// Releases with this catalog number, from a provider that knows them.
+    fn find_catalog_number<'a>(&'a self, _number: &'a str) -> Answer<'a, Outcome<Vec<FoundAlbum>>> {
+        Box::pin(async { Outcome::Empty })
+    }
     fn artist<'a>(&'a self, artist_id: &'a str) -> Answer<'a, Outcome<FoundArtist>>;
     /// One release with all details.
     fn release<'a>(&'a self, release_id: &'a str) -> Answer<'a, Outcome<FoundAlbum>>;

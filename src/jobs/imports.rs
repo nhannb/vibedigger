@@ -14,6 +14,8 @@ use crate::db::{Db, DbError};
 use crate::library::incoming::{self, LookError, Match, Plan};
 use crate::library::moves::Folders;
 use crate::library::scan::unix_now;
+use crate::library::tags;
+use crate::preferences::Preferences;
 use crate::providers::Providers;
 use crate::rules::discography::name_key;
 use crate::rules::matching::{Heard, assign, closeness, is_likely, sureness};
@@ -39,6 +41,13 @@ pub struct Tick {
     pub file: i64,
     pub song: usize,
     pub replaces: Option<i64>,
+}
+
+/// Which pressing is looked for.
+struct Wished<'a> {
+    /// The catalog number in the files' tags.
+    number: Option<&'a str>,
+    preferences: &'a Preferences,
 }
 
 /// A release and the songs that the files are.
@@ -124,9 +133,25 @@ impl ImportJob {
             return Ok(());
         };
         let (ids, files): (Vec<i64>, Vec<Heard>) = files.into_iter().unzip();
+        let preferences = self.db.read(Preferences::load).await?;
+        let number = self.catalog_number(album).await?;
+        let wished = Wished {
+            number: number.as_deref(),
+            preferences: &preferences,
+        };
+        // Somebody who knows pressings is asked first if there is one to find,
+        // and otherwise when nobody else knows the album.
+        let is_pressing = number.is_some()
+            || !preferences.preferred_media.is_empty()
+            || !preferences.preferred_country.is_empty();
+        let (first, last): (&[_], &[_]) = if is_pressing {
+            (&self.providers.editions, &self.providers.discographies)
+        } else {
+            (&self.providers.discographies, &self.providers.editions)
+        };
         let (mut others, mut errors) = (Vec::new(), Vec::new());
         let mut best = None;
-        for provider in &self.providers.discographies {
+        for provider in first.iter().chain(last) {
             if files.is_empty() {
                 break;
             }
@@ -135,6 +160,7 @@ impl ImportJob {
                 artist.as_deref(),
                 &title,
                 &files,
+                &wished,
                 &mut others,
             )
             .await;
@@ -171,6 +197,23 @@ impl ImportJob {
                 Ok(())
             })
             .await
+    }
+
+    /// The catalog number in the tags of the album's first file.
+    async fn catalog_number(&self, album: i64) -> Result<Option<String>, DbError> {
+        let path = self.db.read(move |c| {
+            let sql = "SELECT path FROM import_file
+                       WHERE import_album_id = ?1 AND read_error IS NULL ORDER BY path LIMIT 1";
+            c.query_row(sql, [album], |row| row.get::<_, String>(0))
+                .optional()
+        });
+        let Some(path) = path.await? else {
+            return Ok(None);
+        };
+        let path = self.folders.import.join(path);
+        let read = tokio::task::spawn_blocking(move || tags::read(&path));
+        let read = read.await.map_err(|_| DbError::Stopped)?;
+        Ok(read.ok().and_then(|(_, tags)| tags.catalog_number))
     }
 
     /// The user says which release the files are.
@@ -371,13 +414,29 @@ async fn best_at(
     artist: Option<&str>,
     title: &str,
     files: &[Heard],
+    wished: &Wished<'_>,
     others: &mut Vec<FoundAlbum>,
 ) -> Result<Option<Fit>, ProviderError> {
-    let mut found = match provider.search_albums(title, artist).await {
+    let numbered = match wished.number {
+        Some(number) => provider.find_catalog_number(number).await,
+        None => Outcome::Empty,
+    };
+    let numbered = match numbered {
         Outcome::Results(found) => found,
-        Outcome::Empty => return Ok(None),
+        Outcome::Empty => Vec::new(),
         Outcome::AccessError(error) => return Err(error),
     };
+    // Other records can have the same number.
+    let mut found: Vec<FoundAlbum> = { numbered.into_iter() }
+        .filter(|one| similarity(title, &one.release.title) >= 0.8)
+        .collect();
+    if found.is_empty() {
+        found = match provider.search_albums(title, artist).await {
+            Outcome::Results(found) => found,
+            Outcome::Empty => return Ok(None),
+            Outcome::AccessError(error) => return Err(error),
+        };
+    }
     let likeness = |one: &FoundAlbum| {
         let alike = |a: &str, b: &str| {
             if name_key(a) == name_key(b) {
@@ -392,6 +451,7 @@ async fn best_at(
         // Of two editions, the one with as many songs as there are files.
         (
             who + alike(title, &one.release.title),
+            wished.preferences.wishes_met(one.edition.as_deref()),
             Reverse((count - files).abs()),
         )
     };

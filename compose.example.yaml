@@ -18,6 +18,7 @@
 #   VIBEDIGGER_PASSWORD=...         for the login of vibedigger
 #   VIBEDIGGER_ACOUSTID_APP_KEY=... from https://acoustid.org/my-applications
 #   VIBEDIGGER_ACOUSTID_USER_KEY=.. from https://acoustid.org/api-key
+#   VIBEDIGGER_DISCOGS_TOKEN=....... from https://www.discogs.com/settings/developers
 #   VIBEDIGGER_MEDIA_SERVER_TOKEN=. your Plex token
 #
 # For torrents, add these too. Leave them out if you want none:
@@ -59,6 +60,7 @@ services:
       # VIBEDIGGER_QBITTORRENT_LOCAL_PATH: /data/torrents
       VIBEDIGGER_ACOUSTID_APP_KEY: ${VIBEDIGGER_ACOUSTID_APP_KEY:-}
       VIBEDIGGER_ACOUSTID_USER_KEY: ${VIBEDIGGER_ACOUSTID_USER_KEY:-}
+      VIBEDIGGER_DISCOGS_TOKEN: ${VIBEDIGGER_DISCOGS_TOKEN:-}
       # Take these three out if you have no Plex.
       VIBEDIGGER_MEDIA_SERVER: plex
       VIBEDIGGER_MEDIA_SERVER_URL: http://plex:32400

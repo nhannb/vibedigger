@@ -333,6 +333,7 @@ fn found_album(mut group: Group) -> Option<FoundAlbum> {
         artist_id: artist.id,
         artist: artist.name,
         release: release(group),
+        edition: None,
     })
 }
 

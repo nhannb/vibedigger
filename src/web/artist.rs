@@ -388,7 +388,7 @@ pub async fn candidates(
 }
 
 pub(super) fn provider(app: &App, id: &str) -> Result<Arc<dyn Discography>, Failure> {
-    let mut providers = app.discography.providers().discographies.iter();
+    let mut providers = app.discography.providers().catalogues();
     let provider = providers.find(|provider| provider.id() == id);
     provider.cloned().ok_or(Failure::NotFound)
 }

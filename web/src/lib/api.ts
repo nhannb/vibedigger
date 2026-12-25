@@ -133,6 +133,7 @@ export interface FoundAlbum {
   artist_id: string;
   artist: string;
   release: Release;
+  edition?: string;
   known: number | null;
 }
 
@@ -397,6 +398,8 @@ export interface Preferences {
   seed_ratio: number | null;
   seed_hours: number | null;
   whole_albums: boolean;
+  preferred_media: string;
+  preferred_country: string;
   automatic: Record<Task, boolean>;
 }
 
