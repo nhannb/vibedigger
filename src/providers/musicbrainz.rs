@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
     Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, Provider,
-    ProviderError, Release, ReleaseSong,
+    ProviderError, RecordingRegistry, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 use crate::rules::editions::{EditionPreference, choose_editions};
@@ -54,6 +54,40 @@ struct Artist {
     genres: Vec<Genre>,
     #[serde(default)]
     relations: Vec<Relation>,
+    #[serde(default)]
+    aliases: Vec<Alias>,
+}
+
+#[derive(Deserialize)]
+struct Alias {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    title: String,
+    #[serde(default)]
+    aliases: Vec<Alias>,
+    #[serde(default)]
+    releases: Vec<NamedOn>,
+}
+
+/// A release, with only the track that is the recording.
+#[derive(Deserialize)]
+struct NamedOn {
+    #[serde(default)]
+    media: Vec<NamedMedium>,
+}
+
+#[derive(Deserialize)]
+struct NamedMedium {
+    #[serde(default)]
+    tracks: Vec<NamedTrack>,
+}
+
+#[derive(Deserialize)]
+struct NamedTrack {
+    title: String,
 }
 
 #[derive(Deserialize)]
@@ -379,7 +413,7 @@ impl ArtistRegistry for MusicBrainz {
             if !is_id(mbid) {
                 return Outcome::Empty;
             }
-            let query = [JSON, ("inc", "url-rels+genres")];
+            let query = [JSON, ("inc", "url-rels+genres+aliases")];
             let artist: Result<Option<Artist>, _> =
                 self.service.get(&format!("/artist/{mbid}"), &query).await;
             let read = |mut artist: Artist| {
@@ -396,9 +430,36 @@ impl ArtistRegistry for MusicBrainz {
                     links: std::iter::once(own_page)
                         .chain(links.filter_map(|link| Some(link.url?.resource)))
                         .collect(),
+                    aliases: artist.aliases.into_iter().map(|alias| alias.name).collect(),
                 }
             };
             artist.map(|artist| artist.map(read)).into()
+        })
+    }
+}
+
+impl RecordingRegistry for MusicBrainz {
+    fn other_titles<'a>(&'a self, recording_mbid: &'a str) -> Answer<'a, Outcome<Vec<String>>> {
+        Box::pin(async move {
+            if !is_id(recording_mbid) {
+                return Outcome::Empty;
+            }
+            let path = format!("/recording/{recording_mbid}");
+            let query = [JSON, ("inc", "aliases+releases+media")];
+            let found: Result<Option<Named>, _> = self.service.get(&path, &query).await;
+            Outcome::list(found.map(|found| {
+                found.map(|named| {
+                    let aliases = named.aliases.into_iter().map(|alias| alias.name);
+                    let media = named.releases.into_iter().flat_map(|on| on.media);
+                    let tracks = media.flat_map(|medium| medium.tracks);
+                    let mut titles: Vec<String> =
+                        aliases.chain(tracks.map(|track| track.title)).collect();
+                    titles.retain(|title| *title != named.title);
+                    titles.sort_unstable();
+                    titles.dedup();
+                    titles
+                })
+            }))
         })
     }
 }

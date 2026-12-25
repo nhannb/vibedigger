@@ -25,6 +25,8 @@ jobs:
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # The tests make and measure their own sounds.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: cargo test --locked
   image:
     runs-on: ubuntu-latest

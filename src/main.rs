@@ -10,7 +10,8 @@ use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
 use vibedigger::db::Db;
-use vibedigger::jobs::{DiscographyJob, ScanJob};
+use vibedigger::jobs::{DiscographyJob, DownloadJob, NoticeJob, Patience, ScanJob};
+use vibedigger::library::moves::{self, Folders};
 use vibedigger::library::scan::{self, Progress};
 use vibedigger::providers::Providers;
 use vibedigger::web::{self, App};
@@ -61,6 +62,7 @@ fn load_config() -> anyhow::Result<Config> {
 fn run_check() -> anyhow::Result<ExitCode> {
     let config = load_config()?;
     let mut findings = check::run(&config);
+    findings.push(runtime()?.block_on(check::run_ffmpeg()));
     if std::env::args().nth(2).as_deref() != Some("--offline") {
         findings.extend(runtime()?.block_on(check::run_online(&config)));
     }
@@ -132,14 +134,29 @@ fn serve() -> anyhow::Result<ExitCode> {
             }
             tracing::info!("stopping");
         };
-        let scan = ScanJob::new(db.clone(), config.library.music_dir);
+        let providers = Providers::new(&config)?;
+        let folders = Folders {
+            music: config.library.music_dir.clone(),
+            downloads: config.library.downloads_dir.clone(),
+        };
+        // Before anything else looks at the files.
+        let recovery = (db.clone(), folders.clone());
+        tokio::task::spawn_blocking(move || moves::recover(&recovery.0, &recovery.1)).await??;
+        let notices = NoticeJob::new(db.clone(), providers.media_server.clone());
+        tokio::spawn(Arc::clone(&notices).run());
+        let patience = Patience::default();
+        let downloads = DownloadJob::new(db.clone(), folders, providers.clone(), notices, patience);
+        tokio::spawn(Arc::clone(&downloads).run());
+        tokio::spawn(Arc::clone(&downloads).watch_wanted());
+        let scan = ScanJob::new(db.clone(), config.library.music_dir.clone());
         tokio::spawn(Arc::clone(&scan).run_hourly());
-        let discography = DiscographyJob::new(db.clone(), Providers::new(&config.metadata)?);
+        let discography = DiscographyJob::new(db.clone(), providers);
         tokio::spawn(Arc::clone(&discography).watch_followed());
         let app = App {
             db,
             scan,
             discography,
+            downloads,
         };
         axum::serve(listener, web::router(app))
             .with_graceful_shutdown(stop)

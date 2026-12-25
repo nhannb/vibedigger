@@ -13,8 +13,12 @@ use crate::library::scan::{self, Progress, unix_now};
 
 mod about;
 mod discography;
+mod downloads;
+mod notices;
 
 pub use discography::DiscographyJob;
+pub use downloads::{DownloadJob, Patience, Refused};
+pub use notices::NoticeJob;
 
 const SCAN: &str = "scan";
 const SCAN_EVERY: Duration = Duration::from_secs(60 * 60);

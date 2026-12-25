@@ -15,9 +15,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use vibedigger::contracts::Discography;
 use vibedigger::db::Db;
-use vibedigger::jobs::{DiscographyJob, ScanJob};
 use vibedigger::providers::Providers;
-use vibedigger::web::{App, router};
+use vibedigger::web::router;
 
 /// Air, with two of the ten songs of Moon Safari in the folder.
 const LIBRARY: &str = "
@@ -50,12 +49,9 @@ impl Site {
             registry: Arc::new(links),
             biographers: vec![Arc::clone(&reader) as _],
             similar: Arc::clone(&reader) as _,
+            ..common::no_providers()
         };
-        let app = App {
-            scan: ScanJob::new(db.clone(), folder.path().join("music")),
-            discography: DiscographyJob::new(db.clone(), providers),
-            db: db.clone(),
-        };
+        let app = common::app(&db, folder.path(), providers);
         Self {
             _folder: folder,
             db,

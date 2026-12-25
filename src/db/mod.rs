@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use rusqlite_migration::{M, Migrations};
+use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 
 /// Each open connection costs memory, and more than this gains nothing here.
@@ -17,6 +18,8 @@ const MIGRATIONS: &[M<'_>] = &[
     M::up(include_str!("migrations/002_scan.sql")),
     M::up(include_str!("migrations/003_discography.sql")).foreign_key_check(),
     M::up(include_str!("migrations/004_about.sql")),
+    M::up(include_str!("migrations/005_downloads.sql")),
+    M::up(include_str!("migrations/006_import.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -84,6 +87,23 @@ impl Db {
             Ok(value)
         })
         .await
+    }
+
+    /// The same for a blocking thread, which may wait. Async code must not.
+    pub fn read_blocking<T, F>(&self, query: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        Handle::current().block_on(self.read(query))
+    }
+
+    pub fn write_blocking<T, F>(&self, changes: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
+    {
+        Handle::current().block_on(self.write(changes))
     }
 
     async fn run<T, F>(&self, task: F) -> Result<T, DbError>

@@ -10,7 +10,7 @@ use super::{App, Failure};
 use crate::jobs::ScanStatus;
 use crate::rules::discography::normalize_title;
 
-const PAGE_SIZE: i64 = 100;
+pub(super) const PAGE_SIZE: i64 = 100;
 
 #[derive(Deserialize)]
 pub struct ListQuery {
@@ -41,7 +41,7 @@ pub struct Page<T> {
     items: Vec<T>,
 }
 
-fn page<T>(
+pub(super) fn page<T>(
     c: &Connection,
     count: &str,
     select: &str,
@@ -73,12 +73,19 @@ pub struct Overview {
     missing: i64,
     unreadable: i64,
     untagged: i64,
+    /// Songs being searched for or fetched.
+    downloading: i64,
+    quarantined: i64,
+    /// Whether songs can be fetched, and recognised by their sound.
+    can_download: bool,
+    can_identify: bool,
     scan: ScanStatus,
 }
 
 pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure> {
     let scan = app.scan.status().await?;
-    let overview = app.db.read(|c| {
+    let (can_download, can_identify) = app.downloads.abilities();
+    let overview = app.db.read(move |c| {
         c.query_row(
             "SELECT (SELECT count(*) FROM artist
                      WHERE id IN (SELECT artist_id FROM album JOIN track ON album_id = album.id
@@ -89,7 +96,10 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
                     (SELECT count(*) FROM file WHERE missing_since IS NULL),
                     (SELECT count(*) FROM file WHERE missing_since IS NOT NULL),
                     (SELECT count(*) FROM file WHERE read_error IS NOT NULL),
-                    (SELECT count(*) FROM file WHERE track_id IS NULL AND read_error IS NULL)",
+                    (SELECT count(*) FROM file WHERE track_id IS NULL AND read_error IS NULL),
+                    (SELECT count(*) FROM download WHERE state IN
+                         ('queued', 'searching', 'transferring', 'checking', 'importing')),
+                    (SELECT count(*) FROM quarantine)",
             [],
             |row| {
                 Ok(Overview {
@@ -100,6 +110,10 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
                     missing: row.get(4)?,
                     unreadable: row.get(5)?,
                     untagged: row.get(6)?,
+                    downloading: row.get(7)?,
+                    quarantined: row.get(8)?,
+                    can_download,
+                    can_identify,
                     scan,
                 })
             },

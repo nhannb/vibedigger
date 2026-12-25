@@ -10,6 +10,8 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 
 use crate::rules::discography::ReleaseKind;
+use crate::rules::search::Offer;
+use crate::rules::verify::Recording;
 
 /// An async answer from a provider that was chosen at run time.
 pub type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -126,6 +128,30 @@ pub struct ArtistRecord {
     pub genres: Vec<String>,
     /// The artist's pages elsewhere, checked by people.
     pub links: Vec<String>,
+    /// Other names, such as the one in the artist's own script.
+    pub aliases: Vec<String>,
+}
+
+/// Knows what a recording is called on each release that has it.
+pub trait RecordingRegistry: Provider {
+    fn other_titles<'a>(&'a self, recording_mbid: &'a str) -> Answer<'a, Outcome<Vec<String>>>;
+}
+
+/// Tells which recordings a sound can be.
+pub trait SoundRegistry: Provider {
+    /// Whether the keys work.
+    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    /// The recordings that match a Chromaprint fingerprint, each with its score.
+    fn identify<'a>(
+        &'a self,
+        fingerprint: &'a str,
+        seconds: u32,
+    ) -> Answer<'a, Outcome<Vec<Recording>>>;
+}
+
+/// Fetches the pictures that other providers point to.
+pub trait Pictures: Provider {
+    fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>>;
 }
 
 impl<T> Outcome<Vec<T>> {
@@ -218,6 +244,57 @@ pub trait MediaServer: Provider {
         &'a self,
         folders: &'a [LibraryPath],
     ) -> Answer<'a, Result<(), ProviderError>>;
+}
+
+/// Finds files that other people share, and fetches one at a time.
+///
+/// The user may use the same program by hand, so only searches and transfers
+/// whose id this app holds may be stopped or removed.
+pub trait FileSharing: Provider {
+    fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
+    /// Searches and waits for the results. The caller chooses the id, a UUID,
+    /// so that a search can still be removed after a restart.
+    fn search<'a>(&'a self, id: &'a str, text: &'a str) -> Answer<'a, Outcome<Vec<Offer>>>;
+    fn drop_search<'a>(&'a self, id: &'a str) -> Answer<'a, Result<(), ProviderError>>;
+    /// Asks for a file. Answers its transfer id, if the service tells it.
+    fn request<'a>(
+        &'a self,
+        user: &'a str,
+        path: &'a str,
+        size: u64,
+    ) -> Answer<'a, Result<Option<String>, ProviderError>>;
+    /// The transfer of this file that is running, or that was asked for at
+    /// or after the given time.
+    fn find_transfer<'a>(
+        &'a self,
+        user: &'a str,
+        path: &'a str,
+        since: i64,
+    ) -> Answer<'a, Outcome<Transfer>>;
+    fn transfer<'a>(&'a self, user: &'a str, id: &'a str) -> Answer<'a, Outcome<Transfer>>;
+    /// Stops it if it is running, and takes it off the service's list.
+    fn drop_transfer<'a>(
+        &'a self,
+        user: &'a str,
+        id: &'a str,
+    ) -> Answer<'a, Result<(), ProviderError>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transfer {
+    pub id: String,
+    pub state: TransferState,
+    /// Bytes that have arrived.
+    pub done: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferState {
+    /// Waiting, with the place in the other side's queue if it is known.
+    Waiting(Option<u32>),
+    Running,
+    Finished,
+    Failed(String),
 }
 
 /// A path inside the music folder, relative to it, with `/` between its parts.

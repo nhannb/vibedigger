@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, params};
 use serde::Serialize;
-use tokio::runtime::Handle;
 
 use super::catalogue;
 use super::index::{self, ReadFile};
@@ -84,43 +83,23 @@ struct Walk {
 
 struct Unseen {
     id: i64,
+    /// Where the index has it.
+    path: String,
     size: i64,
     mtime_ns: i64,
     was_missing: bool,
 }
 
 /// What a scan is going to change.
+///
+/// Files that vanished come with their old path. A download or a library task
+/// can have moved one since the scan looked, and then it is left alone.
 struct Plan {
-    moves: Vec<(i64, LibraryPath)>,
+    moves: Vec<(i64, String, LibraryPath)>,
     returned: Vec<i64>,
-    lost: Vec<i64>,
+    lost: Vec<(i64, String)>,
     /// New and changed files.
     to_read: Vec<Found>,
-}
-
-/// The database, for this thread that may wait for it. The rest of the app
-/// asks the database from async code, which must not wait.
-struct Index<'a> {
-    db: &'a Db,
-    runtime: Handle,
-}
-
-impl Index<'_> {
-    fn read<T, F>(&self, query: F) -> Result<T, DbError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
-    {
-        self.runtime.block_on(self.db.read(query))
-    }
-
-    fn write<T, F>(&self, changes: F) -> Result<T, DbError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
-    {
-        self.runtime.block_on(self.db.write(changes))
-    }
 }
 
 /// Brings the index up to date. Call it from a blocking thread of a runtime.
@@ -132,22 +111,18 @@ pub fn scan(
     accept_missing: bool,
     progress: &Progress,
 ) -> Result<Report, ScanError> {
-    let index = Index {
-        db,
-        runtime: Handle::current(),
-    };
-    let walk = walk(&index, music_dir)?;
-    let (plan, mut report) = plan(&index, walk, accept_missing)?;
+    let walk = walk(db, music_dir)?;
+    let (plan, mut report) = plan(db, walk, accept_missing)?;
     let now = unix_now();
-    update_known_files(&index, plan.moves, plan.returned, plan.lost, now)?;
-    report.unreadable = read_files(&index, music_dir, plan.to_read, now, progress)?;
+    update_known_files(db, plan.moves, plan.returned, plan.lost, now)?;
+    report.unreadable = read_files(db, music_dir, plan.to_read, now, progress)?;
     Ok(report)
 }
 
 /// Decides what to change. Stops if so much is gone that a drive is probably
 /// offline.
-fn plan(index: &Index<'_>, walk: Walk, accept_missing: bool) -> Result<(Plan, Report), ScanError> {
-    let known: i64 = index.read(|c| {
+fn plan(db: &Db, walk: Walk, accept_missing: bool) -> Result<(Plan, Report), ScanError> {
+    let known: i64 = db.read_blocking(|c| {
         let sql = "SELECT count(*) FROM file WHERE missing_since IS NULL";
         c.query_row(sql, [], |row| row.get(0))
     })?;
@@ -157,13 +132,13 @@ fn plan(index: &Index<'_>, walk: Walk, accept_missing: bool) -> Result<(Plan, Re
     }
 
     let (seen, unknown) = (walk.seen, walk.unknown);
-    let unseen = index.read(move |c| unseen_files(c, &seen, &unknown))?;
+    let unseen = db.read_blocking(move |c| unseen_files(c, &seen, &unknown))?;
     let (moves, new) = match_moves(walk.new, &unseen);
-    let moved_ids: HashSet<i64> = moves.iter().map(|(id, _)| *id).collect();
-    let lost: Vec<i64> = unseen
+    let moved_ids: HashSet<i64> = moves.iter().map(|(id, ..)| *id).collect();
+    let lost: Vec<(i64, String)> = unseen
         .iter()
         .filter(|file| !file.was_missing && !moved_ids.contains(&file.id))
-        .map(|file| file.id)
+        .map(|file| (file.id, file.path.clone()))
         .collect();
     if !accept_missing && lost.len() >= FEW_LOST && lost.len() * TOO_MANY_LOST > known {
         return Err(ScanError::TooManyLost {
@@ -195,24 +170,27 @@ fn plan(index: &Index<'_>, walk: Walk, accept_missing: bool) -> Result<(Plan, Re
 
 /// Records files that moved, came back or vanished. None needs to be read.
 fn update_known_files(
-    index: &Index<'_>,
-    moves: Vec<(i64, LibraryPath)>,
+    db: &Db,
+    moves: Vec<(i64, String, LibraryPath)>,
     returned: Vec<i64>,
-    lost: Vec<i64>,
+    lost: Vec<(i64, String)>,
     now: i64,
 ) -> Result<(), DbError> {
-    index.write(move |tx| {
-        for (id, path) in &moves {
-            tx.prepare_cached("UPDATE file SET path = ?2, missing_since = NULL WHERE id = ?1")?
-                .execute(params![id, path.as_str()])?;
+    db.write_blocking(move |tx| {
+        for (id, old, new) in &moves {
+            tx.prepare_cached(
+                "UPDATE OR IGNORE file SET path = ?3, missing_since = NULL
+                 WHERE id = ?1 AND path = ?2",
+            )?
+            .execute(params![id, old, new.as_str()])?;
         }
         for id in &returned {
             tx.prepare_cached("UPDATE file SET missing_since = NULL WHERE id = ?1")?
                 .execute([id])?;
         }
-        for id in &lost {
-            tx.prepare_cached("UPDATE file SET missing_since = ?2 WHERE id = ?1")?
-                .execute([*id, now])?;
+        for (id, path) in &lost {
+            tx.prepare_cached("UPDATE file SET missing_since = ?3 WHERE id = ?1 AND path = ?2")?
+                .execute(params![id, path, now])?;
         }
         Ok(())
     })
@@ -221,7 +199,7 @@ fn update_known_files(
 /// Reads the tags of files and stores them, a batch at a time. Returns how
 /// many files could not be read.
 fn read_files(
-    index: &Index<'_>,
+    db: &Db,
     music_dir: &Path,
     mut files: Vec<Found>,
     now: i64,
@@ -239,12 +217,16 @@ fn read_files(
     while files.peek().is_some() {
         let mut batch = Vec::with_capacity(BATCH);
         for found in files.by_ref().take(BATCH) {
+            if !music_dir.join(found.path.as_str()).exists() {
+                // Moved or deleted since the scan looked.
+                continue;
+            }
             let file = read_file(music_dir, found);
             unreadable += usize::from(file.content.is_err());
             batch.push(file);
             progress.done.fetch_add(1, Ordering::Relaxed);
         }
-        let touched = index.write(move |tx| {
+        let touched = db.write_blocking(move |tx| {
             batch
                 .iter()
                 .map(|file| index::store_file(tx, file, now))
@@ -252,17 +234,17 @@ fn read_files(
         })?;
         artists.extend(touched.into_iter().flatten());
     }
-    index.write(index::remove_empty)?;
-    link_albums(index, artists)?;
+    db.write_blocking(index::remove_empty)?;
+    link_albums(db, artists)?;
     Ok(unreadable)
 }
 
 /// Finds the editions and shared songs among the albums of these artists.
-fn link_albums(index: &Index<'_>, artists: HashSet<i64>) -> Result<(), DbError> {
+fn link_albums(db: &Db, artists: HashSet<i64>) -> Result<(), DbError> {
     let artists: Vec<i64> = artists.into_iter().collect();
     for few in artists.chunks(BATCH) {
         let few = few.to_vec();
-        index.write(move |tx| {
+        db.write_blocking(move |tx| {
             few.iter().try_for_each(|&artist| {
                 catalogue::choose_targets(tx, artist)?;
                 catalogue::link_songs(tx, artist)
@@ -270,6 +252,17 @@ fn link_albums(index: &Index<'_>, artists: HashSet<i64>) -> Result<(), DbError> 
         })?;
     }
     Ok(())
+}
+
+/// Reads one file of the library as a scan would.
+pub fn look_at(music_dir: &Path, path: LibraryPath) -> io::Result<ReadFile> {
+    let details = fs::metadata(music_dir.join(path.as_str()))?;
+    let found = Found {
+        path,
+        size: i64::try_from(details.len()).unwrap_or(i64::MAX),
+        mtime_ns: details.modified().map(unix_nanos).unwrap_or(0),
+    };
+    Ok(read_file(music_dir, found))
 }
 
 fn read_file(music_dir: &Path, found: Found) -> ReadFile {
@@ -289,7 +282,7 @@ fn read_file(music_dir: &Path, found: Found) -> ReadFile {
 ///
 /// This only looks. No file is opened and nothing is stored, so a scan can
 /// still stop after it.
-fn walk(index: &Index<'_>, music_dir: &Path) -> Result<Walk, ScanError> {
+fn walk(db: &Db, music_dir: &Path) -> Result<Walk, ScanError> {
     let mut walk = Walk::default();
     // Folders still to open, relative to the music folder.
     let mut folders = vec![String::new()];
@@ -297,7 +290,7 @@ fn walk(index: &Index<'_>, music_dir: &Path) -> Result<Walk, ScanError> {
         match fs::read_dir(music_dir.join(&folder)) {
             Ok(entries) => {
                 let files = list_folder(&folder, entries, &mut folders, &mut walk);
-                compare_folder(index, files, &mut walk)?;
+                compare_folder(db, files, &mut walk)?;
             }
             Err(error) if folder.is_empty() => {
                 return Err(ScanError::Folder(music_dir.to_owned(), error));
@@ -375,14 +368,14 @@ fn prefix(folder: &str) -> String {
 
 /// Sorts a folder's audio files into unchanged, changed and new.
 fn compare_folder(
-    index: &Index<'_>,
+    db: &Db,
     files: Vec<(String, fs::Metadata)>,
     walk: &mut Walk,
 ) -> Result<(), DbError> {
     if files.is_empty() {
         return Ok(());
     }
-    let indexed = index.read(move |c| {
+    let indexed = db.read_blocking(move |c| {
         let mut statement = c.prepare_cached(
             "SELECT id, size, mtime_ns, missing_since IS NOT NULL FROM file WHERE path = ?1",
         )?;
@@ -393,6 +386,7 @@ fn compare_folder(
                 let known = match rows.next()? {
                     Some(row) => Some(Unseen {
                         id: row.get(0)?,
+                        path: path.clone(),
                         size: row.get(1)?,
                         mtime_ns: row.get(2)?,
                         was_missing: row.get(3)?,
@@ -451,6 +445,7 @@ fn unseen_files(
         }
         unseen.push(Unseen {
             id,
+            path: path.to_owned(),
             size: row.get(2)?,
             mtime_ns: row.get(3)?,
             was_missing: row.get(4)?,
@@ -463,13 +458,16 @@ fn unseen_files(
 ///
 /// Only a pair that is the single possible one counts. Any other file is read
 /// again, and then its tags lead it to the same track.
-fn match_moves(new: Vec<Found>, unseen: &[Unseen]) -> (Vec<(i64, LibraryPath)>, Vec<Found>) {
-    let mut vanished: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
+fn match_moves(
+    new: Vec<Found>,
+    unseen: &[Unseen],
+) -> (Vec<(i64, String, LibraryPath)>, Vec<Found>) {
+    let mut vanished: HashMap<(i64, i64), Vec<&Unseen>> = HashMap::new();
     for file in unseen {
         vanished
             .entry((file.size, file.mtime_ns))
             .or_default()
-            .push(file.id);
+            .push(file);
     }
     let mut arrived: HashMap<(i64, i64), usize> = HashMap::new();
     for file in &new {
@@ -480,7 +478,9 @@ fn match_moves(new: Vec<Found>, unseen: &[Unseen]) -> (Vec<(i64, LibraryPath)>, 
     for file in new {
         let key = (file.size, file.mtime_ns);
         match vanished.get(&key).map(Vec::as_slice) {
-            Some([id]) if arrived[&key] == 1 => moves.push((*id, file.path)),
+            Some([old]) if arrived[&key] == 1 => {
+                moves.push((old.id, old.path.clone(), file.path));
+            }
             _ => rest.push(file),
         }
     }

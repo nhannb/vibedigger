@@ -1,0 +1,130 @@
+//! What the user chose on the settings page. Kept in the database, unlike the
+//! addresses and keys in the settings file.
+
+use rusqlite::{Connection, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+
+use crate::rules::naming;
+use crate::rules::quality::{
+    Quality, Target, default_targets, is_lossless, is_upgrade, may_replace,
+};
+
+const KEY: &str = "preferences";
+const MOST_TARGETS: usize = 30;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    /// The wanted qualities, the best first.
+    pub targets: Vec<Target>,
+    /// The place in `targets` that is good enough. A file that meets it or a
+    /// better one is never replaced.
+    pub good_enough: usize,
+    /// Look for better files of songs that are not good enough.
+    pub upgrade: bool,
+    /// How files are named, without the ending.
+    pub template: String,
+    /// The library tasks that run on their own after each scan.
+    pub automatic: Automatic,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Automatic {
+    pub rename: bool,
+    pub retag: bool,
+    pub duplicates: bool,
+    pub merge: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        let targets = default_targets();
+        // Any lossless file: what is above it cannot be heard, and is large.
+        let good_enough = targets.iter().position(|target| {
+            target.format.as_deref() == Some("flac") && target.bit_depth == Some(16)
+        });
+        Self {
+            good_enough: good_enough.unwrap_or(0),
+            targets,
+            upgrade: false,
+            template: naming::DEFAULT.into(),
+            automatic: Automatic::default(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn load(c: &Connection) -> rusqlite::Result<Self> {
+        let text: Option<String> = c
+            .prepare_cached("SELECT value FROM setting WHERE key = ?1")?
+            .query_row([KEY], |row| row.get(0))
+            .optional()?;
+        let saved = text.and_then(|text| serde_json::from_str::<Self>(&text).ok());
+        Ok(saved.filter(|p| p.problem().is_none()).unwrap_or_default())
+    }
+
+    pub fn save(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        tx.execute(
+            "INSERT INTO setting (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [KEY, &serde_json::json!(self).to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Why these cannot be used.
+    pub fn problem(&self) -> Option<String> {
+        if self.targets.is_empty() {
+            return Some("At least one quality is needed.".into());
+        }
+        if self.targets.len() > MOST_TARGETS || self.good_enough >= self.targets.len() {
+            return Some("The list of qualities is not valid.".into());
+        }
+        naming::problem(&self.template)
+    }
+
+    /// Whether the file should be left as it is.
+    pub fn is_good_enough(&self, quality: &Quality) -> bool {
+        // ALAC, WAV and the like sound the same as a FLAC of their resolution.
+        let as_flac = Quality {
+            format: "flac".into(),
+            ..quality.clone()
+        };
+        quality.rank(&self.targets) <= self.good_enough
+            || (is_lossless(&quality.format) && as_flac.rank(&self.targets) <= self.good_enough)
+    }
+
+    /// Whether a measured file may take the place of another.
+    pub fn is_better(&self, existing: &Quality, new: &Quality) -> bool {
+        may_replace(existing, new, &self.targets) && is_upgrade(existing, new, &self.targets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lossless_is_good_enough_by_default() {
+        let preferences = Preferences::default();
+        assert_eq!(preferences.problem(), None);
+        let quality = |format: &str, bitrate, bit_depth| Quality {
+            format: format.into(),
+            bitrate,
+            sample_rate: Some(44_100),
+            bit_depth,
+        };
+        assert!(preferences.is_good_enough(&quality("flac", Some(900), Some(16))));
+        assert!(preferences.is_good_enough(&quality("flac", Some(1600), Some(24))));
+        assert!(preferences.is_good_enough(&quality("alac", Some(900), Some(16))));
+        let (mp3, aac) = (
+            quality("mp3", Some(320), None),
+            quality("aac", Some(256), None),
+        );
+        assert!(!preferences.is_good_enough(&mp3));
+        assert!(!preferences.is_better(&aac, &mp3));
+        assert!(!preferences.is_better(&quality("alac", None, Some(16)), &mp3));
+        assert!(preferences.is_better(&aac, &quality("flac", Some(900), Some(16))));
+    }
+}
