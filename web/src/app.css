@@ -1,9 +1,9 @@
 :root {
   color-scheme: light dark;
-  --line: light-dark(#d9d5cc, #38352f);
-  --quiet: light-dark(#6a655b, #a39d90);
-  --accent: light-dark(#a3420f, #f0a36b);
-  --paper: light-dark(#fbfaf7, #191816);
+  --line: light-dark(#cfd8da, #2f3a3e);
+  --quiet: light-dark(#56666b, #96a6ab);
+  --accent: light-dark(#0b5c74, #7cc7dc);
+  --paper: light-dark(#f7f9f9, #141a1d);
   font:
     16px/1.5 system-ui,
     sans-serif;
@@ -86,6 +86,9 @@ th {
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+th.number:first-child {
+  width: 2.5rem;
 }
 .pages {
   display: flex;

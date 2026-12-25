@@ -7,7 +7,7 @@ export const count = (value: number, one: string) =>
 
 export const year = (date: string | null) => date?.slice(0, 4) ?? "";
 
-export const kind = (album: Album) =>
+export const kind = (album: Pick<Album, "kind">) =>
   album.kind === "ep" ? "EP" : album.kind[0].toUpperCase() + album.kind.slice(1);
 
 export function length(ms: number | null) {
@@ -25,4 +25,10 @@ export function quality(song: Song) {
       ? `${song.bitrate} kbit/s`
       : rate;
   return `${song.format?.toUpperCase()} ${detail}`;
+}
+
+export function ago(seconds: number) {
+  const hours = Math.floor((Date.now() / 1000 - seconds) / 3600);
+  if (hours < 1) return "less than an hour ago";
+  return hours < 48 ? `${count(hours, "hour")} ago` : `${count(Math.floor(hours / 24), "day")} ago`;
 }

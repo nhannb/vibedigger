@@ -4,6 +4,7 @@
   import Status from "./lib/Status.svelte";
   import Album from "./pages/Album.svelte";
   import Albums from "./pages/Albums.svelte";
+  import Artist from "./pages/Artist.svelte";
   import Artists from "./pages/Artists.svelte";
   import Files from "./pages/Files.svelte";
 
@@ -65,9 +66,13 @@
   {:else if route.page === "albums"}
     <Albums {version} />
   {:else if route.page === "artist"}
-    <Albums artist={Number(route.argument)} {version} />
+    {#key route.argument}
+      <Artist id={Number(route.argument)} {version} />
+    {/key}
   {:else if route.page === "album"}
-    <Album id={Number(route.argument)} {version} />
+    {#key route.argument}
+      <Album id={Number(route.argument)} {version} />
+    {/key}
   {:else if route.page === "files" && isProblem(route.argument)}
     <Files problem={route.argument} {version} />
   {:else}
