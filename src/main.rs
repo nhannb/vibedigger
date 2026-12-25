@@ -9,6 +9,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 use vibedigger::check::{self, Verdict};
 use vibedigger::config::Config;
+use vibedigger::connections::Connections;
 use vibedigger::db::Db;
 use vibedigger::jobs::{
     DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, LyricsJob, NoticeJob, Patience, ScanJob,
@@ -138,6 +139,8 @@ fn serve() -> anyhow::Result<ExitCode> {
             tracing::info!("stopping");
         };
         let providers = Providers::new(&config)?;
+        let connections = Arc::new(Connections::new(&config, db.clone(), &providers));
+        connections.start().await?;
         let folders = Folders {
             music: config.library.music_dir.clone(),
             downloads: config.library.downloads_dir.clone(),
@@ -186,6 +189,7 @@ fn serve() -> anyhow::Result<ExitCode> {
             downloads,
             imports,
             tidy,
+            connections,
         };
         axum::serve(listener, web::router(app))
             .with_graceful_shutdown(stop)

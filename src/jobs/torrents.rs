@@ -25,7 +25,7 @@ use crate::library::moves::{self, Folders, holding};
 use crate::library::scan::unix_now;
 use crate::library::tags;
 use crate::preferences::Preferences;
-use crate::providers::Torrents;
+use crate::providers::{Live, Torrents};
 use crate::rules::search::Wish;
 use crate::rules::torrents::{JudgedTorrent, choose, find_song, judge, query};
 
@@ -78,7 +78,7 @@ pub enum Attached {
 pub struct TorrentJob {
     db: Db,
     folders: Folders,
-    torrents: Torrents,
+    torrents: Live<Torrents>,
     patience: TorrentPatience,
     /// What was found for each album. Held while one is chosen, so that an
     /// album's songs find the same one.
@@ -97,6 +97,10 @@ pub struct Picked {
     /// Songs that are on their way already, and were left as they are.
     pub busy: usize,
 }
+
+/// Why there is nothing to search or pick.
+pub const NOT_SET_UP: &str =
+    "Torrents are not set up. Add Prowlarr and qBittorrent to the settings";
 
 /// Why a torrent cannot be shown or picked.
 #[derive(Debug)]
@@ -273,7 +277,7 @@ impl TorrentJob {
     pub fn new(
         db: Db,
         folders: Folders,
-        torrents: Torrents,
+        torrents: Live<Torrents>,
         patience: TorrentPatience,
         downloads: Arc<Notify>,
     ) -> Arc<Self> {
@@ -307,6 +311,13 @@ impl TorrentJob {
         }
     }
 
+    /// Drops what an earlier search service found.
+    pub async fn forget_searches(&self) {
+        self.choosing.lock().await.clear();
+        self.listed.lock().await.clear();
+        self.added.notify_one();
+    }
+
     /// Every torrent that a search for the album finds, for the user to pick.
     pub async fn browse(&self, album: i64) -> Result<Vec<JudgedTorrent>, NotPicked> {
         let read = self.db.read(move |c| {
@@ -323,7 +334,10 @@ impl TorrentJob {
         let (Some((artist, title)), targets) = read.await? else {
             return Err(NotPicked::NotFound);
         };
-        let search = &self.torrents.search;
+        let Some(torrents) = self.torrents.get() else {
+            return Err(NotPicked::Because(NOT_SET_UP.into()));
+        };
+        let search = &torrents.search;
         let offers = match search.search(&query(&artist, &title)).await {
             Outcome::Results(offers) => offers,
             Outcome::Empty => Vec::new(),
@@ -367,7 +381,10 @@ impl TorrentJob {
         });
         let open = open.await?;
         if let (None, Some(hash)) = (open, &offer.hash) {
-            let client = &self.torrents.client;
+            let Some(torrents) = self.torrents.get() else {
+                return Err(NotPicked::Because(NOT_SET_UP.into()));
+            };
+            let client = &torrents.client;
             let name = client.name();
             match client.knows(hash).await {
                 Ok(false) => {}
@@ -435,6 +452,9 @@ impl TorrentJob {
     /// Finds a torrent for a song, or one that is there already.
     pub async fn attach(&self, download: i64, track: i64) -> Result<Attached, DbError> {
         let mut recent = self.choosing.lock().await;
+        let Some(torrents) = self.torrents.get() else {
+            return Ok(Attached::No("Torrents are not set up".into()));
+        };
         let read = self.db.read(move |c| {
             let Some(album) = album_of(c, track)? else {
                 return Ok(None);
@@ -491,7 +511,7 @@ impl TorrentJob {
             return Ok(Attached::Yes);
         }
         let (album_id, artist, title) = album;
-        let search = &self.torrents.search;
+        let search = &torrents.search;
         recent.retain(|_, (at, _)| at.elapsed() < REMEMBER);
         let offers = if let Some((_, offers)) = recent.get(&album_id) {
             offers.clone()
@@ -510,12 +530,12 @@ impl TorrentJob {
                 continue;
             }
             if let Some(hash) = &offer.hash {
-                match self.torrents.client.knows(hash).await {
+                match torrents.client.knows(hash).await {
                     // It is the user's own, or of another program.
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => {
-                        return Ok(Attached::Outage(self.torrents.client.name(), error));
+                        return Ok(Attached::Outage(torrents.client.name(), error));
                     }
                 }
             }
@@ -565,9 +585,13 @@ impl TorrentJob {
             })
             .await?;
         for id in open {
+            let Some(torrents) = self.torrents.get() else {
+                self.show(id, "Torrents are not set up".into()).await?;
+                continue;
+            };
             // As long as it gets on.
             loop {
-                match self.step(id).await {
+                match self.step(id, &torrents).await {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(Trouble::Useless(reason)) => self.give_up(id, reason).await?,
@@ -681,7 +705,7 @@ impl TorrentJob {
     }
 
     /// Does the next thing for a torrent. True if there is more to do at once.
-    async fn step(&self, id: i64) -> Result<bool, Trouble> {
+    async fn step(&self, id: i64, torrents: &Torrents) -> Result<bool, Trouble> {
         let (row, songs) = self.load(id).await?;
         let is_wanted = songs.iter().any(|song| song.is_waiting);
         match row.state.as_str() {
@@ -689,8 +713,8 @@ impl TorrentJob {
                 self.set_state(id, "leaving").await?;
                 Ok(true)
             }
-            "adding" => self.add(&row).await,
-            "loading" => self.load_files(&row).await,
+            "adding" => self.add(&row, torrents).await,
+            "loading" => self.load_files(&row, torrents).await,
             "running" => {
                 let preferences = self.db.read(Preferences::load).await?;
                 let is_kept = preferences.seed_ratio.is_none() && preferences.seed_hours.is_none();
@@ -698,12 +722,12 @@ impl TorrentJob {
                 if is_kept && !is_wanted && row.finished_at.is_some() {
                     return Ok(false);
                 }
-                self.follow(&row, songs, &preferences).await
+                self.follow(&row, songs, &preferences, torrents).await
             }
             // Asked for just when it had to go.
             "leaving" if is_wanted => Err(Trouble::Useless("The torrent was removed".into())),
             "leaving" => {
-                let client = &self.torrents.client;
+                let client = &torrents.client;
                 if let Some(torrent) = found(client.find(&row.label).await)? {
                     client.remove(&row.label).await?;
                     self.remove_folder(&row.label, torrent.folders).await;
@@ -730,15 +754,15 @@ impl TorrentJob {
         }
     }
 
-    async fn add(&self, row: &Row) -> Result<bool, Trouble> {
-        let client = &self.torrents.client;
+    async fn add(&self, row: &Row, torrents: &Torrents) -> Result<bool, Trouble> {
+        let client = &torrents.client;
         // A crash can come between adding it and saving so.
         if found(client.find(&row.label).await)?.is_none() {
             let useless = |error| match error {
                 ProviderError::BadResponse(reason) => Trouble::Useless(reason),
                 error => Trouble::Outage(error),
             };
-            let source = found(self.torrents.search.fetch(&row.link).await).map_err(useless)?;
+            let source = found(torrents.search.fetch(&row.link).await).map_err(useless)?;
             let Some(source) = source else {
                 return Err(Trouble::Useless("The torrent is no longer listed".into()));
             };
@@ -760,8 +784,8 @@ impl TorrentJob {
     }
 
     /// Waits until the files are known.
-    async fn load_files(&self, row: &Row) -> Result<bool, Trouble> {
-        let client = &self.torrents.client;
+    async fn load_files(&self, row: &Row, torrents: &Torrents) -> Result<bool, Trouble> {
+        let client = &torrents.client;
         let waited = unix_now() - row.changed_at;
         let Some(torrent) = found(client.find(&row.label).await)? else {
             return if waited > self.patience.taken {
@@ -790,8 +814,9 @@ impl TorrentJob {
         row: &Row,
         mut songs: Vec<Song>,
         preferences: &Preferences,
+        torrents: &Torrents,
     ) -> Result<bool, Trouble> {
-        let client = &self.torrents.client;
+        let client = &torrents.client;
         let Some(torrent) = found(client.find(&row.label).await)? else {
             let reason = format!("The torrent was removed in {}", client.name());
             return Err(Trouble::Useless(reason));

@@ -4,11 +4,11 @@
 //! and a trait for each use that it has, all from `src/contracts.rs`. To add a
 //! service, write its file and list it in [`Providers::new`].
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use anyhow::Context;
 
-use crate::config::{Config, ListeningKind, MediaServerKind, Secret};
+use crate::config::{self, Config, ListeningKind, MediaServerKind, Secret};
 use crate::contracts::{
     ArtistRegistry, Biographer, Clips, Discography, FileSharing, ListeningHistory, LyricsSource,
     MediaServer, Pictures, RecordingRegistry, SimilarArtists, SoundRegistry, TorrentClient,
@@ -53,6 +53,73 @@ pub struct Torrents {
     pub client: Arc<dyn TorrentClient>,
 }
 
+/// A service that the settings page can change while the app runs. All clones
+/// see the change.
+pub struct Live<T>(Arc<RwLock<Option<T>>>);
+
+impl<T> Clone for Live<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Default for Live<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T: Clone> Live<T> {
+    pub fn new(service: T) -> Self {
+        Self(Arc::new(RwLock::new(Some(service))))
+    }
+
+    pub fn get(&self) -> Option<T> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set(&self, service: Option<T>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = service;
+    }
+}
+
+/// slskd at this address.
+pub fn file_sharing(
+    contact: Option<&str>,
+    settings: &config::Slskd,
+) -> anyhow::Result<Arc<dyn FileSharing>> {
+    let key = settings.api_key.expose();
+    Ok(Arc::new(Slskd::new(
+        http::client(contact)?,
+        &settings.url,
+        key,
+    )))
+}
+
+/// Prowlarr and qBittorrent at these addresses.
+pub fn torrents(
+    search: &config::Prowlarr,
+    client: &config::QBittorrent,
+) -> anyhow::Result<Torrents> {
+    let http = http::patient_client()?;
+    let key = search.api_key.expose();
+    let login = client.login()?;
+    let (category, folders) = (&client.category, client.mapping());
+    Ok(Torrents {
+        search: Arc::new(Prowlarr::new(http.clone(), &search.url, key)),
+        client: Arc::new(QBittorrent::new(
+            http,
+            &client.url,
+            login,
+            category,
+            folders,
+        )),
+    })
+}
+
 /// The providers in use.
 #[derive(Clone)]
 pub struct Providers {
@@ -70,10 +137,11 @@ pub struct Providers {
     pub clips: Arc<dyn Clips>,
     /// Asked in this order until one has the song.
     pub lyrics: Vec<Arc<dyn LyricsSource>>,
-    /// These four only exist when the user has set them up.
-    pub sharing: Option<Arc<dyn FileSharing>>,
+    /// These five only exist when the user has set them up. The first two
+    /// are filled in and changed by [`crate::connections::Connections`].
+    pub sharing: Live<Arc<dyn FileSharing>>,
     /// Asked for songs that nobody shares.
-    pub torrents: Option<Torrents>,
+    pub torrents: Live<Torrents>,
     pub sounds: Option<Arc<dyn SoundRegistry>>,
     pub media_server: Option<Arc<dyn MediaServer>>,
     /// Without one, the songs in the library say what the user likes.
@@ -109,30 +177,6 @@ impl Providers {
                 Some(Arc::new(plays) as Arc<dyn ListeningHistory>)
             }
         };
-        let sharing = config.slskd.as_ref().map(|settings| {
-            let key = settings.api_key.expose();
-            Arc::new(Slskd::new(client.clone(), &settings.url, key)) as Arc<dyn FileSharing>
-        });
-        let torrents = match (&config.prowlarr, &config.qbittorrent) {
-            (Some(search), Some(client)) => {
-                let http = http::patient_client()?;
-                let key = search.api_key.expose();
-                let login = client.login()?;
-                let (category, folders) = (&client.category, client.mapping());
-                Some(Torrents {
-                    search: Arc::new(Prowlarr::new(http.clone(), &search.url, key)),
-                    client: Arc::new(QBittorrent::new(
-                        http,
-                        &client.url,
-                        login,
-                        category,
-                        folders,
-                    )),
-                })
-            }
-            (None, None) => None,
-            _ => anyhow::bail!("torrents need both [prowlarr] and [qbittorrent]"),
-        };
         let sounds = config.acoustid.as_ref().map(|keys| {
             let (app, user) = (keys.app_key.expose(), keys.user_key.expose());
             let service = AcoustId::new(client.clone(), acoustid::URL, app, user);
@@ -162,8 +206,8 @@ impl Providers {
             lyrics: vec![Arc::new(Lrclib::new(client.clone(), lrclib::URL))],
             pictures: Arc::new(WebPictures::new(client)),
             clips: deezer,
-            sharing,
-            torrents,
+            sharing: Live::default(),
+            torrents: Live::default(),
             sounds,
             media_server,
             history,

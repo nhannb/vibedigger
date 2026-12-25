@@ -1,5 +1,6 @@
 pub mod check;
 pub mod config;
+pub mod connections;
 pub mod contracts;
 pub mod db;
 pub mod jobs;

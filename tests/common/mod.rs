@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use vibedigger::config::Config;
+use vibedigger::connections::Connections;
 use vibedigger::contracts::{
     Answer, ArtistRecord, ArtistRef, ArtistRegistry, Biographer, Biography, Clips, Discography,
     FileSharing, FoundAlbum, FoundArtist, Outcome, Pictures, Provider, ProviderError,
@@ -20,7 +22,7 @@ use vibedigger::jobs::{
     DiscographyJob, DiscoveryJob, DownloadJob, ImportJob, NoticeJob, Patience, ScanJob, TidyJob,
 };
 use vibedigger::library::moves::Folders;
-use vibedigger::providers::Providers;
+use vibedigger::providers::{Live, Providers};
 use vibedigger::rules::discography::ReleaseKind;
 use vibedigger::rules::quality::Quality;
 use vibedigger::rules::search::Offer;
@@ -310,8 +312,8 @@ pub fn no_providers() -> Providers {
         pictures: Arc::new(Painter),
         clips: Arc::new(Painter),
         lyrics: Vec::new(),
-        sharing: None,
-        torrents: None,
+        sharing: Live::default(),
+        torrents: Live::default(),
         sounds: None,
         media_server: None,
         history: None,
@@ -336,6 +338,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
     );
     let discovery = DiscoveryJob::new(db.clone(), providers.clone());
     let imports = ImportJob::new(db.clone(), providers.clone(), Arc::clone(&downloads));
+    let connections = Arc::new(Connections::new(&Config::default(), db.clone(), &providers));
     let discography = DiscographyJob::new(db.clone(), providers);
     App {
         db: db.clone(),
@@ -346,6 +349,7 @@ pub fn app(db: &Db, root: &Path, providers: Providers) -> App {
         discovery,
         downloads,
         imports,
+        connections,
     }
 }
 
