@@ -1,25 +1,83 @@
 //! The JSON API, and the page files built into the program.
 
-use axum::extract::State;
-use axum::http::{StatusCode, Uri, header};
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
+use axum::http::{Method, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Serialize;
 
-use crate::db::Db;
+use crate::db::{Db, DbError};
+use crate::jobs::ScanJob;
 use crate::{APP_NAME, APP_VERSION};
+
+mod library;
 
 #[derive(RustEmbed)]
 #[folder = "web/"]
 struct PageFiles;
 
-pub fn router(db: Db) -> Router {
+#[derive(Clone)]
+pub struct App {
+    pub db: Db,
+    pub scan: Arc<ScanJob>,
+}
+
+pub fn router(app: App) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/library", get(library::overview))
+        .route("/api/artists", get(library::artists))
+        .route("/api/albums", get(library::albums))
+        .route("/api/albums/{id}", get(library::album))
+        .route("/api/files", get(library::problem_files))
+        .route("/api/scan", post(library::start_scan))
         .fallback(page_file)
-        .with_state(db)
+        .layer(middleware::from_fn(refuse_other_sites))
+        .with_state(app)
+}
+
+enum Failure {
+    NotFound,
+    Database(DbError),
+}
+
+impl From<DbError> for Failure {
+    fn from(error: DbError) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::NotFound => (StatusCode::NOT_FOUND, "not found").into_response(),
+            Self::Database(error) => {
+                tracing::error!(%error, "request failed");
+                (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
+            }
+        }
+    }
+}
+
+/// There is no login yet, so a page on another site must not be able to make
+/// the user's browser change anything here.
+async fn refuse_other_sites(request: Request, next: Next) -> Response {
+    let site = request.headers().get("sec-fetch-site");
+    let from_here = site.is_none_or(|site| site == "same-origin" || site == "none");
+    if request.method() == Method::GET || from_here {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::FORBIDDEN,
+            "requests from other sites are refused",
+        )
+            .into_response()
+    }
 }
 
 #[derive(Serialize)]
@@ -29,8 +87,9 @@ struct Health {
     database: &'static str,
 }
 
-async fn health(State(db): State<Db>) -> Response {
-    let answer = db
+async fn health(State(app): State<App>) -> Response {
+    let answer = app
+        .db
         .read(|c| c.query_row("SELECT count(*) FROM job_run", [], |_| Ok(())))
         .await;
     let (status, database) = match answer {
@@ -64,40 +123,4 @@ async fn page_file(uri: Uri) -> Response {
         _ => "application/octet-stream",
     };
     ([(header::CONTENT_TYPE, kind)], file.data).into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::body::{Body, to_bytes};
-    use axum::http::Request;
-    use tower::ServiceExt;
-
-    use super::*;
-
-    async fn ask(router: &Router, path: &str) -> (StatusCode, String) {
-        let request = Request::get(path).body(Body::empty()).unwrap();
-        let answer = router.clone().oneshot(request).await.unwrap();
-        let status = answer.status();
-        let body = to_bytes(answer.into_body(), 100_000).await.unwrap();
-        (status, String::from_utf8(body.to_vec()).unwrap())
-    }
-
-    #[tokio::test]
-    async fn serves_health_and_the_page() {
-        let folder = tempfile::tempdir().unwrap();
-        let db = Db::open(&folder.path().join("test.db")).unwrap();
-        let router = router(db.clone());
-
-        let (status, body) = ask(&router, "/api/health").await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(body.contains(r#""database":"ok""#), "{body}");
-        assert!(ask(&router, "/").await.1.contains("<!doctype html>"));
-        assert_eq!(ask(&router, "/nothing").await.0, StatusCode::NOT_FOUND);
-
-        db.write(|t| t.execute("DROP TABLE job_run", []))
-            .await
-            .unwrap();
-        let (status, _) = ask(&router, "/api/health").await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    }
 }

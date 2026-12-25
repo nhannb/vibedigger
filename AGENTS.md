@@ -14,3 +14,4 @@ Before pushing: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 - Memory is a feature: idle under 30 MB. Write long lists straight to the response, and keep to the
   four database connections.
 - Tests never touch a real music folder or a live service.
+- Commit in small steps that each build and pass.
