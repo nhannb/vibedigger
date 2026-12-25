@@ -3,6 +3,7 @@
 //! The order of the evidence is SoulSync's: ids first, then title, artist and
 //! length. Its matcher gives a score, where this says yes, no or unclear.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -55,6 +56,36 @@ pub fn same_song(a: &Track<'_>, b: &Track<'_>) -> Same {
     } else {
         Same::Unclear
     }
+}
+
+/// For each track, the position of the first one that is the same song.
+pub fn group_songs(tracks: &[Track<'_>]) -> Vec<usize> {
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut firsts = Vec::with_capacity(tracks.len());
+    for (i, track) in tracks.iter().enumerate() {
+        let ids = [track.recording_mbid, track.isrc].map(|id| {
+            let id = id.unwrap_or_default().to_ascii_uppercase();
+            Some(id).filter(|id| !id.is_empty())
+        });
+        let titled = by_title.entry(song_key(track.title)).or_default();
+        let known = ids.iter().flatten().find_map(|id| by_id.get(id).copied());
+        // Only compared with the first, so that a row of songs, each a little
+        // longer than the last, does not become one song.
+        let first = known.or_else(|| {
+            let mut firsts = titled.iter().copied();
+            firsts.find(|&other| same_song(&tracks[other], track) == Same::Yes)
+        });
+        let first = first.unwrap_or(i);
+        if first == i {
+            titled.push(i);
+        }
+        for id in ids.into_iter().flatten() {
+            by_id.entry(id).or_insert(first);
+        }
+        firsts.push(first);
+    }
+    firsts
 }
 
 /// The title without what does not change the recording: guests, "explicit",
@@ -132,6 +163,31 @@ mod tests {
             };
             assert_eq!(same_song(&HALO, &other), same, "{duration_ms:?}");
         }
+    }
+
+    #[test]
+    fn songs_are_grouped_around_the_first() {
+        let long = |duration_ms| Track {
+            duration_ms: Some(duration_ms),
+            ..HALO
+        };
+        let with_isrc = Track {
+            title: "Halo (Single Version)",
+            isrc: Some("us1"),
+            ..HALO
+        };
+        let same_isrc = Track {
+            isrc: Some("US1"),
+            ..long(263_000)
+        };
+        let tracks = [
+            long(261_000),
+            long(263_500),
+            long(266_000),
+            with_isrc,
+            same_isrc,
+        ];
+        assert_eq!(group_songs(&tracks), [0, 0, 2, 3, 3]);
     }
 
     #[test]

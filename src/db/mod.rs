@@ -15,6 +15,7 @@ const CONNECTIONS: usize = 4;
 const MIGRATIONS: &[M<'_>] = &[
     M::up(include_str!("migrations/001_library.sql")),
     M::up(include_str!("migrations/002_scan.sql")),
+    M::up(include_str!("migrations/003_discography.sql")).foreign_key_check(),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +43,11 @@ impl Db {
             std::fs::create_dir_all(folder)?;
         }
         let mut connections = vec![connect(file)?];
+        // A migration that copies a table drops the old one, and that must not
+        // delete the rows that point to it.
+        connections[0].pragma_update(None, "foreign_keys", false)?;
         Migrations::from_slice(MIGRATIONS).to_latest(&mut connections[0])?;
+        connections[0].pragma_update(None, "foreign_keys", true)?;
         while connections.len() < CONNECTIONS {
             connections.push(connect(file)?);
         }
@@ -156,6 +161,29 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         Migrations::from_slice(MIGRATIONS).validate().unwrap();
+    }
+
+    #[test]
+    fn an_older_library_keeps_its_albums_and_songs() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "foreign_keys", false).unwrap();
+        let migrations = Migrations::from_slice(MIGRATIONS);
+        migrations.to_version(&mut c, 2).unwrap();
+        c.execute_batch(
+            "INSERT INTO artist (id, name, name_key) VALUES (1, 'Air', 'air');
+             INSERT INTO album (id, artist_id, title, title_key, kind) VALUES (2, 1, 'A', 'a', 'ep');
+             INSERT INTO track (id, album_id, artist_credit, title) VALUES (3, 2, 'Air', 'T');",
+        )
+        .unwrap();
+        migrations.to_latest(&mut c).unwrap();
+        c.pragma_update(None, "foreign_keys", true).unwrap();
+        let count = |sql: &str| c.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        let joined = "SELECT count(*) FROM track JOIN album ON album.id = album_id
+                      JOIN artist ON artist.id = artist_id";
+        assert_eq!(count(joined), 1);
+        // The tables still point to each other.
+        c.execute("DELETE FROM artist", []).unwrap();
+        assert_eq!(count("SELECT count(*) FROM track"), 0);
     }
 
     #[tokio::test]

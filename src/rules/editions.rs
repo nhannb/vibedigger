@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::discography::{ReleaseKind, name_key, release_year};
 use super::text::{pattern, ratio, strip};
 use crate::contracts::Release;
 
@@ -171,6 +172,88 @@ pub fn choose_editions(
     chosen.into_iter().collect()
 }
 
+/// Groups the positions of an artist's releases into albums with their editions.
+///
+/// SoulSync groups by type and [`family_key`]. This also keeps apart releases
+/// that share one plain title and came out in other years, such as Weezer's
+/// several albums called "Weezer". Fused, only one of them would be completed.
+pub fn families(releases: &[Release]) -> Vec<Vec<usize>> {
+    let key = |release: &Release| {
+        let kind = match release.kind {
+            ReleaseKind::Compilation => ReleaseKind::Album,
+            kind => kind,
+        };
+        let mut also = release.also.clone();
+        also.retain(|word| word != "Compilation" && word != "Soundtrack");
+        (kind, name_key(&family_key(&release.title)), also)
+    };
+    let mut groups = Vec::new();
+    for (i, release) in releases.iter().enumerate() {
+        let key = key(release);
+        match groups.iter_mut().find(|(other, _)| *other == key) {
+            None => groups.push((key, vec![i])),
+            Some((_, group)) => group.push(i),
+        }
+    }
+    groups
+        .into_iter()
+        .flat_map(|((_, title, _), group)| split_by_year(releases, &title, group))
+        .collect()
+}
+
+fn split_by_year(releases: &[Release], title: &str, group: Vec<usize>) -> Vec<Vec<usize>> {
+    let same_year = |a: usize, b: usize| match (year(releases, a), year(releases, b)) {
+        (Some(a), Some(b)) => (a - b).abs() <= 1,
+        _ => true,
+    };
+    let (plain, worded): (Vec<usize>, Vec<usize>) = group
+        .iter()
+        .partition(|&&i| name_key(&releases[i].title) == title);
+    let mut albums: Vec<Vec<usize>> = Vec::new();
+    for i in plain {
+        match albums.iter_mut().find(|album| same_year(album[0], i)) {
+            Some(album) => album.push(i),
+            None => albums.push(vec![i]),
+        }
+    }
+    if albums.len() <= 1 {
+        return vec![group];
+    }
+    // Which of the albums a later deluxe edition belongs to is a guess, so it
+    // stays apart unless the year says.
+    let mut others = Vec::new();
+    for i in worded {
+        match albums.iter_mut().find(|album| same_year(album[0], i)) {
+            Some(album) => album.push(i),
+            None => others.push(i),
+        }
+    }
+    if !others.is_empty() {
+        albums.push(others);
+    }
+    albums
+}
+
+fn year(releases: &[Release], i: usize) -> Option<i32> {
+    release_year(&releases[i])
+}
+
+/// The position of the edition to complete. An edition of unknown size is only
+/// chosen when all are unknown: it would otherwise pass for the smallest, and
+/// make every other one a box set.
+pub fn edition_to_complete(editions: &[Release]) -> Option<usize> {
+    let known: Vec<usize> = (0..editions.len())
+        .filter(|&i| editions[i].tracks.unwrap_or(0) > 0)
+        .collect();
+    if known.is_empty() {
+        let best = choose_editions(editions, EditionPreference::OneComplete, true);
+        return best.first().copied();
+    }
+    let candidates: Vec<Release> = known.iter().map(|&i| editions[i].clone()).collect();
+    let best = choose_editions(&candidates, EditionPreference::OneComplete, true);
+    best.first().map(|&i| known[i])
+}
+
 /// A song of an edition, or a file on disk, for [`Fit`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Song {
@@ -281,4 +364,58 @@ pub fn edition_of_files(files: &[Song], editions: &[Vec<Song>]) -> Option<(usize
         }
     }
     best.filter(|_| best_score >= 0.5).map(|i| (i, best_score))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(title: &str, year: &str, tracks: u32) -> Release {
+        Release {
+            source: "test".into(),
+            id: String::new(),
+            title: title.into(),
+            kind: ReleaseKind::Album,
+            date: Some(year.into()),
+            tracks: Some(tracks),
+            explicit: None,
+            cover_url: None,
+            also: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn editions_form_one_family_and_albums_of_one_name_do_not() {
+        let nevermind = [
+            release("Nevermind", "1991", 13),
+            release("Nevermind (Deluxe Edition)", "2011", 40),
+            release("Nevermind (30th Anniversary Super Deluxe)", "2021", 70),
+            release("Nevermind (Live)", "1991", 12),
+        ];
+        assert_eq!(families(&nevermind), [vec![0, 1, 2], vec![3]]);
+        assert_eq!(edition_to_complete(&nevermind[..3]), Some(1));
+
+        let weezer = [
+            release("Weezer", "1994", 10),
+            release("Weezer", "2001", 10),
+            release("Weezer (Deluxe Edition)", "2004", 24),
+            release("Weezer", "1995", 10),
+        ];
+        assert_eq!(families(&weezer), [vec![0, 3], vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn an_edition_of_unknown_size_does_not_decide() {
+        let mut editions = [
+            release("X", "2000", 0),
+            release("X (Deluxe)", "2001", 16),
+            release("X", "2000", 12),
+        ];
+        assert_eq!(edition_to_complete(&editions), Some(1));
+        for edition in &mut editions {
+            edition.tracks = None;
+        }
+        assert_eq!(edition_to_complete(&editions), Some(0));
+        assert_eq!(edition_to_complete(&[]), None);
+    }
 }
