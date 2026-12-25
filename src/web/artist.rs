@@ -13,7 +13,11 @@ use super::{App, Failure};
 use crate::contracts::{Discography, FoundArtist, Outcome, Release};
 use crate::db::DbError;
 use crate::library::catalogue::{self, Row};
+use crate::library::index::find_or_add_artist;
 use crate::rules::discography::{ReleaseKind, best_card, sort_newest_first};
+
+/// Similar artists on the page.
+const SIMILAR: i64 = 20;
 
 #[derive(Serialize)]
 pub struct ArtistPage {
@@ -26,8 +30,26 @@ pub struct ArtistPage {
     reading: bool,
     checked_at: Option<i64>,
     error: Option<String>,
+    about: Option<About>,
+    /// The most similar first.
+    similar: Vec<Similar>,
     sources: Vec<Source>,
     albums: Vec<Card>,
+}
+
+#[derive(Serialize)]
+struct About {
+    text: String,
+    source: String,
+    url: String,
+}
+
+#[derive(Serialize)]
+struct Similar {
+    name: String,
+    mbid: Option<String>,
+    /// If the library knows the artist.
+    id: Option<i64>,
 }
 
 /// Who the artist is at one provider.
@@ -80,6 +102,8 @@ struct Stored {
     checked_at: Option<i64>,
     error: Option<String>,
     base: Option<String>,
+    about: Option<About>,
+    similar: Vec<Similar>,
     matches: HashMap<String, (Option<String>, String)>,
     rows: Vec<Row>,
     owned: HashMap<i64, Owned>,
@@ -116,6 +140,8 @@ pub async fn page(
         reading,
         checked_at: stored.checked_at,
         error: stored.error,
+        about: stored.about,
+        similar: stored.similar,
         sources: sources.collect(),
         albums: cards(stored.rows, &stored.owned, providers),
         name: stored.name,
@@ -126,7 +152,7 @@ fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Stored>> {
     let stored = c
         .prepare_cached(
             "SELECT name, image_url, genres, followed, releases_checked_at, releases_error,
-                    releases_source
+                    releases_source, about, about_source, about_url
              FROM artist WHERE id = ?1",
         )?
         .query_row([id], |row| {
@@ -138,6 +164,15 @@ fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Stored>> {
                 checked_at: row.get(4)?,
                 error: row.get(5)?,
                 base: row.get(6)?,
+                about: match row.get(7)? {
+                    Some(text) => Some(About {
+                        text,
+                        source: row.get(8)?,
+                        url: row.get(9)?,
+                    }),
+                    None => None,
+                },
+                similar: Vec::new(),
                 matches: HashMap::new(),
                 rows: Vec::new(),
                 owned: HashMap::new(),
@@ -150,6 +185,22 @@ fn load(c: &Connection, id: i64) -> rusqlite::Result<Option<Stored>> {
     stored.matches = c
         .prepare_cached("SELECT source, source_id, basis FROM artist_match WHERE artist_id = ?1")?
         .query_map([id], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+        .collect::<rusqlite::Result<_>>()?;
+    stored.similar = c
+        .prepare_cached(
+            "SELECT name, mbid, coalesce(
+                 (SELECT id FROM artist WHERE artist.mbid = similar_artist.mbid),
+                 (SELECT id FROM artist WHERE artist.name_key = similar_artist.name_key
+                  AND (artist.mbid IS NULL OR similar_artist.mbid IS NULL)))
+             FROM similar_artist WHERE artist_id = ?1 ORDER BY place LIMIT ?2",
+        )?
+        .query_map([id, SIMILAR], |row| {
+            Ok(Similar {
+                name: row.get(0)?,
+                mbid: row.get(1)?,
+                id: row.get(2)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     stored.rows = catalogue::albums(c, id)?;
     // A song counts as here if any edition of the album has it.
@@ -237,6 +288,28 @@ fn cards(
         .iter()
         .filter_map(|one| cards.remove(&one.id))
         .collect()
+}
+
+#[derive(Deserialize)]
+pub struct NewArtist {
+    name: String,
+    mbid: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Added {
+    id: i64,
+}
+
+/// Makes a page for an artist who may have no files. Nothing is followed yet.
+pub async fn add(
+    State(app): State<App>,
+    Json(artist): Json<NewArtist>,
+) -> Result<Json<Added>, Failure> {
+    let id = app
+        .db
+        .write(move |tx| find_or_add_artist(tx, &artist.name, artist.mbid.as_deref()));
+    Ok(Json(Added { id: id.await? }))
 }
 
 #[derive(Deserialize)]
@@ -371,10 +444,12 @@ async fn forget_matches(app: &App, id: i64) -> Result<(), DbError> {
                 [id],
             )?;
             tx.execute(
-                "UPDATE artist SET image_url = NULL, genres = NULL, releases_checked_at = NULL
+                "UPDATE artist SET image_url = NULL, genres = NULL, releases_checked_at = NULL,
+                     about = NULL, about_source = NULL, about_url = NULL, about_checked_at = NULL
                  WHERE id = ?1",
                 [id],
-            )
+            )?;
+            tx.execute("DELETE FROM similar_artist WHERE artist_id = ?1", [id])
         })
         .await?;
     Ok(())

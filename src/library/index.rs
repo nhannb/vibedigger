@@ -133,7 +133,7 @@ fn find_or_add_track(
     )
 }
 
-fn find_or_add_artist(
+pub fn find_or_add_artist(
     tx: &Transaction<'_>,
     name: &str,
     mbid: Option<&str>,

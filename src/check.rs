@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::config::Config;
-use crate::contracts::Outcome;
+use crate::contracts::{ArtistRef, Outcome};
 use crate::db::Db;
 use crate::providers::Providers;
 
@@ -76,6 +76,24 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
             Outcome::AccessError(error) => bad(format!("{name}: {error}")),
         });
     }
+    // Radiohead's MusicBrainz id. Their links lead to the biographies.
+    let mbid = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
+    let links = match providers.registry.look_up(mbid).await {
+        Outcome::Results(record) => record.links,
+        _ => Vec::new(),
+    };
+    for provider in &providers.biographers {
+        findings.push(optional(
+            provider.name(),
+            provider.about(mbid, &links).await,
+        ));
+    }
+    let radiohead = ArtistRef {
+        name: "Radiohead".into(),
+        mbid: Some(mbid.into()),
+    };
+    let similar = providers.similar.similar_to(&radiohead, 1).await;
+    findings.push(optional(providers.similar.name(), similar));
     if config.metadata.contact.is_none() {
         findings.push(Finding {
             verdict: Verdict::Warning,
@@ -85,6 +103,19 @@ pub async fn run_online(config: &Config) -> Vec<Finding> {
         });
     }
     findings
+}
+
+/// For what the app can do without.
+fn optional<T>(name: &str, answer: Outcome<T>) -> Finding {
+    let text = match answer {
+        Outcome::Results(_) => return good(format!("{name} answers")),
+        Outcome::Empty => format!("{name} answers, but has nothing about Radiohead"),
+        Outcome::AccessError(error) => format!("{name}: {error}"),
+    };
+    Finding {
+        verdict: Verdict::Warning,
+        text,
+    }
 }
 
 fn folder(name: &str, path: &Path) -> Finding {

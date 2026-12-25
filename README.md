@@ -81,9 +81,10 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `metadata.contact`, see below | `VIBEDIGGER_METADATA_CONTACT` | none |
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
 
-Releases are looked up at Deezer, iTunes and MusicBrainz, which need no key. MusicBrainz asks every
-app for a web address or email to write to, and may block one without it. Put yours in
-`metadata.contact`. It is sent to all three with each request.
+Releases are looked up at Deezer, iTunes and MusicBrainz, biographies at TheAudioDB and Wikipedia,
+and similar artists at ListenBrainz. None needs a key. MusicBrainz asks every app for a web address
+or email to write to, and may block one without it. Put yours in `metadata.contact`. It is sent to
+all of them with each request.
 
 `VIBEDIGGER_LOG` sets the log level, for example `debug`.
 

@@ -38,6 +38,7 @@ pub fn router(app: App) -> Router {
         .route("/api/health", get(health))
         .route("/api/library", get(library::overview))
         .route("/api/artists", get(library::artists))
+        .route("/api/artists", post(artist::add))
         .route("/api/artists/{id}", get(artist::page))
         .route("/api/artists/{id}/releases", post(artist::read_releases))
         .route("/api/artists/{id}/followed", put(artist::follow))

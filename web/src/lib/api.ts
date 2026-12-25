@@ -91,6 +91,8 @@ export interface ArtistDetail {
   reading: boolean;
   checked_at: number | null;
   error: string | null;
+  about: { text: string; source: string; url: string } | null;
+  similar: { name: string; mbid: string | null; id: number | null }[];
   sources: Source[];
   albums: Card[];
 }
@@ -135,6 +137,16 @@ async function ask(path: string, options?: RequestInit) {
 
 export async function get<T>(path: string): Promise<T> {
   return (await ask(path)).json();
+}
+
+/** The id of an artist, who gets a page if there is none yet. */
+export async function addArtist(artist: { name: string; mbid: string | null }): Promise<number> {
+  const answer = await ask("artists", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: artist.name, mbid: artist.mbid }),
+  });
+  return (await answer.json()).id;
 }
 
 export async function send(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown) {
