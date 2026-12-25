@@ -1,7 +1,9 @@
 //! Wikipedia: the first paragraphs of an artist's article, found by the link
-//! to Wikidata that MusicBrainz keeps.
+//! to Wikidata that MusicBrainz keeps. In English, or else in a language that
+//! has an article.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::Client;
@@ -11,7 +13,7 @@ use serde_json::Value;
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{Answer, Biographer, Biography, Outcome, Provider, ProviderError};
 
-pub const URL: &str = "https://en.wikipedia.org/w/api.php";
+pub const URL: &str = "https://{language}.wikipedia.org/w/api.php";
 pub const WIKIDATA_URL: &str = "https://www.wikidata.org/w/api.php";
 
 const MANNERS: Manners = Manners {
@@ -29,8 +31,15 @@ fn trouble(error: &Value) -> Trouble {
     }
 }
 
+/// Written by programs for nearly everybody, so they say little.
+const BY_PROGRAMS: [&str; 3] = ["arz", "ceb", "war"];
+
 pub struct Wikipedia {
-    articles: Service,
+    client: Client,
+    /// With `{language}` in it.
+    url: String,
+    /// One service for each language that was needed.
+    articles: Mutex<HashMap<String, Arc<Service>>>,
     items: Service,
 }
 
@@ -71,9 +80,20 @@ struct Page {
 impl Wikipedia {
     pub fn new(client: Client, url: &str, wikidata_url: &str) -> Self {
         Self {
-            articles: Service::new(client.clone(), url, MANNERS),
+            client: client.clone(),
+            url: url.to_owned(),
+            articles: Mutex::default(),
             items: Service::new(client, wikidata_url, MANNERS),
         }
+    }
+
+    fn in_language(&self, language: &str) -> Arc<Service> {
+        let mut articles = self.articles.lock().unwrap_or_else(PoisonError::into_inner);
+        let service = articles.entry(language.to_owned()).or_insert_with(|| {
+            let url = self.url.replace("{language}", language);
+            Arc::new(Service::new(self.client.clone(), &url, MANNERS))
+        });
+        Arc::clone(service)
     }
 
     async fn read(&self, item: &str) -> Result<Option<Biography>, ProviderError> {
@@ -82,14 +102,15 @@ impl Wikipedia {
             ("format", "json"),
             ("ids", item),
             ("props", "sitelinks"),
-            ("sitefilter", "enwiki"),
         ];
         let items: Option<Items> = self.items.get("", &query).await?;
         let title = items.and_then(|mut items| {
             let mut item = items.entities.remove(item)?;
-            Some(item.sitelinks.remove("enwiki")?.title)
+            let language = best_language(item.sitelinks.keys())?;
+            let link = item.sitelinks.remove(&format!("{language}wiki"))?;
+            Some((language.replace('_', "-"), link.title))
         });
-        let Some(title) = title else {
+        let Some((language, title)) = title else {
             return Ok(None);
         };
         let query = [
@@ -104,7 +125,7 @@ impl Wikipedia {
             ("redirects", "1"),
             ("titles", title.as_str()),
         ];
-        let pages: Option<Pages> = self.articles.get("", &query).await?;
+        let pages: Option<Pages> = self.in_language(&language).get("", &query).await?;
         Ok(pages.and_then(|pages| {
             let page = pages.query.pages.into_iter().next()?;
             let text = page.extract?.trim().to_owned();
@@ -114,6 +135,19 @@ impl Wikipedia {
             })
         }))
     }
+}
+
+/// English, or the first other one. Of an artist whom English does not have,
+/// there is mostly just the article in their own language.
+fn best_language<'a>(sites: impl Iterator<Item = &'a String>) -> Option<String> {
+    let languages = sites.filter_map(|site| {
+        let language = site.strip_suffix("wiki")?;
+        // "commonswiki" and the like are no languages.
+        let is_language = language.contains('_') || matches!(language.len(), 2 | 3);
+        (is_language && !BY_PROGRAMS.contains(&language)).then_some(language)
+    });
+    let best = languages.min_by_key(|language| (*language != "en", language.to_string()));
+    best.map(str::to_owned)
 }
 
 impl Provider for Wikipedia {

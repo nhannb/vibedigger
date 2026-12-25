@@ -322,22 +322,40 @@ async fn a_biography_from_theaudiodb() {
 #[tokio::test]
 async fn a_biography_from_wikipedia_by_way_of_wikidata() {
     let server = MockServer::start().await;
-    let item = json!({"entities": {"Q1": {"sitelinks": {"enwiki": {"title": "Air (band)"}}}}});
-    answer(&server, "/items", item).await;
+    let link = |title: &str| json!({"title": title});
+    let item = json!({"entities": {"Q1": {"sitelinks":
+        {"dewiki": link("Air"), "enwiki": link("Air (band)")}}}});
+    Mock::given(path("/items"))
+        .and(query_param("ids", "Q1"))
+        .respond_with(ok(item))
+        .mount(&server)
+        .await;
+    // Only an article in their own language, and one by a program.
+    let item = json!({"entities": {"Q2": {"sitelinks":
+        {"arzwiki": link("x"), "commonswiki": link("y"), "viwiki": link("Lân Nhã")}}}});
+    Mock::given(path("/items"))
+        .and(query_param("ids", "Q2"))
+        .respond_with(ok(item))
+        .mount(&server)
+        .await;
+    let page = json!({"extract": "Ca sĩ.", "fullurl": "https://vi.wikipedia.org/wiki/x"});
+    answer(&server, "/vi", json!({"query": {"pages": [page]}})).await;
     let page = json!({"title": "Air (band)", "extract": "Air are a duo.",
                       "fullurl": "https://en.wikipedia.org/wiki/Air_(band)"});
-    Mock::given(path("/articles"))
+    Mock::given(path("/en"))
         .and(query_param("titles", "Air (band)"))
         .respond_with(ok(json!({"query": {"pages": [page]}})))
         .mount(&server)
         .await;
     let at = |path: &str| format!("{}{path}", server.uri());
-    let wikipedia = Wikipedia::new(client(), &at("/articles"), &at("/items"));
+    let wikipedia = Wikipedia::new(client(), &at("/{language}"), &at("/items"));
     let links = ["https://www.wikidata.org/wiki/Q1".to_owned()];
     let about = results(wikipedia.about(AIR, &links).await);
     assert_eq!(about.text, "Air are a duo.");
     assert_eq!(about.url, "https://en.wikipedia.org/wiki/Air_(band)");
     assert_eq!(wikipedia.about(AIR, &[]).await, Outcome::Empty);
+    let links = ["https://www.wikidata.org/wiki/Q2".to_owned()];
+    assert_eq!(results(wikipedia.about(AIR, &links).await).text, "Ca sĩ.");
 }
 
 #[tokio::test]
