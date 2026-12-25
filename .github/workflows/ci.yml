@@ -36,3 +36,23 @@ jobs:
           docker run -d --name app -p 8077:8077 vibedigger
           curl --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8077/api/health
           curl --fail http://127.0.0.1:8077/ | grep /assets/
+  # Every commit on main that passes becomes the `latest` image.
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          docker build -t "$IMAGE:latest" -t "$IMAGE:sha-${GITHUB_SHA::12}" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label org.opencontainers.image.licenses=MIT .
+      - run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: docker push --all-tags "$IMAGE"

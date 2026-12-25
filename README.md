@@ -23,9 +23,12 @@ With Docker, mount one parent folder that holds both music and downloads. Two se
 every import into a slow copy.
 
 ```sh
-docker build -t vibedigger .
-docker run -p 127.0.0.1:8077:8077 -v ./config:/config -v /path/to/data:/data vibedigger
+docker run -p 127.0.0.1:8077:8077 -v ./config:/config -v /path/to/data:/data \
+    ghcr.io/nhannb/vibedigger:latest
 ```
+
+`latest` is the newest commit on `main`, for x86-64. Use `docker build -t vibedigger .` to build it
+yourself.
 
 The container runs as user 1000, who must be able to write to both folders. There is no login yet,
 so do not open the port to a network you do not trust.
@@ -64,3 +67,8 @@ Name a TOML file in `VIBEDIGGER_CONFIG`, use environment variables, or both. The
 | `acoustid.app_key`, `.user_key` | `VIBEDIGGER_ACOUSTID_APP_KEY`, `_USER_KEY` | |
 
 `VIBEDIGGER_LOG` sets the log level, for example `debug`.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). The decision rules and recorded answers come from SoulSync, which is
+also MIT: see [NOTICE](NOTICE).
