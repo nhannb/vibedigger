@@ -266,3 +266,28 @@ th.number:first-child {
 .path {
   overflow-wrap: anywhere;
 }
+/* The panel at the head of an artist's or album's page */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem;
+  margin-top: 0.5rem;
+  padding: 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+/* Names in a list read as text, and show that they are links when pointed at */
+td a {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+td a:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+input[type="search"] {
+  border-radius: var(--button-radius);
+}

@@ -236,17 +236,6 @@
 {#if error}<p role="alert">{error}</p>{/if}
 
 <style>
-  .top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 1.5rem;
-    margin-top: 0.5rem;
-    padding: 1.5rem;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-  }
   .top img {
     width: 11rem;
     height: 11rem;
