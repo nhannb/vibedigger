@@ -12,6 +12,8 @@ use crate::rules::songs::{Same, Track, same_song};
 pub struct Elsewhere {
     pub album_id: i64,
     pub album: String,
+    /// One of the song's files there.
+    pub file_id: i64,
     /// It may be another recording. The user has to decide.
     pub unsure: bool,
 }
@@ -63,17 +65,18 @@ pub fn elsewhere(c: &Connection, album: i64) -> rusqlite::Result<HashMap<i64, El
     }
     let owned: Vec<(Row, Elsewhere)> = c
         .prepare_cached(
-            "SELECT DISTINCT track.id, song_id, track.title, artist_credit, file.duration_ms,
-                    album.id, album.title
+            "SELECT track.id, song_id, track.title, artist_credit, file.duration_ms,
+                    album.id, album.title, file.id
              FROM album JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
              WHERE artist_id = (SELECT artist_id FROM album WHERE id = ?1) AND album.id != ?1
                  AND missing_since IS NULL
-             ORDER BY album.id",
+             ORDER BY album.id, file.id",
         )?
         .query_map([album], |row| {
             let place = Elsewhere {
                 album_id: row.get(5)?,
                 album: row.get(6)?,
+                file_id: row.get(7)?,
                 unsure: false,
             };
             let row = Row {

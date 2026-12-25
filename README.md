@@ -78,8 +78,9 @@ many years are between them. On the album's page you can pick another edition.
 If the page shows somebody else's albums, open "Wrong artist or missing albums?" at its end and pick
 the right artist.
 
-The arrow beside a song on an album's page plays a preview of about 30 seconds from Deezer, also for
-songs that you do not have. The browser loads it from Deezer itself. It never plays your own files.
+The arrow beside a song on an album's page plays your file, or a preview of about 30 seconds from
+Deezer if you do not have the song. Files are sent as they are. Every browser plays MP3, FLAC and AAC,
+but ALAC works mostly in Safari only. The browser loads previews from Deezer itself.
 
 ## Add music
 

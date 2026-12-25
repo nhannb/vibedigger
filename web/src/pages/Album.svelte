@@ -18,40 +18,45 @@
   let finding = $state<number>();
   let started = $state("");
 
-  /** One for all songs, so that only one plays at a time. */
-  const player = new Audio();
-  let playing = $state<number>();
+  let playing = $state.raw<{ key: string | number; title: string; url: string; isOwn: boolean }>();
   let silent = $state("");
 
-  function stop() {
-    playing = undefined;
-    player.removeAttribute("src");
-    player.load();
-  }
+  /** One row can be one of several files of a song. */
+  const keyOf = (song: Song) => song.path ?? song.track_id;
 
-  async function play(song: Song) {
-    const isPlaying = playing === song.track_id;
-    stop();
+  function play(song: Song) {
     silent = "";
-    if (isPlaying) return;
-    playing = song.track_id;
-    // Asked for within the click, or the browser would not play it.
-    player.src = `/api/tracks/${song.track_id}/clip`;
-    try {
-      await player.play();
-    } catch {
-      // Another click also ends up here.
-      if (playing !== song.track_id) return;
-      stop();
-      silent = `There is no preview of “${song.title}” right now.`;
+    const key = keyOf(song);
+    if (playing?.key === key) {
+      playing = undefined;
+      return;
     }
+    // The song on another edition is the same, unless that is not sure.
+    const other = song.elsewhere?.unsure === false ? song.elsewhere.file_id : null;
+    const file = song.missing ? null : (song.file_id ?? other);
+    const url = file === null ? `/api/tracks/${song.track_id}/clip` : `/api/files/${file}/audio`;
+    playing = { key, title: song.title, url, isOwn: file !== null };
   }
 
-  // Also when the page shows another album.
+  /** Right after the click, or the browser would not allow it. */
+  function start(audio: HTMLAudioElement) {
+    // If it still does not, the user can start it there.
+    audio.play().catch(() => {});
+    return () => audio.pause();
+  }
+
+  function fail() {
+    if (!playing) return;
+    silent = playing.isOwn
+      ? `This browser cannot play the file of “${playing.title}”.`
+      : `There is no preview of “${playing.title}” right now.`;
+    playing = undefined;
+  }
+
   $effect(() => {
+    // Not when only the version changes.
     void id;
-    player.onended = stop;
-    return stop;
+    return () => (playing = undefined);
   });
 
   async function load() {
@@ -198,7 +203,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each album.songs as song (song.path ?? song.track_id)}
+          {#each album.songs as song (keyOf(song))}
             <tr class={{ absent: song.path === null }}>
               <td class="number">
                 {manyDiscs ? `${song.disc}-${song.number ?? "?"}` : song.number}
@@ -207,13 +212,15 @@
                 <button
                   type="button"
                   class="play"
-                  aria-label={playing === song.track_id
-                    ? `Stop the preview of ${song.title}`
-                    : `Play a preview of ${song.title}`}
+                  aria-label={playing?.key === keyOf(song)
+                    ? `Stop ${song.title}`
+                    : `Play ${song.title}`}
                   onclick={() => play(song)}
                 >
                   <svg viewBox="0 0 10 10" aria-hidden="true">
-                    <path d={playing === song.track_id ? "M1.5 1.5h7v7h-7z" : "M2 .5v9L9.5 5z"} />
+                    <path
+                      d={playing?.key === keyOf(song) ? "M1.5 1.5h7v7h-7z" : "M2 .5v9L9.5 5z"}
+                    />
                   </svg>
                 </button>
                 {song.title}
@@ -264,6 +271,22 @@
   {/if}
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}
+{#if playing}
+  <div class="player">
+    <span>
+      {playing.title}<span class="quiet">{playing.isOwn ? "" : " Preview from Deezer"}</span>
+    </span>
+    {#key playing.url}<audio
+        src={playing.url}
+        controls
+        {@attach start}
+        controlslist="nodownload"
+        aria-label={playing.title}
+        onended={() => (playing = undefined)}
+        onerror={fail}
+      ></audio>{/key}
+  </div>
+{/if}
 
 <style>
   .top > div:last-child {
@@ -302,6 +325,23 @@
     width: 0.8rem;
     height: 0.8rem;
     fill: currentColor;
+  }
+  .player {
+    position: sticky;
+    bottom: 0.75rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 1rem;
+    padding: 0.6rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .player audio {
+    flex: 1 1 18rem;
+    height: 2.25rem;
   }
   .find:hover {
     background: none;
