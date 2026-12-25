@@ -106,6 +106,7 @@
   const showsBoxes = $derived(plan?.state === "ready");
 </script>
 
+<p class="kicker">Manage / Library tasks</p>
 <h1>Tidy up</h1>
 <nav class="tabs" aria-label="Tasks">
   {#each Object.entries(tasks) as [key, one] (key)}
@@ -143,6 +144,7 @@
     {#if plan?.state === "ready" && plan.changes > 0}
       <button
         type="button"
+        class="primary"
         disabled={plan.chosen === 0}
         onclick={() => plan && act(plan.id, "apply")}
       >
@@ -154,7 +156,12 @@
         {plan.chosen < plan.changes ? "Tick all" : "Untick all"}
       </button>
     {/if}
-    <button type="button" disabled={isBusy} onclick={make}>
+    <button
+      type="button"
+      class={{ primary: !(plan?.state === "ready" && plan.changes > 0) }}
+      disabled={isBusy}
+      onclick={make}
+    >
       {plan ? "Look again" : "See what would change"}
     </button>
     {#each undoable as one (one.id)}
@@ -180,7 +187,7 @@
 
 {#if plan && changes}
   <div class="scroll">
-    <table>
+    <table class="stack">
       <thead>
         <tr>
           {#if showsBoxes}<th></th>{/if}

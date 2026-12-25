@@ -50,6 +50,7 @@
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 </script>
 
+<p class="kicker">Library / New to you</p>
 <h1>Discover</h1>
 {#if error}<p role="alert">{error}</p>{/if}
 {#if found}
@@ -125,7 +126,6 @@
 
 <style>
   h2 {
-    font-size: 1.1rem;
     margin: 2rem 0 0.75rem;
   }
   ul {

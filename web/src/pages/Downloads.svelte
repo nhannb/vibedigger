@@ -221,28 +221,4 @@
     text-align: right;
     white-space: nowrap;
   }
-  @media (max-width: 47.5rem) {
-    .stack,
-    .stack tbody,
-    .stack tr,
-    .stack td {
-      display: block;
-    }
-    .stack thead {
-      display: none;
-    }
-    .stack tr {
-      padding: 0.75rem 0;
-      border-bottom: 1px solid var(--line);
-    }
-    .stack td {
-      height: auto;
-      padding: 0.2rem 0.25rem;
-      border: 0;
-      text-align: left;
-    }
-    .stack .actions {
-      white-space: normal;
-    }
-  }
 </style>

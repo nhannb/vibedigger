@@ -46,6 +46,7 @@
   };
 </script>
 
+<p class="kicker">Manage / Preferences</p>
 <h1>Settings</h1>
 {#if preferences}
   <form onsubmit={save}>
@@ -169,7 +170,7 @@
       </p>
     {/each}
     <p>
-      <button type="submit">Save</button>
+      <button type="submit" class="primary">Save</button>
       <span role="status">{message}</span>
     </p>
   </form>
@@ -179,7 +180,6 @@
 
 <style>
   h2 {
-    font-size: 1.1rem;
     margin: 2rem 0 0.5rem;
   }
   form p {
