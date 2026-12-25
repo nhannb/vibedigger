@@ -5,18 +5,18 @@ each artist has released, and downloads the songs that you are missing through
 [slskd](https://github.com/slskd/slskd) (Soulseek) or torrents. It checks each downloaded file before
 adding it to your library. It is designed for small, low-cost home servers.
 
-![An artist page that shows how many songs of each album are in the library](docs/images/artist.png)
+| | |
+| :---: | :---: |
+| ![The Artist page screen](docs/images/artist.png) | ![The Album page screen](docs/images/album.png) |
+| Artist page | Album page |
+| ![The Discover screen](docs/images/discover.png) | ![The Add music screen](docs/images/search.png) |
+| Discover | Add music |
+| ![The Import your files screen](docs/images/import.png) | ![The Downloads screen](docs/images/downloads.png) |
+| Import your files | Downloads |
+| ![The Tidy up screen](docs/images/tidy.png) | ![The Settings screen](docs/images/settings.png) |
+| Tidy up | Settings |
 
-<details>
-<summary>More screenshots</summary>
-
-![An album page that lists the editions and songs](docs/images/album.png)
-
-![The downloads page that shows the state of each download](docs/images/downloads.png)
-
-</details>
-
-The artists, albums, and covers in the screenshots are fictional.
+Select an image to see it at full size. The artists, albums, and covers in the screenshots are fictional.
 
 ## Before you use vibedigger
 
