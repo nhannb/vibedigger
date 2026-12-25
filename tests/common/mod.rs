@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use vibedigger::contracts::{
-    Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, ProviderError,
-    Release, ReleaseSong,
+    Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, Provider,
+    ProviderError, Release, ReleaseSong,
 };
 use vibedigger::rules::discography::ReleaseKind;
 
@@ -88,7 +88,7 @@ impl Shelf {
     }
 }
 
-impl Discography for Shelf {
+impl Provider for Shelf {
     fn id(&self) -> &'static str {
         self.id
     }
@@ -96,7 +96,9 @@ impl Discography for Shelf {
     fn name(&self) -> &'static str {
         self.id
     }
+}
 
+impl Discography for Shelf {
     fn uses_mbids(&self) -> bool {
         self.uses_mbids
     }
@@ -134,6 +136,16 @@ impl Discography for Shelf {
 /// Knows the links of each MusicBrainz id.
 #[derive(Default)]
 pub struct Links(pub HashMap<String, Vec<String>>);
+
+impl Provider for Links {
+    fn id(&self) -> &'static str {
+        "links"
+    }
+
+    fn name(&self) -> &'static str {
+        "links"
+    }
+}
 
 impl ArtistRegistry for Links {
     fn look_up<'a>(&'a self, mbid: &'a str) -> Answer<'a, Outcome<ArtistRecord>> {

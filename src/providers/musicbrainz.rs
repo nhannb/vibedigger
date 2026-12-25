@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use super::http::{Manners, Service, Trouble};
 use crate::contracts::{
-    Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, ProviderError,
-    Release, ReleaseSong,
+    Answer, ArtistRecord, ArtistRegistry, Discography, FoundArtist, Outcome, Provider,
+    ProviderError, Release, ReleaseSong,
 };
 use crate::rules::discography::ReleaseKind;
 use crate::rules::editions::{EditionPreference, choose_editions};
@@ -308,7 +308,7 @@ fn is_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
-impl Discography for MusicBrainz {
+impl Provider for MusicBrainz {
     fn id(&self) -> &'static str {
         ID
     }
@@ -316,7 +316,9 @@ impl Discography for MusicBrainz {
     fn name(&self) -> &'static str {
         "MusicBrainz"
     }
+}
 
+impl Discography for MusicBrainz {
     fn uses_mbids(&self) -> bool {
         true
     }
