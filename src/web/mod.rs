@@ -105,6 +105,7 @@ pub fn router(app: App) -> Router {
         .route("/api/discovery", get(discovery::page))
         .route("/api/discovery/refresh", post(discovery::refresh))
         .route("/api/tidy", get(tidy::plans))
+        .route("/api/lyrics", get(tidy::lyrics))
         .route("/api/tidy/{task}", post(tidy::make))
         .route("/api/plans/{id}", get(tidy::changes))
         .route("/api/plans/{id}/chosen", put(tidy::choose))

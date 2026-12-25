@@ -294,6 +294,7 @@ pub fn no_providers() -> Providers {
         similar: Arc::new(Reader::default()),
         recordings: Arc::new(Links::default()),
         pictures: Arc::new(Painter),
+        lyrics: Vec::new(),
         sharing: None,
         sounds: None,
         media_server: None,

@@ -471,3 +471,45 @@ async fn an_import_folder_inside_the_library_is_refused() {
     folders.import = root.path().join("nowhere");
     assert!(folders.import_problem().unwrap().contains("no folder"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lyrics_come_along_and_outlive_a_replacement() {
+    let world = World::new().await;
+    let path = "Air/Moon Safari/02 Sexy Boy.flac";
+    let theirs = world
+        .root
+        .path()
+        .join("import/Air/Moon Safari/02 Sexy Boy.lrc");
+    let ours = world
+        .root
+        .path()
+        .join("music")
+        .join(PLACE)
+        .with_extension("lrc");
+    world.put(&world.good(), path);
+    fs::write(&theirs, "[00:01.00] first").unwrap();
+    let album = world.album().await;
+    world.start(&album, Value::Null).await;
+    assert_eq!(world.until_over().await, "done: ");
+    assert_eq!(fs::read_to_string(&ours).unwrap(), "[00:01.00] first");
+    assert!(world.files("import").is_empty() && world.files("downloads").is_empty());
+    let state: String = world.ask("SELECT state FROM lyrics").await;
+    assert_eq!(state, "wanted");
+
+    // The library's lyrics stay, and so do the others: nothing else has them.
+    let other = noise(
+        &world.root.path().join("made"),
+        "other.flac",
+        &["-af", "volume=0.5"],
+    );
+    world.put(&other, path);
+    fs::write(&theirs, "[00:01.00] second").unwrap();
+    let album = world.album().await;
+    let existing = album["plan"]["files"][0]["existing"]["id"].clone();
+    world.start(&album, existing).await;
+    assert_eq!(world.until_over().await, "done: ");
+    assert_eq!(world.files("music").len(), 2);
+    assert_eq!(fs::read_to_string(&ours).unwrap(), "[00:01.00] first");
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "[00:01.00] second");
+    assert_eq!(world.files("import").len(), 1);
+}
