@@ -7,11 +7,13 @@
   interface Props {
     track: number;
     title: string;
+    /** The library file to put another copy in place of. */
+    file?: number;
     /** The song has arrived. */
     arrived: () => void;
     close: () => void;
   }
-  let { track, title, arrived, close }: Props = $props();
+  let { track, title, file, arrived, close }: Props = $props();
 
   let download = $state.raw<DownloadDetail>();
   let error = $state("");
@@ -45,7 +47,10 @@
   }
 
   const search = () =>
-    run(async () => follow((await call<{ id: number }>("POST", `tracks/${track}/search`)).id));
+    run(async () => {
+      const path = file === undefined ? `tracks/${track}/search` : `files/${file}/replace`;
+      await follow((await call<{ id: number }>("POST", path)).id);
+    });
   const pick = (id: number, place: number) =>
     run(async () => {
       await send("POST", `downloads/${id}/pick`, { place });
@@ -78,7 +83,7 @@
     offer.has_free_slot ? `${megabytes(offer.speed)}/s` : `${offer.queue} waiting`;
 </script>
 
-<section aria-label="Find {title}">
+<section aria-label="{file === undefined ? 'Find' : 'Replace'} {title}">
   {#if error}<p role="alert">{error}</p>{/if}
   {#if download?.state === "choosing"}
     <p role="status">
@@ -132,9 +137,12 @@
           {showRefused ? "Hide" : "Show"} the {refused} that do not fit
         </button>
       {/if}
-      <button type="button" onclick={() => download && keepLooking(download.id)}>
-        Get the best one, and keep looking until there is one
-      </button>
+      <!-- A song that you have is not wanted. -->
+      {#if file === undefined}
+        <button type="button" onclick={() => download && keepLooking(download.id)}>
+          Get the best one, and keep looking until there is one
+        </button>
+      {/if}
       <button type="button" onclick={() => download && cancel(download.id)}>Close</button>
     </p>
   {:else if download}

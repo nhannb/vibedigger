@@ -151,6 +151,18 @@ a file only if the new file is measurably better and AcoustID confirms that it i
 
 vibedigger stores its working files in `.vibedigger` in the downloads folder.
 
+### Replace or delete a song
+
+Each song that you have has two buttons on its album page. The same buttons are in the list of damaged
+files, which opens from the **unreadable** link at the top of a page.
+
+- **Replace** searches Soulseek for another copy and shows what it found. Select a file. It passes the
+  same checks as any download. Your file moves to the recycle bin only after the new one is in the
+  library, so a search that finds nothing changes nothing. **Replace** needs slskd.
+- **Delete** moves the file to the recycle bin. **Undo** brings it back, and so does
+  [the recycle bin](#tidy-up-your-library) for 30 days. **Get missing songs** leaves a deleted song
+  out. To get it again, select **Find** on its row.
+
 ## How vibedigger checks a file
 
 Every download, and every file that you import, is checked before it enters your library. The checks

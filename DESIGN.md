@@ -92,4 +92,6 @@ Missing songs are amber, not red. A library with many gaps must not look like a 
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
 - Show errors on the page, never only behind a closed section.
 - Show a progress bar only when the total size is known. Give its value in words as well.
+- A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
+  ask first: the file goes to the recycle bin and the page offers **Undo**.
 - The album page can play a song. There is no queue and no decorative motion.
