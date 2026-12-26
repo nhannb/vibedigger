@@ -114,6 +114,7 @@ pub fn scan(
     let walk = walk(db, music_dir)?;
     let (plan, mut report) = plan(db, walk, accept_missing)?;
     let now = unix_now();
+    db.write_blocking(super::people::merge_guests)?;
     update_known_files(db, plan.moves, plan.returned, plan.lost, now)?;
     report.unreadable = read_files(db, music_dir, plan.to_read, now, progress)?;
     Ok(report)

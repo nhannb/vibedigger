@@ -1,7 +1,10 @@
 //! Which artist here is the one that a provider means.
 
+use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use crate::rules::discography::name_key;
 
@@ -47,6 +50,10 @@ pub fn known(c: &Connection, there: &There) -> rusqlite::Result<Option<i64>> {
 
 /// The artists here with this name, those with music first.
 pub fn same_name(c: &Connection, there: &There) -> rusqlite::Result<Vec<SameName>> {
+    by_name(c, lead(&there.name), &there.source)
+}
+
+fn by_name(c: &Connection, name: &str, source: &str) -> rusqlite::Result<Vec<SameName>> {
     c.prepare_cached(
         "SELECT id, name, (SELECT count(DISTINCT album.id) FROM album
                            JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
@@ -55,7 +62,7 @@ pub fn same_name(c: &Connection, there: &There) -> rusqlite::Result<Vec<SameName
                         AND source = ?2 AND source_id IS NOT NULL)
          FROM artist WHERE name_key = ?1 ORDER BY albums DESC, followed DESC, id",
     )?
-    .query_map(params![name_key(&there.name), there.source], |row| {
+    .query_map(params![name_key(name), source], |row| {
         Ok(SameName {
             id: row.get(0)?,
             name: row.get(1)?,
@@ -71,22 +78,19 @@ pub fn same_name(c: &Connection, there: &There) -> rusqlite::Result<Vec<SameName
 pub fn one(c: &Connection, id: i64, there: &There) -> rusqlite::Result<SameName> {
     let sql = "SELECT name FROM artist WHERE id = ?1";
     let name: String = c.query_row(sql, [id], |row| row.get(0))?;
-    let there = There {
-        name,
-        ..there.clone()
-    };
-    let mut all = same_name(c, &there)?.into_iter();
+    let mut all = by_name(c, &name, &there.source)?.into_iter();
     { all.find(|one| one.id == id) }.ok_or(rusqlite::Error::QueryReturnedNoRows)
 }
 
 /// Adds the artist, even next to another one of that name.
 pub fn add(tx: &Transaction<'_>, there: &There) -> rusqlite::Result<i64> {
+    let name = lead(&there.name);
     let mbid = there.is_mbid.then_some(&there.id);
     let id = tx.query_row(
         "INSERT INTO artist (name, name_key, mbid)
          VALUES (?1, ?2, iif(EXISTS (SELECT 1 FROM artist WHERE mbid = ?3), NULL, ?3))
          RETURNING id",
-        params![there.name, name_key(&there.name), mbid],
+        params![name, name_key(name), mbid],
         |row| row.get(0),
     )?;
     pick(tx, id, there)?;
@@ -101,4 +105,95 @@ pub fn pick(tx: &Transaction<'_>, artist: i64, there: &There) -> rusqlite::Resul
          ON CONFLICT DO UPDATE SET source_id = excluded.source_id, basis = 'user'",
         params![artist, there.source, there.id],
     )
+}
+
+/// Require a guest after the marker: Little Feat is a band.
+pub(super) fn lead(credit: &str) -> &str {
+    static GUEST: LazyLock<Regex> = LazyLock::new(|| {
+        crate::rules::text::pattern(r"(?i)(?:\s+[(\[]?|[(\[])(?:feat|ft|featuring)\.?\s+\S")
+    });
+    GUEST
+        .find(credit)
+        .map(|m| credit[..m.start()].trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(credit)
+}
+
+/// Repair old credits even when the scanner can skip every file. Move albums
+/// intact so playlists, downloads and play history keep their track ids.
+pub(super) fn merge_guests(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut query = tx.prepare("SELECT id, name, mbid FROM artist WHERE name LIKE '%feat%' OR name LIKE '%ft%' ORDER BY id")?;
+    let candidates = query
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut merged = BTreeSet::new();
+    for (old, credit, mbid) in candidates {
+        let name = lead(&credit);
+        if name == credit {
+            continue;
+        }
+        let key = name_key(name);
+        let (count, target): (i64, Option<i64>) = tx.query_row(
+            "SELECT count(*), min(id) FROM artist WHERE name_key = ?1 AND id != ?2
+             AND (?3 IS NULL OR mbid IS NULL OR mbid = ?3)",
+            params![key, old, mbid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let Some(id) = target else {
+            tx.execute(
+                "UPDATE artist SET name=?1, name_key=?2 WHERE id=?3",
+                params![name, key, old],
+            )?;
+            continue;
+        };
+        // Never guess between namesakes or discard competing provider records.
+        if count != 1
+            || tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM album a JOIN album b USING (source, source_id)
+                 WHERE a.artist_id=?1 AND b.artist_id=?2)
+             OR EXISTS (SELECT 1 FROM artist_match a JOIN artist_match b USING (source)
+                 WHERE a.artist_id=?1 AND b.artist_id=?2 AND a.source_id IS NOT b.source_id)",
+                [old, id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            continue;
+        }
+        tx.execute(
+            "UPDATE album SET artist_id=?2 WHERE artist_id=?1",
+            [old, id],
+        )?;
+        tx.execute(
+            "UPDATE import_album SET artist_id=?2 WHERE artist_id=?1",
+            [old, id],
+        )?;
+        tx.execute(
+            "INSERT INTO artist_match (artist_id, source, source_id, basis)
+             SELECT ?2, source, source_id, basis FROM artist_match WHERE artist_id=?1
+             ON CONFLICT DO UPDATE SET basis='user' WHERE excluded.basis='user'",
+            [old, id],
+        )?;
+        tx.execute(
+            "UPDATE artist SET followed=1 WHERE id=?2
+             AND (SELECT followed FROM artist WHERE id=?1)",
+            [old, id],
+        )?;
+        tx.execute("DELETE FROM artist WHERE id=?1", [old])?;
+        tx.execute(
+            "UPDATE artist SET mbid=coalesce(mbid,?1) WHERE id=?2",
+            params![mbid, id],
+        )?;
+        merged.insert(id);
+    }
+    for id in merged {
+        super::catalogue::link_songs(tx, id)?;
+        super::catalogue::choose_targets(tx, id)?;
+    }
+    Ok(())
 }

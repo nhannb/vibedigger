@@ -438,3 +438,108 @@ async fn a_guest_is_credited_on_the_song_without_splitting_the_album() {
     assert_eq!(library.rows("SELECT artist.name || '|' || track.artist_credit FROM track JOIN album ON album.id = album_id JOIN artist ON artist.id = artist_id ORDER BY track.title").await,
         ["Air|Air","Various Artists|Air feat. Beck","Air|Air feat. Beck"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guest_credits_survive_grouping_and_an_unchanged_rescan() {
+    let library = Library::new();
+    let credit = "Michael Bublé feat. Sharon Jones and the Dap‐Kings";
+    library.song(
+        "one.wav",
+        1,
+        &[
+            (TrackTitle, "One"),
+            (AlbumArtist, credit),
+            (AlbumTitle, "One"),
+        ],
+    );
+    library.song(
+        "two.wav",
+        2,
+        &[
+            (TrackTitle, "Two"),
+            (TrackArtist, "Michael Bublé FT. Guest"),
+        ],
+    );
+    library.song(
+        "three.wav",
+        3,
+        &[
+            (TrackTitle, "Three"),
+            (TrackArtist, "Michael Bublé featuring Guest"),
+            (AlbumArtist, credit),
+            (AlbumTitle, "Three"),
+        ],
+    );
+    let bytes = fs::read(library.path("one.wav")).unwrap();
+    library.scan().await;
+    let names = "SELECT name FROM artist";
+    assert_eq!(library.rows(names).await, ["Michael Bublé"]);
+    let tracks = "SELECT concat_ws('|',file.id,track.id,album_id,artist_credit) FROM file JOIN track ON track.id=file.track_id ORDER BY file.path";
+    let before = library.rows(tracks).await;
+    assert!(before[0].ends_with(credit));
+    assert!(before[1].ends_with("Michael Bublé featuring Guest"));
+    assert!(before[2].ends_with("Michael Bublé FT. Guest"));
+
+    // Simulate the pre-fix index, without touching the files or their timestamps.
+    library
+        .db
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO artist(name,name_key,followed) VALUES (?1,'old',1)",
+                [credit],
+            )?;
+            tx.execute(
+                "UPDATE album SET artist_id=last_insert_rowid() WHERE title='One'",
+                [],
+            )?;
+            tx.execute(
+                "INSERT INTO artist_match VALUES (last_insert_rowid(),'example','123','user')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(library.scan().await, unchanged(3));
+        assert_eq!(library.rows(names).await, ["Michael Bublé"]);
+        assert_eq!(library.rows("SELECT name FROM artist JOIN artist_match ON artist_id=artist.id WHERE followed AND basis='user' AND source_id='123'").await, ["Michael Bublé"]);
+        assert_eq!(library.rows(tracks).await, before);
+        assert_eq!(fs::read(library.path("one.wav")).unwrap(), bytes);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn group_names_and_distinct_artist_ids_stay_separate() {
+    let library = Library::new();
+    library.song(
+        "a.wav",
+        1,
+        &[
+            (TrackTitle, "One"),
+            (TrackArtist, "Little Feat"),
+            (AlbumTitle, "One"),
+        ],
+    );
+    library.song(
+        "b.wav",
+        2,
+        &[(TrackTitle, "Two"), (AlbumArtist, "Simon & Garfunkel")],
+    );
+    library.scan().await;
+    library
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO artist (name,name_key,mbid,followed) VALUES
+        ('Air','air','first',1), ('Air (feat. Beck)','old','second',1);",
+            )
+        })
+        .await
+        .unwrap();
+    library.scan().await;
+    assert_eq!(
+        library.rows("SELECT name FROM artist ORDER BY name").await,
+        ["Air", "Air", "Little Feat", "Simon & Garfunkel"]
+    );
+}

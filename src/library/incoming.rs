@@ -20,7 +20,7 @@ use crate::db::{Db, DbError};
 use crate::preferences::Preferences;
 use crate::rules::discography::name_key;
 use crate::rules::matching::{Heard, disc_folder, read_folder, read_name, without_disc};
-use crate::rules::songs::{song_key, without_guests};
+use crate::rules::songs::song_key;
 
 pub const REMOVE_EMPTY: &str = "DELETE FROM import_album WHERE NOT EXISTS
      (SELECT 1 FROM import_file WHERE import_album_id = import_album.id)";
@@ -203,8 +203,13 @@ fn store(
         Ok((info, tags)) => (Some(info), tags),
         Err(_) => (None, &none),
     };
-    let credit = tags.artist.as_deref().map(without_guests);
-    let artist = { tags.album_artist.clone() }.or(credit).or(folder_artist);
+    let artist = tags
+        .album_artist
+        .as_deref()
+        .or(tags.artist.as_deref())
+        .or(folder_artist.as_deref())
+        .map(people::lead)
+        .map(str::to_owned);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let named = read_name(stem, artist.as_deref());
     let title = tags.title.clone().unwrap_or(named.title);
