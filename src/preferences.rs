@@ -12,6 +12,15 @@ use crate::rules::quality::{
 const KEY: &str = "preferences";
 const MOST_TARGETS: usize = 30;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verification {
+    Permissive,
+    #[default]
+    Balanced,
+    Strict,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -22,6 +31,10 @@ pub struct Preferences {
     pub good_enough: usize,
     /// Look for better files of songs that are not good enough.
     pub upgrade: bool,
+    pub verification: Verification,
+    pub max_mb: u32,
+    pub lossless_mb_min: u32,
+    pub lossy_mb_min: u32,
     /// How files are named, without the ending.
     pub template: String,
     /// Look for the lyrics of each song that is imported.
@@ -72,6 +85,10 @@ impl Default for Preferences {
             good_enough: good_enough.unwrap_or(0),
             targets,
             upgrade: false,
+            verification: Verification::Balanced,
+            max_mb: 100,
+            lossless_mb_min: 15,
+            lossy_mb_min: 3,
             template: naming::DEFAULT.into(),
             lyrics: true,
             links: true,
@@ -88,6 +105,23 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn too_large(&self, size: u64, format: &str, seconds: Option<u32>) -> bool {
+        let rate = if is_lossless(format) {
+            self.lossless_mb_min
+        } else {
+            self.lossy_mb_min
+        };
+        let cap = u64::from(self.max_mb) * 1_000_000;
+        size > cap
+            || seconds.is_some_and(|s| {
+                s > 0
+                    && size.saturating_mul(60)
+                        > u64::from(rate)
+                            .saturating_mul(1_000_000)
+                            .saturating_mul(s.into())
+            })
+    }
+
     pub fn load(c: &Connection) -> rusqlite::Result<Self> {
         let text: Option<String> = c
             .prepare_cached("SELECT value FROM setting WHERE key = ?1")?
@@ -108,6 +142,9 @@ impl Preferences {
 
     /// Why these cannot be used.
     pub fn problem(&self) -> Option<String> {
+        if [self.max_mb, self.lossless_mb_min, self.lossy_mb_min].contains(&0) {
+            return Some("Size limits must be positive.".into());
+        }
         if self.targets.is_empty() {
             return Some("At least one quality is needed.".into());
         }
@@ -186,6 +223,14 @@ mod tests {
         assert_eq!(preferences.wishes_met(None), 0);
     }
 
+    #[test]
+    fn track_limits_use_decimal_megabytes() {
+        let p = Preferences::default();
+        assert!(!p.too_large(60_000_000, "flac", Some(240)));
+        assert!(p.too_large(60_000_001, "flac", Some(240)));
+        assert!(p.too_large(12_000_001, "mp3", Some(240)));
+        assert!(p.too_large(100_000_001, "flac", None));
+    }
     #[test]
     fn lossless_is_good_enough_by_default() {
         let preferences = Preferences::default();

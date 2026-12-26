@@ -11,6 +11,8 @@
     type Task,
   } from "../lib/api.ts";
 
+  import CheckFiles from "../lib/CheckFiles.svelte";
+  const checking = $derived(route.argument === "check");
   import History from "../lib/History.svelte";
   import { ago, count, number } from "../lib/format.ts";
   import { address, route } from "../lib/route.svelte.ts";
@@ -77,7 +79,7 @@
   const currentTask = () => task;
   $effect(() => {
     changes = undefined;
-    void load(task, route.at);
+    if (!checking) void load(task, route.at);
     return () => clearTimeout(timer);
   });
 
@@ -102,144 +104,149 @@
 </script>
 
 <p class="kicker">Manage / Library tasks</p>
-<h1>Tidy up</h1>
+<h1>Library care</h1>
 <nav class="tabs" aria-label="Tasks">
   {#each Object.entries(tasks) as [key, one] (key)}
-    <a href="#/tidy/{key}" aria-current={key === task ? "page" : undefined}>{one.name}</a>
+    <a href="#/tidy/{key}" aria-current={!checking && key === task ? "page" : undefined}>
+      {one.name}
+    </a>
   {/each}
+  <a href="#/tidy/check" aria-current={checking ? "page" : undefined}>Damaged files</a>
 </nav>
-{#if plans}
-  <details>
-    <summary>History</summary>
-    <History {plans} {tasks} undo={(id) => act(id, "undo")} />
-  </details>
-{/if}
-<p class="quiet">{tasks[task].about}</p>
-{#if error}<p role="alert">{error}</p>{/if}
+{#if checking}<CheckFiles />{:else}
+  {#if plans}
+    <details>
+      <summary>History</summary>
+      <History {plans} {tasks} undo={(id) => act(id, "undo")} />
+    </details>
+  {/if}
+  <p class="quiet">{tasks[task].about}</p>
+  {#if error}<p role="alert">{error}</p>{/if}
 
-{#if plans}
-  <p role="status">
-    {#if !plan}
-      Nothing changes until you have seen the list.
-    {:else if plan.state === "making"}
-      Looking through the library…
-    {:else if plan.state === "applying"}
-      Changed {number(plan.done)} of {count(plan.chosen, "file")}…
-    {:else if plan.state === "ready" && plan.changes === 0}
-      There was nothing to change {ago(plan.created_at)}.
-    {:else if plan.state === "ready"}
-      {count(plan.changes, "change")} found {ago(plan.created_at)}, {number(plan.chosen)} ticked.
-    {:else if task === "lyrics"}
-      Put {count(plan.done, "song")} on the list {ago(plan.applied_at ?? plan.created_at)}.
-      {#if plan.skipped > 0}Left {number(plan.skipped)} alone.{/if}
-    {:else if plan.state === "undone"}
-      The files are back where they were.
-    {:else}
-      Changed {count(plan.done, "file")}
-      {ago(plan.applied_at ?? plan.created_at)}.
-      {#if plan.skipped > 0}Left {number(plan.skipped)} alone.{/if}
-    {/if}
-    {#if plan?.note}{plan.note}.{/if}
-  </p>
-  <p class="actions">
-    {#if plan?.state === "ready" && plan.changes > 0}
+  {#if plans}
+    <p role="status">
+      {#if !plan}
+        Nothing changes until you have seen the list.
+      {:else if plan.state === "making"}
+        Looking through the library…
+      {:else if plan.state === "applying"}
+        Changed {number(plan.done)} of {count(plan.chosen, "file")}…
+      {:else if plan.state === "ready" && plan.changes === 0}
+        There was nothing to change {ago(plan.created_at)}.
+      {:else if plan.state === "ready"}
+        {count(plan.changes, "change")} found {ago(plan.created_at)}, {number(plan.chosen)} ticked.
+      {:else if task === "lyrics"}
+        Put {count(plan.done, "song")} on the list {ago(plan.applied_at ?? plan.created_at)}.
+        {#if plan.skipped > 0}Left {number(plan.skipped)} alone.{/if}
+      {:else if plan.state === "undone"}
+        The files are back where they were.
+      {:else}
+        Changed {count(plan.done, "file")}
+        {ago(plan.applied_at ?? plan.created_at)}.
+        {#if plan.skipped > 0}Left {number(plan.skipped)} alone.{/if}
+      {/if}
+      {#if plan?.note}{plan.note}.{/if}
+    </p>
+    <p class="actions">
+      {#if plan?.state === "ready" && plan.changes > 0}
+        <button
+          type="button"
+          class="primary"
+          disabled={plan.chosen === 0}
+          onclick={() => plan && act(plan.id, "apply")}
+        >
+          {task === "lyrics"
+            ? `Look for ${count(plan.chosen, "song")}`
+            : `Make ${count(plan.chosen, "change")}`}
+        </button>
+        <button type="button" onclick={() => plan && choose(plan.id, plan.chosen < plan.changes)}>
+          {plan.chosen < plan.changes ? "Tick all" : "Untick all"}
+        </button>
+      {/if}
       <button
         type="button"
-        class="primary"
-        disabled={plan.chosen === 0}
-        onclick={() => plan && act(plan.id, "apply")}
+        class={{ primary: !(plan?.state === "ready" && plan.changes > 0) }}
+        disabled={isBusy}
+        onclick={make}
       >
-        {task === "lyrics"
-          ? `Look for ${count(plan.chosen, "song")}`
-          : `Make ${count(plan.chosen, "change")}`}
+        {plan ? "Look again" : "See what would change"}
       </button>
-      <button type="button" onclick={() => plan && choose(plan.id, plan.chosen < plan.changes)}>
-        {plan.chosen < plan.changes ? "Tick all" : "Untick all"}
-      </button>
-    {/if}
-    <button
-      type="button"
-      class={{ primary: !(plan?.state === "ready" && plan.changes > 0) }}
-      disabled={isBusy}
-      onclick={make}
-    >
-      {plan ? "Look again" : "See what would change"}
-    </button>
-  </p>
-{/if}
+    </p>
+  {/if}
 
-{#if lyrics && lyrics.waiting + lyrics.found + lyrics.instrumental + lyrics.none > 0}
-  <p>
-    {count(lyrics.found, "song")} with lyrics, {number(lyrics.instrumental)} without words,
-    {number(lyrics.none)} not found, {number(lyrics.waiting)} waiting.
-    {#if lyrics.stuck}
-      <span role="note">
-        The service did not answer, or the music folder cannot be written to. It tries again soon,
-        and the log says why.
-      </span>
-    {/if}
-  </p>
-{/if}
+  {#if lyrics && lyrics.waiting + lyrics.found + lyrics.instrumental + lyrics.none > 0}
+    <p>
+      {count(lyrics.found, "song")} with lyrics, {number(lyrics.instrumental)} without words,
+      {number(lyrics.none)} not found, {number(lyrics.waiting)} waiting.
+      {#if lyrics.stuck}
+        <span role="note">
+          The service did not answer, or the music folder cannot be written to. It tries again soon,
+          and the log says why.
+        </span>
+      {/if}
+    </p>
+  {/if}
 
-{#if plan && changes}
-  <div class="scroll">
-    <table class="stack">
-      <thead>
-        <tr>
-          {#if showsBoxes}<th></th>{/if}
-          <th>File</th>
-          <th>Change</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each changes.items as change (change.id)}
+  {#if plan && changes}
+    <div class="scroll">
+      <table class="stack">
+        <thead>
           <tr>
-            {#if showsBoxes}
-              <td>
-                <input
-                  type="checkbox"
-                  aria-label="Change {change.path}"
-                  checked={change.chosen}
-                  onchange={(event) =>
-                    plan && choose(plan.id, event.currentTarget.checked, [change.id])}
-                />
-              </td>
-            {/if}
-            <td class="path">{change.path}</td>
-            <td class="path">
-              {#if change.to}{change.to}<br />{/if}
-              {#each change.tags as [name, is, should] (name)}
-                <span class="tag">
-                  <span class="quiet">{name}:</span>
-                  <del>{is || "nothing"}</del>
-                  {should}
-                </span>
-              {/each}
-              {#if change.note}{change.note}.<br />{/if}
-              {#if change.keeps}<span class="quiet">{change.keeps}</span>{/if}
-              {#if change.state === "skipped"}
-                <span role="note">Left alone: {change.error}.</span>
-              {:else if task === "lyrics"}
-                <span class="quiet">
-                  {change.state === "done" ? "On the list." : "No lyrics yet."}
-                </span>
-              {:else if change.state === "done" && plan.state !== "undone"}
-                <span class="quiet">Done.</span>
-              {:else if plan.state === "done"}
-                <span class="quiet">Not ticked.</span>
-              {/if}
-            </td>
+            {#if showsBoxes}<th></th>{/if}
+            <th>File</th>
+            <th>Change</th>
           </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-  {#if pages > 1}
-    <nav class="pages" aria-label="Pages">
-      {#if route.at > 0}<a href={address("", route.at - 1)}>Previous</a>{/if}
-      <span class="quiet">Page {number(route.at + 1)} of {number(pages)}</span>
-      {#if route.at + 1 < pages}<a href={address("", route.at + 1)}>Next</a>{/if}
-    </nav>
+        </thead>
+        <tbody>
+          {#each changes.items as change (change.id)}
+            <tr>
+              {#if showsBoxes}
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label="Change {change.path}"
+                    checked={change.chosen}
+                    onchange={(event) =>
+                      plan && choose(plan.id, event.currentTarget.checked, [change.id])}
+                  />
+                </td>
+              {/if}
+              <td class="path">{change.path}</td>
+              <td class="path">
+                {#if change.to}{change.to}<br />{/if}
+                {#each change.tags as [name, is, should] (name)}
+                  <span class="tag">
+                    <span class="quiet">{name}:</span>
+                    <del>{is || "nothing"}</del>
+                    {should}
+                  </span>
+                {/each}
+                {#if change.note}{change.note}.<br />{/if}
+                {#if change.keeps}<span class="quiet">{change.keeps}</span>{/if}
+                {#if change.state === "skipped"}
+                  <span role="note">Left alone: {change.error}.</span>
+                {:else if task === "lyrics"}
+                  <span class="quiet">
+                    {change.state === "done" ? "On the list." : "No lyrics yet."}
+                  </span>
+                {:else if change.state === "done" && plan.state !== "undone"}
+                  <span class="quiet">Done.</span>
+                {:else if plan.state === "done"}
+                  <span class="quiet">Not ticked.</span>
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if pages > 1}
+      <nav class="pages" aria-label="Pages">
+        {#if route.at > 0}<a href={address("", route.at - 1)}>Previous</a>{/if}
+        <span class="quiet">Page {number(route.at + 1)} of {number(pages)}</span>
+        {#if route.at + 1 < pages}<a href={address("", route.at + 1)}>Next</a>{/if}
+      </nav>
+    {/if}
   {/if}
 {/if}
 

@@ -1,5 +1,6 @@
 <!-- What is being fetched, what failed its check, and what was replaced. -->
 <script lang="ts">
+  import { player } from "../lib/player.svelte.ts";
   import { get, send, type Download, type Page, type PutAside } from "../lib/api.ts";
   import { ago, fileName, megabytes, number } from "../lib/format.ts";
   import { isRunning, progress } from "../lib/progress.ts";
@@ -119,6 +120,9 @@
                   max={download.size}
                 ></progress>
               {/if}
+              {#if download.verify_state}<br />{download.verify_state === "verified"
+                  ? "Verified"
+                  : "Unverified"} · {download.verify_reason ?? ""}{/if}
               {#if download.error}<br /><span class="quiet">{download.error}</span>{/if}
               {#if download.file && isRunning(download)}
                 {#if download.state !== "transferring"}<br />{/if}<span class="quiet">
@@ -157,6 +161,18 @@
             <td class="number">{megabytes(file.size)}</td>
             <td class="actions">
               {#if name === "quarantine"}
+                <button
+                  type="button"
+                  onclick={() =>
+                    (player.current = {
+                      key: "review" + file.id,
+                      title: file.title,
+                      url: "/api/quarantine/" + file.id + "/audio",
+                      isOwn: true,
+                    })}
+                >
+                  Listen
+                </button>
                 <button type="button" onclick={() => act("POST", `quarantine/${file.id}/import`)}>
                   Import anyway
                 </button>

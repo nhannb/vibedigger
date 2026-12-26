@@ -235,6 +235,9 @@ impl Provider for Deezer {
 }
 
 impl Discography for Deezer {
+    fn has_portraits(&self) -> bool {
+        true
+    }
     fn search_artists<'a>(&'a self, name: &'a str) -> Answer<'a, Outcome<Vec<FoundArtist>>> {
         Box::pin(async move {
             let query = [("q", name), ("limit", "10")];

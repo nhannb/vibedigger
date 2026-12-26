@@ -891,15 +891,29 @@ impl TorrentJob {
         let (download, track, torrent) = (song.download, song.track, row.id);
         let read = self.db.read(move |c| {
             let wish = track.map(|track| super::downloads::wish(c, download, track, None));
-            Ok((wish.transpose()?.flatten(), Preferences::load(c)?.targets))
+            Ok((wish.transpose()?.flatten(), Preferences::load(c)?))
         });
-        let (wish, targets): (Option<Wish>, _) = read.await?;
+        let (wish, preferences): (Option<Wish>, _) = read.await?;
         let audio: Vec<TorrentFile> = { files.iter() }
             .filter(|file| tags::is_audio(&file.path) && LibraryPath::new(&file.path).is_ok())
             .cloned()
             .collect();
-        let found =
-            wish.and_then(|wish| find_song(&wish, &row.title, &row.indexer, &audio, &targets));
+        let found = wish.and_then(|wish| {
+            find_song(
+                &wish,
+                &row.title,
+                &row.indexer,
+                &audio,
+                &preferences.targets,
+            )
+            .filter(|(_, item)| {
+                !preferences.too_large(
+                    item.offer.size,
+                    &item.offer.quality.format,
+                    wish.seconds.or(item.offer.seconds),
+                )
+            })
+        });
         let Some((place, judged)) = found else {
             let refuse = self
                 .db

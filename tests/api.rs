@@ -63,8 +63,16 @@ async fn tracks_filter_local_copies_by_title_artist_album_and_year() {
     .await;
     assert_eq!(hits["total"], 1);
     assert_eq!(hits["items"][0]["album_id"], 2);
+    for year in ["1998-1999", "%3E1997", "%3C1999"] {
+        assert_eq!(
+            json(&router, &format!("/api/tracks?year={year}")).await["total"],
+            1
+        );
+    }
     for query in [
         "year=1999",
+        "year=%3E1998",
+        "year=1999-2001",
         "artist=other",
         "album=other",
         "search=_",

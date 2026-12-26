@@ -33,6 +33,8 @@ const ON_SHELF: usize = 12;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Discovery {
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub pictures: HashMap<String, String>,
     pub checked_at: i64,
     /// Where the plays come from.
     pub history: String,
@@ -153,6 +155,38 @@ impl DiscoveryJob {
                     (result.artists, result.shelves) = (Vec::new(), Vec::new());
                 }
             }
+        }
+        if result.error.is_none() {
+            let mut pictures = HashMap::new();
+            for one in &result.artists {
+                let key = one
+                    .mbid
+                    .clone()
+                    .unwrap_or_else(|| format!("name:{}", one.name));
+                if let Some(url) = result.pictures.remove(&key) {
+                    pictures.insert(key, url);
+                    continue;
+                }
+                for provider in self
+                    .providers
+                    .discographies
+                    .iter()
+                    .filter(|p| p.has_portraits())
+                {
+                    if let Outcome::Results(found) = provider.search_artists(&one.name).await {
+                        let mut same = found
+                            .into_iter()
+                            .filter(|a| name_key(&a.name) == name_key(&one.name));
+                        if let Some(url) = same.next().and_then(|a| a.image_url)
+                            && same.next().is_none()
+                        {
+                            pictures.insert(key, url);
+                            break;
+                        }
+                    }
+                }
+            }
+            result.pictures = pictures;
         }
         self.db
             .write(move |tx| {

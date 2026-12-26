@@ -89,11 +89,11 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 ## Tracks
 
-Search local titles with optional artist, album and year fields. Link each result to its album.
+Use one live search box. Bare words match the title. Support artist:, album: and year: filters, quoted phrases, year ranges and inequalities. Link each result to its album.
 
 ## Discover
 
-- Start with three suggested artists and the reason for each. The others open on request.
+- Cache unambiguous artist portraits during each discovery refresh. Start with three suggested artists and the reason for each. The others open on request.
 - Show large pictures only if at least one of the three has a stored picture. Otherwise use rows with a
   small disc.
 - Show one "Because you listen to" group at a time. Each arrow names the artist that it moves to.
@@ -103,19 +103,20 @@ Search local titles with optional artist, album and year fields. Link each resul
 ## Settings
 
 - Settings has one tab for each topic: **Quality**, **Library**, **Torrents**, and **Connections**.
+- Quality defaults to Balanced verification and limits of 100 MB per track, 15 MB per lossless minute and 3 MB per lossy minute. Show verification reasons in Downloads and allow listening in Quarantine.
 - Show a saved key or password only as set, never its value.
 - Put fields that few people change behind **More**.
 
 ## Behavior
 
-- Manage → Damaged files shows progress for the single background file check.
+- Manage → Library care → Damaged files shows progress for the single background file check.
 - Keep the labels of busy buttons and announce progress to screen readers.
 - Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
-- Tidy up places expandable History above the task preview.
+- Library care places expandable History above the task preview.
 - Show errors on the page, never only behind a closed section.
 - Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.
-- One compact player stays open across pages until playback ends or the listener stops it. There is no queue and no decorative motion.
+- One compact player stays fixed at the viewport bottom across pages until playback ends or the listener stops it. There is no queue and no decorative motion.

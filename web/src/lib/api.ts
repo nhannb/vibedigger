@@ -288,6 +288,8 @@ export interface Download {
   /** From the import folder. */
   is_import: boolean;
   is_torrent: boolean;
+  verify_state: string | null;
+  verify_reason: string | null;
   state: DownloadState;
   size: number | null;
   done_bytes: number;
@@ -413,6 +415,10 @@ export interface Preferences {
   targets: Target[];
   good_enough: number;
   upgrade: boolean;
+  verification: string;
+  max_mb: number;
+  lossless_mb_min: number;
+  lossy_mb_min: number;
   template: string;
   lyrics: boolean;
   links: boolean;

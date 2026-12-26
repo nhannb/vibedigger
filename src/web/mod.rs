@@ -99,6 +99,7 @@ pub fn router(app: App) -> Router {
         .route("/api/downloads/{id}", get(downloads::one))
         .route("/api/downloads/{id}", delete(downloads::cancel))
         .route("/api/downloads/{id}/pick", post(downloads::pick))
+        .route("/api/quarantine/{id}/audio", get(album::review_audio))
         .route("/api/quarantine", get(downloads::quarantined))
         .route(
             "/api/quarantine/{id}",

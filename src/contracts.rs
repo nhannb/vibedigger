@@ -115,6 +115,9 @@ pub struct FoundAlbum {
 /// Every list is complete. When only a part could be read, the answer is an
 /// `AccessError`.
 pub trait Discography: Provider {
+    fn has_portraits(&self) -> bool {
+        false
+    }
     /// Whether its artist ids are MusicBrainz ids, which an [`ArtistRegistry`]
     /// can look up.
     fn uses_mbids(&self) -> bool {

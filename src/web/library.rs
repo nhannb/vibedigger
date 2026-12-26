@@ -271,7 +271,11 @@ pub async fn tracks(
         WHERE instr(lower(t.title), lower(?1)) > 0
           AND (instr(lower(t.artist_credit), lower(?2)) > 0 OR instr(lower(r.name), lower(?2)) > 0)
           AND instr(lower(a.title), lower(?3)) > 0
-          AND (?4 = '' OR substr(a.release_date, 1, 4) = ?4)
+          AND (?4 = '' OR (substr(a.release_date,1,4) GLOB '[0-9][0-9][0-9][0-9]' AND
+          CASE WHEN ?4 GLOB '>[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)>substr(?4,2)
+          WHEN ?4 GLOB '<[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)<substr(?4,2)
+          WHEN ?4 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4) BETWEEN substr(?4,1,4) AND substr(?4,6)
+          ELSE substr(a.release_date,1,4)=?4 END))
           AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)";
     let found = app.db.read(move |c| {
         page(c, &format!("SELECT count(*) {FROM}"),

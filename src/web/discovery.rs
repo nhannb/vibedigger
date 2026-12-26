@@ -22,7 +22,7 @@ pub struct Page {
     /// Whether anybody is followed.
     follows: bool,
     /// Pictures of suggested artists that are already stored, by MusicBrainz
-    /// id. A name alone could be somebody else.
+    /// id or an unambiguous name when an id is unavailable.
     portraits: BTreeMap<String, String>,
 }
 
@@ -61,8 +61,10 @@ pub async fn page(State(app): State<App>) -> Result<Json<Page>, Failure> {
                 songs,
             });
         }
-        let discovery = DiscoveryJob::load(c)?;
-        let mut portraits = BTreeMap::new();
+        let mut discovery = DiscoveryJob::load(c)?;
+        let mut portraits: BTreeMap<_, _> = std::mem::take(&mut discovery.pictures)
+            .into_iter()
+            .collect();
         let mut portrait = c.prepare_cached(
             "SELECT image_url FROM artist WHERE mbid = ?1 AND image_url IS NOT NULL",
         )?;
