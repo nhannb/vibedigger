@@ -102,7 +102,9 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 - Keep the labels of busy buttons and announce progress to screen readers.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
+- Tidy up places expandable History above the task preview.
 - Show errors on the page, never only behind a closed section.
+- Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.

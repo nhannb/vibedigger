@@ -108,6 +108,12 @@
     <a href="#/tidy/{key}" aria-current={key === task ? "page" : undefined}>{one.name}</a>
   {/each}
 </nav>
+{#if plans}
+  <details>
+    <summary>History</summary>
+    <History {plans} {tasks} undo={(id) => act(id, "undo")} />
+  </details>
+{/if}
 <p class="quiet">{tasks[task].about}</p>
 {#if error}<p role="alert">{error}</p>{/if}
 
@@ -161,11 +167,6 @@
     </button>
   </p>
 {/if}
-
-{#snippet history()}
-  <History {plans} {tasks} undo={(id) => act(id, "undo")} />
-{/snippet}
-{#if plans && !showsBoxes}{@render history()}{/if}
 
 {#if lyrics && lyrics.waiting + lyrics.found + lyrics.instrumental + lyrics.none > 0}
   <p>
@@ -242,11 +243,16 @@
   {/if}
 {/if}
 
-{#if showsBoxes}{@render history()}{/if}
-
 <CheckFiles />
 
 <style>
+  details {
+    margin-block: 1rem;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;

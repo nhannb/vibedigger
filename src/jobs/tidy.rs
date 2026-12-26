@@ -127,22 +127,15 @@ impl TidyJob {
         self.notices.tell();
     }
 
-    /// Takes back every run from the newest down to this one. Answers how many
-    /// files could not go, or nothing if this plan has none to take back.
+    /// Only the latest run may be undone, even after a stale page submits.
     pub async fn undo(&self, plan: i64) -> Result<Option<usize>, DbError> {
         let _busy = self.busy.lock().await;
         let runs = self.db.read(tidy::runs).await?;
-        let Some(last) = runs.iter().position(|run| run.id == plan) else {
+        if runs.first().map(|run| run.id) != Some(plan) {
             return Ok(None);
-        };
-        let plans: Vec<i64> = runs[..=last].iter().map(|run| run.id).collect();
+        }
         let (db, folders) = (self.db.clone(), self.folders.clone());
-        let failed = blocking(move || {
-            plans.into_iter().try_fold(0, |failed, plan| {
-                Ok(failed + tidy::undo(&db, &folders, plan)?)
-            })
-        })
-        .await?;
+        let failed = blocking(move || tidy::undo(&db, &folders, plan)).await?;
         self.notices.tell();
         Ok(Some(failed))
     }

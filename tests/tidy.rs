@@ -541,7 +541,7 @@ async fn a_merge_holds_when_the_file_keeps_its_name() {
 }
 
 #[tokio::test]
-async fn undoing_an_older_run_first_takes_back_the_newer_ones() {
+async fn only_the_newest_run_can_be_undone() {
     let world = World::new().await;
     world.file("ten.mp3", "a/poor.mp3", 41).await;
     world.file("ten.flac", "a/good.flac", 41).await;
@@ -556,6 +556,8 @@ async fn undoing_an_older_run_first_takes_back_the_newer_ones() {
     assert_eq!(ids, [surplus, rename]);
     assert_eq!((runs[1].files, runs[1].album.as_str()), (2, "1990 - Demos"));
 
+    assert_eq!(app.tidy.undo(rename).await.unwrap(), None);
+    assert_eq!(app.tidy.undo(surplus).await.unwrap(), Some(0));
     // The recycled file gets a new number, and the rename still finds it.
     assert_eq!(app.tidy.undo(rename).await.unwrap(), Some(0));
     assert_eq!(world.files().await, before);
