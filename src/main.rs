@@ -26,7 +26,7 @@ const HELP: &str = "\
 Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
-  scan       Compare the music folder with the library once
+  preview    Report proposed recording and album matches without changing the library\n  scan       Compare the music folder with the library once
   check      Check the settings, folders, database and outside services
              (--offline leaves out the services)
   version    Print the version
@@ -39,6 +39,7 @@ fn main() -> ExitCode {
     let result = match command.as_deref() {
         None | Some("serve") => serve(),
         Some("scan") => run_scan(),
+        Some("preview") => run_preview(),
         Some("check") => run_check(),
         Some("version" | "--version") => {
             println!("{APP_NAME} {APP_VERSION}");
@@ -98,6 +99,26 @@ fn start_logging() {
         .with_env_filter(filter)
         .with_ansi(std::io::stdout().is_terminal())
         .init();
+}
+
+fn run_preview() -> anyhow::Result<ExitCode> {
+    let config = load_config()?;
+    let music = config.library.music_dir.canonicalize()?;
+    vibedigger::library::preview::report(
+        &config.database_file(),
+        |_, path| {
+            let path = vibedigger::contracts::LibraryPath::new(path).ok()?;
+            let file = music.join(path.as_str()).canonicalize().ok()?;
+            if !file.starts_with(&music) {
+                return None;
+            }
+            vibedigger::library::tags::read(&file)
+                .ok()
+                .map(|(_, tags)| tags)
+        },
+        std::io::stdout().lock(),
+    )?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_scan() -> anyhow::Result<ExitCode> {

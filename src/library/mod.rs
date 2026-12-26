@@ -9,6 +9,7 @@ pub mod measure;
 pub mod moves;
 pub mod people;
 pub mod plays;
+pub mod preview;
 pub mod scan;
 pub mod sheet;
 pub mod tags;
