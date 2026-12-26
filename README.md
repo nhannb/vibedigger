@@ -68,6 +68,22 @@ Replace `/path/to/data` with the folder that contains your `music` folder, then 
 AI agents wrote most of this project, with some human review. It is new, so keep a backup of your music.
 The published image supports x86-64 only.
 
+## Preview recording and album matches
+
+Run `vibedigger preview > preview.ndjson` with the existing database and music folder available.
+The command opens the index read-only, reads tags for folder-only albums and compares recording
+links in temporary tables. It skips migrations, scans, provider requests and maintenance.
+
+Each line describes one artist. The coverage counts are track positions with a file on another
+album, including other editions. A single file may cover several positions. In `changes`,
+`review` means a possible match that album completion skips. `in_completion` checks the individual
+edition before any redirect to the chosen target. No downloads are queued.
+
+The `local` list compares folder-only editions with potential matches. A shared release ID requires
+every available file on both local editions to agree. A related edition may have different tracks.
+Check conflicting IDs, unreadable tags and locked choices before deciding. An empty candidate list
+means there was insufficient evidence in the stored catalogue. The report never merges albums.
+
 ## Learn more
 
 - [User guide](docs/user-guide.md): install, set up downloads, and compare with beets
