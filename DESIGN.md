@@ -85,6 +85,10 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 - An album card has two links: one to the album and one to its artist.
 - Search, page numbers, and the address of the page work the same in both views.
 
+## Tracks
+
+Search local titles with optional artist, album and year fields. Link each result to its album.
+
 ## Discover
 
 - Start with three suggested artists and the reason for each. The others open on request.
@@ -102,10 +106,13 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 ## Behavior
 
+- Manage → Damaged files shows progress for the single background file check.
 - Keep the labels of busy buttons and announce progress to screen readers.
 - Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
+- Tidy up places expandable History above the task preview.
 - Show errors on the page, never only behind a closed section.
+- Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.

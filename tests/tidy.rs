@@ -541,7 +541,7 @@ async fn a_merge_holds_when_the_file_keeps_its_name() {
 }
 
 #[tokio::test]
-async fn undoing_an_older_run_first_takes_back_the_newer_ones() {
+async fn only_the_newest_run_can_be_undone() {
     let world = World::new().await;
     world.file("ten.mp3", "a/poor.mp3", 41).await;
     world.file("ten.flac", "a/good.flac", 41).await;
@@ -556,6 +556,8 @@ async fn undoing_an_older_run_first_takes_back_the_newer_ones() {
     assert_eq!(ids, [surplus, rename]);
     assert_eq!((runs[1].files, runs[1].album.as_str()), (2, "1990 - Demos"));
 
+    assert_eq!(app.tidy.undo(rename).await.unwrap(), None);
+    assert_eq!(app.tidy.undo(surplus).await.unwrap(), Some(0));
     // The recycled file gets a new number, and the rename still finds it.
     assert_eq!(app.tidy.undo(rename).await.unwrap(), Some(0));
     assert_eq!(world.files().await, before);
@@ -580,4 +582,35 @@ async fn a_file_that_cannot_go_back_can_be_tried_again() {
     assert_eq!(world.undo(plan).await, 0);
     assert!(world.music("x/one.mp3").is_file());
     assert!(world.db.read(tidy::runs).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn history_returns_the_newest_ten_runs_without_removing_older_records() {
+    let world = World::new().await;
+    world
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<12)
+         INSERT INTO plan(id, task, state, created_at) SELECT i,'rename','done',i FROM n;
+         INSERT INTO file_op(id,batch,kind,from_path,to_path,state,created_at)
+         SELECT id,id,'rename','music/old','music/new','done',id FROM plan;",
+            )
+        })
+        .await
+        .unwrap();
+    let runs = world.db.read(tidy::runs).await.unwrap();
+    assert_eq!(runs.len(), 10);
+    assert_eq!((runs[0].id, runs[9].id), (12, 3));
+    assert_eq!(
+        world
+            .db
+            .read(
+                |c| c.query_row("SELECT count(*) FROM file_op", [], |row| row
+                    .get::<_, i64>(0))
+            )
+            .await
+            .unwrap(),
+        12
+    );
 }

@@ -9,6 +9,7 @@
   import { savedTheme, themes, useTheme } from "./lib/theme.ts";
   import { trail, type Crumb } from "./lib/trail.svelte.ts";
   import Album from "./pages/Album.svelte";
+  import Tracks from "./pages/Tracks.svelte";
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
   import Artists from "./pages/Artists.svelte";
@@ -18,6 +19,7 @@
   import Import from "./pages/Import.svelte";
   import Search from "./pages/Search.svelte";
   import Settings from "./pages/Settings.svelte";
+  import CheckFiles from "./lib/CheckFiles.svelte";
   import Tidy from "./pages/Tidy.svelte";
 
   let { canSignOut }: { canSignOut: boolean } = $props();
@@ -64,16 +66,18 @@
   }
 
   const groups = [
-    { title: "Library", pages: ["artists", "albums", "discover"] },
-    { title: "Manage", pages: ["search", "import", "downloads", "tidy", "settings"] },
+    { title: "Library", pages: ["artists", "albums", "tracks", "discover"] },
+    { title: "Manage", pages: ["search", "import", "downloads", "tidy", "check", "settings"] },
   ] as const;
   const names = {
     artists: "Artists",
     albums: "Albums",
+    tracks: "Tracks",
     discover: "Discover",
     search: "Add music",
     import: "Import",
     downloads: "Downloads",
+    check: "Damaged files",
     tidy: "Tidy up",
     settings: "Settings",
   };
@@ -217,6 +221,8 @@
         <Artists {version} />
       {:else if route.page === "albums"}
         <Albums {version} />
+      {:else if route.page === "tracks"}
+        <Tracks {version} />
       {:else if route.page === "artist"}
         {#key route.argument}
           <Artist id={Number(route.argument)} {version} />
@@ -242,6 +248,8 @@
         <Downloads quarantined={library?.quarantined ?? 0} />
       {:else if route.page === "tidy"}
         <Tidy />
+      {:else if route.page === "check"}
+        <CheckFiles />
       {:else if route.page === "settings"}
         <Settings {library} />
       {:else}

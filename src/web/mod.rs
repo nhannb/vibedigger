@@ -82,6 +82,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/api/search", get(search::search))
         .route("/api/search/open", post(search::open))
+        .route("/api/tracks", get(library::tracks))
         .route("/api/albums", get(library::albums))
         .route("/api/albums/{id}", get(album::page))
         .route("/api/albums/{id}/songs", post(album::read_songs))
