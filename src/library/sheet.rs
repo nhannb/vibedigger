@@ -84,8 +84,19 @@ impl Sheet {
     }
 
     fn is_named_by(&self, tag: &Tag) -> bool {
+        // A track number and album title alone can match an unrelated
+        // self-titled release or a compilation. Respect absent optional tags.
+        let agrees = |value: &str, expected: &str| {
+            value.trim().is_empty()
+                || expected.is_empty()
+                || value.trim().to_lowercase() == expected.trim().to_lowercase()
+        };
         let album = tag.album();
         album.is_some_and(|album| album.trim().to_lowercase() == self.album.to_lowercase())
+            && tag.title().is_none_or(|title| agrees(&title, &self.title))
+            && tag
+                .get_string(ItemKey::AlbumArtist)
+                .is_none_or(|artist| agrees(artist, &self.album_artist))
             && self.number.is_some()
             && tag.track() == self.number
             && tag.disk().unwrap_or(1) == self.disc
@@ -268,6 +279,15 @@ fn change(path: &Path, edit: impl Fn(&mut Tag)) -> Result<(), String> {
 }
 
 fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>, keeps_ids: bool) {
+    // An artist id must not follow a different album artist when the
+    // replacement sheet has no id to overwrite it with.
+    if sheet.album_artist_mbid.is_none()
+        && tag.get_string(ItemKey::AlbumArtist).is_some_and(|artist| {
+            artist.trim().to_lowercase() != sheet.album_artist.trim().to_lowercase()
+        })
+    {
+        tag.remove_key(ItemKey::MusicBrainzReleaseArtistId);
+    }
     tag.set_title(sheet.title.clone());
     tag.set_artist(sheet.artist.clone());
     tag.set_album(sheet.album.clone());
@@ -332,6 +352,35 @@ mod tests {
     use lofty::tag::TagType;
 
     use super::*;
+
+    #[test]
+    fn matching_album_and_position_do_not_override_conflicting_credits() {
+        let sheet = Sheet {
+            title: "Signal".into(),
+            album: "Greatest Hits".into(),
+            album_artist: "Air".into(),
+            disc: 1,
+            number: Some(1),
+            ..Sheet::default()
+        };
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.set_album(sheet.album.clone());
+        tag.set_track(1);
+        tag.set_title("Other".into());
+        assert!(!sheet.is_named_by(&tag));
+        tag.set_title(sheet.title.clone());
+        tag.insert_text(ItemKey::AlbumArtist, "AIR".into());
+        assert!(sheet.is_named_by(&tag));
+        tag.insert_text(ItemKey::AlbumArtist, "Another artist".into());
+        tag.insert_text(ItemKey::MusicBrainzReleaseArtistId, "another-id".into());
+        tag.insert_text(ItemKey::MusicBrainzReleaseId, "another-release".into());
+        let same = sheet.is_named_by(&tag);
+        assert!(!same);
+        fill_in(&mut tag, &sheet, None, same);
+        assert_eq!(tag.get_string(ItemKey::MusicBrainzReleaseArtistId), None);
+        assert_eq!(tag.get_string(ItemKey::MusicBrainzReleaseId), None);
+        assert_eq!(tag.get_string(ItemKey::AlbumArtist), Some("Air"));
+    }
 
     #[test]
     fn release_ids_stay_only_on_a_file_that_names_this_song() {
