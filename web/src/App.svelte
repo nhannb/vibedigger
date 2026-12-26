@@ -4,6 +4,7 @@
   import { count, number } from "./lib/format.ts";
   import Icon from "./lib/Icon.svelte";
   import { follow, route } from "./lib/route.svelte.ts";
+  import Player from "./lib/Player.svelte";
   import Status from "./lib/Status.svelte";
   import { savedTheme, themes, useTheme } from "./lib/theme.ts";
   import { trail, type Crumb } from "./lib/trail.svelte.ts";
@@ -247,5 +248,6 @@
         <p>This page does not exist.</p>
       {/if}
     </main>
+    <Player />
   </div>
 </div>

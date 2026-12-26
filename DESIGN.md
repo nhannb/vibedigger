@@ -106,4 +106,4 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.
-- The album page can play a song. There is no queue and no decorative motion.
+- One compact player stays open across pages until playback ends or the listener stops it. There is no queue and no decorative motion.
