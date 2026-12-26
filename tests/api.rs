@@ -422,3 +422,30 @@ async fn covers_from_a_slow_host_are_kept() {
     let other = "/api/cover?url=http%3A%2F%2F127.0.0.1%2F";
     assert_eq!(get(&router, other).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn the_fullest_edition_wins_and_keeps_the_other_edition_accessible() {
+    let (folder, db, router) = app(LIBRARY).await;
+    db.write(|t| t.execute_batch("UPDATE album SET family_id = 2 WHERE id IN (2,3);
+        UPDATE album SET cover_url = 'other.jpg' WHERE id=2;
+        INSERT INTO track(id,album_id,artist_credit,title) VALUES (3,3,'Air','A'),(4,3,'Air','B');
+        INSERT INTO file(track_id,path,size,mtime_ns,added_at) VALUES (3,'air/a.mp3',1,1,1),(4,'air/b.mp3',1,1,1);")).await.unwrap();
+    let list = json(&router, "/api/albums").await;
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["items"][0]["id"], 3);
+    assert_eq!(list["items"][0]["cover_url"], "other.jpg");
+    let album = json(&router, "/api/albums/3").await;
+    assert_eq!(album["editions"].as_array().unwrap().len(), 2);
+    assert_eq!(album["cover_url"], "other.jpg");
+    let dir = folder.path().join("music/air");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("cover.jpg"), "sample").unwrap();
+    assert_eq!(
+        get(&router, "/api/albums/3/cover").await,
+        (StatusCode::OK, "sample".into())
+    );
+    assert_eq!(
+        get(&router, "/api/albums/2/cover").await.0,
+        StatusCode::NOT_FOUND
+    );
+}

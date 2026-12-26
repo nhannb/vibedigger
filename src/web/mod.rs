@@ -84,6 +84,7 @@ pub fn router(app: App) -> Router {
         .route("/api/search/open", post(search::open))
         .route("/api/albums", get(library::albums))
         .route("/api/albums/{id}", get(album::page))
+        .route("/api/albums/{id}/cover", get(album::folder_cover))
         .route("/api/albums/{id}/songs", post(album::read_songs))
         .route("/api/albums/{id}/target", put(album::lock_edition))
         .route("/api/albums/{id}/target", delete(album::unlock_edition))

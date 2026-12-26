@@ -10,7 +10,7 @@
 <List source="albums" title="Albums" empty="No music has been found yet." searchable {version}>
   {#snippet card(album: ListedAlbum)}
     <a href="#/album/{album.id}">
-      <Cover url={album.cover_url} title={album.title} />
+      <Cover url={album.cover_url ?? `/api/albums/${album.id}/cover`} title={album.title} />
       <span class="title">{album.title}</span>
     </a>
     <p class="sub"><a href="#/artist/{album.artist_id}">{album.artist}</a></p>
