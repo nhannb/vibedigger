@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { player } from "../lib/player.svelte.ts";
   import { call, get, send, type AlbumDetail, type Song } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import Deleted from "../lib/Deleted.svelte";
@@ -32,7 +33,7 @@
     if (song.file_id === null) return;
     deleted = undefined;
     started = "";
-    if (playing?.key === keyOf(song)) playing = undefined;
+    if (player.current?.key === keyOf(song)) player.current = undefined;
     try {
       const { recycled } = await call<{ recycled: number | null }>(
         "DELETE",
@@ -46,46 +47,27 @@
     }
   }
 
-  let playing = $state.raw<{ key: string | number; title: string; url: string; isOwn: boolean }>();
-  let silent = $state("");
-
   /** One row can be one of several files of a song. */
   const keyOf = (song: Song) => song.path ?? song.track_id;
 
   function play(song: Song) {
-    silent = "";
+    player.message = "";
     const key = keyOf(song);
-    if (playing?.key === key) {
-      playing = undefined;
+    if (player.current?.key === key) {
+      player.current = undefined;
       return;
     }
     // The song on another edition is the same, unless that is not sure.
     const other = song.elsewhere?.unsure === false ? song.elsewhere.file_id : null;
     const file = song.missing ? null : (song.file_id ?? other);
     const url = file === null ? `/api/tracks/${song.track_id}/clip` : `/api/files/${file}/audio`;
-    playing = { key, title: song.title, url, isOwn: file !== null };
-  }
-
-  /** Right after the click, or the browser would not allow it. */
-  function start(audio: HTMLAudioElement) {
-    // If it still does not, the user can start it there.
-    audio.play().catch(() => {});
-    return () => audio.pause();
-  }
-
-  function fail() {
-    if (!playing) return;
-    silent = playing.isOwn
-      ? `This browser cannot play the file of “${playing.title}”.`
-      : `There is no preview of “${playing.title}” right now.`;
-    playing = undefined;
+    player.current = { key, title: song.title, url, isOwn: file !== null };
   }
 
   $effect(() => {
     // Not when only the version changes.
     void id;
     return () => {
-      playing = undefined;
       finding = undefined;
       replacing = undefined;
       deleted = undefined;
@@ -285,7 +267,7 @@
       }}
     />
   {/if}
-  {#if silent}<p class="status" role="status">{silent}</p>{/if}
+
   {#if reading}<p class="status" role="status">Reading the songs of this release…</p>{/if}
   {#if album.songs.length > 0}
     <table class="songs">
@@ -310,14 +292,16 @@
                 <button
                   type="button"
                   class="play"
-                  aria-label={playing?.key === keyOf(song)
+                  aria-label={player.current?.key === keyOf(song)
                     ? `Stop ${song.title}`
                     : `Play ${song.title}`}
                   onclick={() => play(song)}
                 >
                   <svg viewBox="0 0 10 10" aria-hidden="true">
                     <path
-                      d={playing?.key === keyOf(song) ? "M1.5 1.5h7v7h-7z" : "M2 .5v9L9.5 5z"}
+                      d={player.current?.key === keyOf(song)
+                        ? "M1.5 1.5h7v7h-7z"
+                        : "M2 .5v9L9.5 5z"}
                     />
                   </svg>
                 </button>
@@ -418,22 +402,6 @@
   {/if}
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}
-{#if playing}
-  <div class="player">
-    <span>
-      {playing.title}<span class="quiet">{playing.isOwn ? "" : " Preview from Deezer"}</span>
-    </span>
-    {#key playing.url}<audio
-        src={playing.url}
-        controls
-        {@attach start}
-        controlslist="nodownload"
-        aria-label={playing.title}
-        onended={() => (playing = undefined)}
-        onerror={fail}
-      ></audio>{/key}
-  </div>
-{/if}
 
 <style>
   .top {
@@ -549,23 +517,6 @@
     width: 0.8rem;
     height: 0.8rem;
     fill: currentColor;
-  }
-  .player {
-    position: sticky;
-    bottom: 0.75rem;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
-    margin-top: 1rem;
-    padding: 0.6rem 1rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--raised);
-  }
-  .player audio {
-    flex: 1 1 18rem;
-    height: 2.25rem;
   }
   .find:hover {
     background: none;
