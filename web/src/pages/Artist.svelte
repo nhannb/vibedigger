@@ -203,7 +203,11 @@
       {#each group.cards as card (card.id)}
         <li>
           <a href="#/album/{card.id}">
-            <Cover url={card.cover_url} title={card.title} share={part(card, card.owned)} />
+            <Cover
+              url={card.cover_url ?? `/api/albums/${card.id}/cover`}
+              title={card.title}
+              share={part(card, card.owned)}
+            />
             <span class="title">{card.title}</span>
           </a>
           <p class={["meta", isComplete(card) && "complete", !isCovered(card) && "gap"]}>

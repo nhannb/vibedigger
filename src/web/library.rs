@@ -140,8 +140,8 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
             "SELECT (SELECT count(*) FROM artist
                      WHERE id IN (SELECT artist_id FROM album JOIN track ON album_id = album.id
                                   JOIN file ON file.track_id = track.id)),
-                    (SELECT count(DISTINCT album_id) FROM track
-                     JOIN file ON file.track_id = track.id),
+                    (SELECT count(DISTINCT coalesce(album.family_id, album.id)) FROM track
+                     JOIN album ON album.id = track.album_id JOIN file ON file.track_id = track.id),
                     (SELECT count(DISTINCT track_id) FROM file),
                     (SELECT count(*) FROM file WHERE missing_since IS NULL),
                     (SELECT count(*) FROM file WHERE missing_since IS NOT NULL),
@@ -205,7 +205,7 @@ pub async fn artists(
             &format!("SELECT count(*) FROM artist {filter}"),
             &format!(
                 "SELECT id, name, followed, image_url,
-                        (SELECT count(DISTINCT album.id) FROM album
+                        (SELECT count(DISTINCT coalesce(album.family_id, album.id)) FROM album
                          JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
                          WHERE artist_id = artist.id),
                         (SELECT count(DISTINCT track.id) FROM album
@@ -313,7 +313,15 @@ pub async fn albums(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<ListedAlbum>>, Failure> {
     let rows = app.db.read(move |c| {
-        let filter = format!("WHERE title_key LIKE ?1 ESCAPE '\\' AND {ALBUM_HAS_FILES}");
+        let filter = format!("WHERE title_key LIKE ?1 ESCAPE '\\' AND {ALBUM_HAS_FILES}
+            AND (family_id IS NULL OR album.id = (
+                SELECT sibling.id FROM album sibling
+                WHERE sibling.family_id = album.family_id
+                  AND EXISTS (SELECT 1 FROM track t JOIN file f ON f.track_id = t.id WHERE t.album_id = sibling.id)
+                ORDER BY (SELECT count(*) FROM track t WHERE t.album_id = sibling.id
+                          AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)) DESC,
+                         sibling.is_target DESC, sibling.id LIMIT 1
+            ))");
         let found = page(
             c,
             &format!("SELECT count(*) FROM album {filter}"),

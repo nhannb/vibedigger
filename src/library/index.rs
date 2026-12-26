@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use super::tags::{AudioInfo, SongTags, release_year};
 use crate::contracts::LibraryPath;
 use crate::rules::discography::{ReleaseKind, name_key};
-use crate::rules::songs::song_key;
+use crate::rules::songs::{song_key, without_guests};
 
 /// A file as found on disk, with what reading it gave.
 pub struct ReadFile {
@@ -95,7 +95,18 @@ fn find_or_add_track(
     let Some(title) = &tags.title else {
         return Ok(None);
     };
-    let Some(artist) = tags.album_artist.as_ref().or(tags.artist.as_ref()) else {
+    // As in import, keep guest credits on the song, not the whole album.
+    let lead;
+    let artist = if let Some(album_artist) = &tags.album_artist {
+        album_artist
+    } else if let Some(credit) = &tags.artist {
+        lead = without_guests(credit);
+        if tags.album.is_some() && !lead.trim().is_empty() {
+            &lead
+        } else {
+            credit
+        }
+    } else {
         return Ok(None);
     };
     let artist_id = find_or_add_artist(tx, artist, tags.album_artist_mbid.as_deref())?;

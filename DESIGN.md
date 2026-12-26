@@ -68,6 +68,7 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 - Show artists as round portraits and releases as square covers.
 - If an artist has no picture, show their initials on a grooved disc.
+- Use another edition’s artwork or the album folder’s cover.jpg when catalogue art is absent.
 - If a release has no cover, show its title on a plain sleeve.
 - Add music shows full-color album cards with the library grid and metadata style.
 - Keep titles and links outside the image.
@@ -82,6 +83,7 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 - Both pages open as a grid and can change to a table. Each page remembers its view.
 - A grid has five items per row on a wide screen and two on a phone.
+- Albums shows the edition with the most distinct local tracks per family. Other editions remain available on the album page.
 - An album card has two links: one to the album and one to its artist.
 - Search, page numbers, and the address of the page work the same in both views.
 

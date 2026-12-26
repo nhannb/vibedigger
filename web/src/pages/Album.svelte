@@ -169,7 +169,11 @@
 {#if album}
   <div class="top">
     <div class="cover">
-      <Cover url={album.cover_url} title={album.title} share={total > 0 ? owned / total : 0} />
+      <Cover
+        url={album.cover_url ?? `/api/albums/${id}/cover`}
+        title={album.title}
+        share={total > 0 ? owned / total : 0}
+      />
     </div>
     <div class="about">
       <p class="kicker">

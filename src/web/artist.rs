@@ -272,7 +272,11 @@ fn cards(
             title: shown.title.clone(),
             kind: shown.kind,
             release_date: date,
-            cover_url: shown.cover_url.clone().or(edition.cover_url.clone()),
+            cover_url: shown
+                .cover_url
+                .clone()
+                .or_else(|| edition.cover_url.clone())
+                .or_else(|| rows.iter().find_map(|row| row.release.cover_url.clone())),
             also: shown.also.clone(),
             source: source.map(|p| p.name()),
             editions: rows.len(),
