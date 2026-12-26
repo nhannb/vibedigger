@@ -344,7 +344,7 @@ Search **Tracks** with a title, or combine it with filters such as
 `Marry Me artist:Train album:"Save Me San Francisco" year:2009`. Use `year:2000-2009`
 for an inclusive range, or `year:>2009` and `year:<2009` for strict comparisons.
 
-Choose **+ Playlist** on a local track or the player, or **Add album to playlist** on an album.
+Choose the **Add to playlist** icon on a local track or the player, or **Add album to playlist** on an album.
 Open **Playlists** to play, shuffle, rename, duplicate or delete a list. Drag a handle or use the
 arrows to reorder tracks. Removing a track from a playlist leaves the music file in place.
 Save an exported M3U8 in the root of your music folder so relative paths resolve.

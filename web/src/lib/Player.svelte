@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "./Icon.svelte";
   import { picker } from "./playlists.svelte.ts";
   import { player } from "./player.svelte.ts";
   /** Right after the click, or the browser would not allow it. */
@@ -36,17 +37,33 @@
         onended={() => (player.current = player.current?.next?.())}
         onerror={fail}
       ></audio>{/key}
-    {#if player.current.next}<button onclick={() => (player.current = player.current?.next?.())}>
-        Next
+    {#if player.current.next}<button
+        class="icon-action"
+        title="Next track"
+        aria-label="Next track"
+        onclick={() => (player.current = player.current?.next?.())}
+      >
+        <Icon name="next" />
       </button>{/if}
     {#if player.current.track}<button
+        class="icon-action"
+        title="Add to playlist"
+        aria-label="Add to playlist"
         onclick={() => {
           if (player.current?.track) picker.item = { track: player.current.track };
         }}
       >
-        + Playlist
+        <Icon name="addList" />
       </button>{/if}
-    <button type="button" onclick={() => (player.current = undefined)}>Stop</button>
+    <button
+      type="button"
+      class="icon-action"
+      title="Stop"
+      aria-label="Stop"
+      onclick={() => (player.current = undefined)}
+    >
+      <Icon name="stop" />
+    </button>
   </div>
 {/if}
 

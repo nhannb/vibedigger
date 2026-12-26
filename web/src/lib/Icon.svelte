@@ -1,6 +1,20 @@
 <!-- The line drawings of the navigation and the main buttons. -->
 <script lang="ts" module>
   const paths = {
+    addList: "M3 5h16M3 10h11M3 15h7M17 13v8m-4-4h8",
+    play: "M6 4l13 8-13 8Z",
+    shuffle:
+      "M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-4m4-5c1-2 3-3 5-3h2m-3-3 3 3-3 3",
+    edit: "M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5ZM14 6l4 4",
+    copy: "M8 8h12v13H8ZM4 16H3V3h12v1",
+    trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+    replace: "M4 9a8 8 0 0 1 14-2l2 2m0-5v5h-5M20 15a8 8 0 0 1-14 2l-2-2m0 5v-5h5",
+    close: "M6 6l12 12M6 18 18 6",
+    up: "M6 15l6-6 6 6",
+    down: "M6 9l6 6 6-6",
+    magnify: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6",
+    next: "M5 5l11 7-11 7ZM19 5v14",
+    stop: "M5 5h14v14H5Z",
     artists:
       "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.500-5.500s6.700 1.900 7.500 5.500",
     playlists: "M3 5h17M3 10h10M3 15h7M19 18V10l3-1M19 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
