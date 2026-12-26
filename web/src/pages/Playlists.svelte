@@ -3,7 +3,7 @@
   import { call, send } from "../lib/api.ts";
   import { player, type Playing } from "../lib/player.svelte.ts";
   import { route } from "../lib/route.svelte.ts";
-  import { count, length } from "../lib/format.ts";
+  import { ago, count, length } from "../lib/format.ts";
   import Cover from "../lib/Cover.svelte";
   let { version }: { version: number } = $props();
   let lists = $state.raw<Summary[]>([]);
@@ -49,6 +49,20 @@
       active = false;
     };
   });
+  $effect(() => {
+    if (!lists.some((list) => list.sync && list.server)) return;
+    const timer = setTimeout(
+      () => picker.revision++,
+      lists.some((list) => list.sync && list.pending) ? 5000 : 30000,
+    );
+    return () => clearTimeout(timer);
+  });
+  function status(list: Summary) {
+    if (!list.server) return "Media server disconnected";
+    if (list.pending) return "Sync pending";
+    if (list.sync_error) return list.sync_error;
+    return list.synced_at ? "Synced " + ago(list.synced_at) : "Waiting for sync";
+  }
   async function act(run: () => Promise<void>) {
     if (busy) return;
     busy = true;
@@ -153,6 +167,7 @@
           {@render artwork(list)}<span class="title">{list.name}</span>
         </a>
         <p class="sub">{count(list.songs, "track")} {duration(list.ms)}</p>
+        {#if list.sync}<p class="sub">{list.server ?? "Media server"} · {status(list)}</p>{/if}
       </li>
     {/each}
   </ul>
@@ -167,6 +182,29 @@
       <div>
         <h1>{current.name}</h1>
         <p>{count(current.songs, "track")} {duration(current.ms)}</p>
+        <label>
+          <input
+            type="checkbox"
+            checked={current.sync}
+            disabled={busy || (!current.server && !current.sync)}
+            onchange={(event) => change({ sync: event.currentTarget.checked })}
+          />
+          Sync to {current.server ?? "media server"}
+        </label>
+        <p class="quiet">
+          Changes flow from vibedigger only. Turning sync off or deleting this list keeps the server
+          copy.
+        </p>
+        {#if current.sync || !current.server}<p role="status">
+            {status(current)}
+            {#if current.sync_error && current.server && current.sync}<button
+                disabled={busy}
+                onclick={() => change({ sync: true })}
+              >
+                Retry now
+              </button>{/if}
+          </p>{/if}
+
         <div class="actions">
           <button class="primary" disabled={!shown.some((s) => s.file)} onclick={() => play()}>
             Play
@@ -269,7 +307,7 @@
     margin: 0 auto 0 0;
     overflow-wrap: anywhere;
   }
-  input {
+  input[type="search"] {
     width: 100%;
     margin: 1rem 0;
   }

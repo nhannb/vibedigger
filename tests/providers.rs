@@ -1118,3 +1118,73 @@ async fn discogs_finds_a_catalog_number_and_reads_the_pressing() {
     let sent = &server.received_requests().await.unwrap()[0];
     assert_eq!(sent.headers["authorization"], "Discogs token=secret");
 }
+
+#[tokio::test]
+async fn playlist_publish_matches_paths_and_only_edits_its_own_copy() {
+    use vibedigger::contracts::{Playlist, Published};
+    let server = MockServer::start().await;
+    let plex = Plex::new(
+        client(),
+        &server.uri(),
+        "token",
+        PathMapping {
+            ours: "/local".into(),
+            theirs: "/music".into(),
+        },
+    );
+    answer(
+        &server,
+        "/",
+        json!({"MediaContainer":{"machineIdentifier":"box"}}),
+    )
+    .await;
+    answer(&server,"/library/sections",json!({"MediaContainer":{"Directory":[{"key":"1","type":"artist","Location":[{"path":"/music"}]}]}})).await;
+    for (start, file, key) in [("0", "b", 2), ("1", "a", 1)] {
+        Mock::given(path("/library/sections/1/all")).and(query_param("type","10")).and(query_param("X-Plex-Container-Start",start)).respond_with(ok(json!({"MediaContainer":{"size":1,"totalSize":2,"Metadata":[{"ratingKey":key.to_string(),"Media":[{"Part":[{"file":format!("/music/{file}")}]}]}]}}))).mount(&server).await;
+    }
+    let data = json!({"MediaContainer":{"Metadata":[{"guid":"unique","ratingKey":"7","playlistType":"audio","title":"Old","smart":false}]}});
+    Mock::given(method("POST"))
+        .and(path("/playlists"))
+        .and(header("x-plex-token", "token"))
+        .and(query_param(
+            "uri",
+            "server://box/com.plexapp.plugins.library/library/metadata/1,2",
+        ))
+        .and(query_param("title", "Local"))
+        .respond_with(ok(data.clone()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    answer(&server, "/playlists/7", data).await;
+    answer(&server,"/playlists/7/items",json!({"MediaContainer":{"size":3,"Metadata":[{"ratingKey":"2","playlistItemID":22},{"ratingKey":"1","playlistItemID":11},{"ratingKey":"4","playlistItemID":44}]}})).await;
+    for (verb, url) in [
+        ("PUT", "/playlists/7"),
+        ("PUT", "/playlists/7/items/11/move"),
+        ("DELETE", "/playlists/7/items/44"),
+    ] {
+        Mock::given(method(verb))
+            .and(path(url))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let mut list = Playlist {
+        name: "Local".into(),
+        remote: None,
+        paths: vec![
+            LibraryPath::new("a").unwrap(),
+            LibraryPath::new("b").unwrap(),
+        ],
+    };
+    let Published::Created(remote) = plex.publish(&list).await.unwrap() else {
+        panic!("no remote id")
+    };
+    list.remote = Some(remote);
+    assert!(matches!(plex.publish(&list).await, Ok(Published::Synced)));
+    list.remote = Some("7:box:different".into());
+    assert!(plex.publish(&list).await.is_err());
+    list.paths.push(LibraryPath::new("unindexed").unwrap());
+    list.remote = None;
+    assert!(plex.publish(&list).await.is_err());
+}

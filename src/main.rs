@@ -151,6 +151,9 @@ fn serve() -> anyhow::Result<ExitCode> {
         // Before anything else looks at the files.
         let recovery = (db.clone(), folders.clone());
         tokio::task::spawn_blocking(move || moves::recover(&recovery.0, &recovery.1)).await??;
+        if let Some(server) = providers.media_server.clone() {
+            tokio::spawn(vibedigger::jobs::playlists::run(db.clone(), server));
+        }
         let notices = NoticeJob::new(db.clone(), providers.media_server.clone());
         tokio::spawn(Arc::clone(&notices).run());
         let patience = Patience::default();

@@ -91,6 +91,8 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 Use one live search box. Bare words match the title. Support artist:, album: and year: filters, quoted phrases, year ranges and inequalities. Link each result to its album.
 
+Show the running version beside the breadcrumbs on the Artists homepage.
+
 ## Playlists
 
 Show a grid of playlists with artwork from the first four distinct albums, track counts and duration.
@@ -98,6 +100,9 @@ Open a playlist to filter, play, shuffle, rename, duplicate, export or delete it
 handle or arrow buttons. Add local tracks from Tracks, an album or the player. A track appears once
 per playlist. M3U8 paths are relative to the music folder. Skip unavailable songs during playback
 and export, and keep them visible in the list.
+
+Each playlist has its own one-way sync switch, off by default. Show the configured server name,
+pending changes, last success or error, and a retry button. Disabling sync preserves the remote copy.
 
 ## Discover
 

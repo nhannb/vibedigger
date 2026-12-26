@@ -1,5 +1,16 @@
 import { get, type Page } from "./api.ts";
-export type Summary = { id: number; name: string; songs: number; ms: number; covers: string[] };
+export type Summary = {
+  server: string | null;
+  sync: boolean;
+  pending: boolean;
+  synced_at: number | null;
+  sync_error: string | null;
+  id: number;
+  name: string;
+  songs: number;
+  ms: number;
+  covers: string[];
+};
 export type Song = {
   id: number;
   title: string;

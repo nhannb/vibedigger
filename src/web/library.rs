@@ -66,6 +66,7 @@ pub(super) fn page<T>(
 
 #[derive(Serialize)]
 pub struct Overview {
+    version: &'static str,
     artists: i64,
     albums: i64,
     tracks: i64,
@@ -154,6 +155,7 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
             [],
             |row| {
                 Ok(Overview {
+                    version: crate::APP_VERSION,
                     artists: row.get(0)?,
                     albums: row.get(1)?,
                     tracks: row.get(2)?,

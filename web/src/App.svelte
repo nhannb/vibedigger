@@ -201,6 +201,7 @@
           {/each}
         </ol>
       </nav>
+      {#if route.page === "artists" && library}<small class="quiet">v{library.version}</small>{/if}
       <p class="problems">
         {#if library}
           {#if library.quarantined > 0}

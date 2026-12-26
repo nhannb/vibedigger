@@ -19,16 +19,27 @@ pub struct Summary {
     songs: i64,
     ms: i64,
     covers: Vec<String>,
+    server: Option<&'static str>,
+    sync: bool,
+    pending: bool,
+    synced_at: Option<i64>,
+    sync_error: Option<String>,
 }
 
 pub async fn list(
     State(app): State<App>,
     Query(query): Query<PageQuery>,
 ) -> Result<Json<Page<Summary>>, Failure> {
+    let server = app
+        .discography
+        .providers()
+        .media_server
+        .as_ref()
+        .map(|s| s.name());
     const COVERS: &str = "SELECT a.id,a.cover_url FROM playlist_song s
         JOIN track t ON t.id=s.track_id JOIN album a ON a.id=t.album_id
         WHERE playlist_id=?1 GROUP BY a.id ORDER BY min(position) LIMIT 4";
-    const LIST: &str = "SELECT p.id,p.name,count(s.track_id),coalesce(sum(t.duration_ms),0)
+    const LIST: &str = "SELECT p.id,p.name,count(s.track_id),coalesce(sum(t.duration_ms),0),p.sync,p.sync_after=0,p.synced_at,p.sync_error
         FROM playlist p LEFT JOIN playlist_song s ON p.id=s.playlist_id
         LEFT JOIN track t ON t.id=s.track_id GROUP BY p.id ORDER BY p.name COLLATE NOCASE,p.id";
     let found = app
@@ -57,6 +68,11 @@ pub async fn list(
                         songs: r.get(2)?,
                         ms: r.get(3)?,
                         covers,
+                        server,
+                        sync: r.get(4)?,
+                        pending: r.get(5)?,
+                        synced_at: r.get(6)?,
+                        sync_error: r.get(7)?,
                     })
                 },
             )
@@ -147,6 +163,7 @@ pub async fn create(
 #[serde(rename_all = "lowercase")]
 pub enum Change {
     Rename(String),
+    Sync(bool),
     Track(i64),
     Album(i64),
     Remove(i64),
@@ -184,6 +201,12 @@ fn apply(tx: &rusqlite::Transaction<'_>, id: i64, change: Change) -> rusqlite::R
         return Ok(false);
     }
     match change {
+        Change::Sync(enabled) => {
+            tx.execute(
+                "UPDATE playlist SET sync=?2 WHERE id=?1",
+                params![id, enabled],
+            )?;
+        }
         Change::Rename(name) => {
             tx.execute(
                 "UPDATE playlist SET name=?2 WHERE id=?1",

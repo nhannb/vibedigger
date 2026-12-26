@@ -349,6 +349,16 @@ Open **Playlists** to play, shuffle, rename, duplicate or delete a list. Drag a 
 arrows to reorder tracks. Removing a track from a playlist leaves the music file in place.
 Save an exported M3U8 in the root of your music folder so relative paths resolve.
 
+### Sync a playlist to Plex
+
+Open the playlist and turn on **Sync to Plex**. This uses the configured server account and
+music path. Each list starts with sync off. A new server playlist is created when every local file
+has been indexed. Existing playlists with the same name are left alone. Changes to the title,
+tracks and order are sent after edits and library scans. Changes made in Plex can be overwritten.
+If a path is missing, check the music folder mapping. The app retries after two minutes.
+Turning off sync or deleting the local list leaves its server copy intact. Turning it back on
+resumes updates to that copy. Duplicating a local list does not enable sync for the duplicate.
+
 ## Library care
 
 Each task lists its proposed changes and applies only the changes that you keep selected. A file that

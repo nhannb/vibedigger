@@ -240,6 +240,7 @@ export interface ProblemFile {
 }
 
 export interface Library extends Record<Problem, number> {
+  version: string;
   artists: number;
   albums: number;
   tracks: number;

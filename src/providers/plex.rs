@@ -1,5 +1,6 @@
 //! Plex: telling it which folders to look at again.
 
+mod playlists;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -123,6 +124,13 @@ impl Provider for Plex {
 }
 
 impl MediaServer for Plex {
+    fn publish<'a>(
+        &'a self,
+        list: &'a crate::contracts::Playlist,
+    ) -> Answer<'a, Result<crate::contracts::Published, ProviderError>> {
+        Box::pin(self.publish_list(list))
+    }
+
     fn check(&self) -> Answer<'_, Result<(), ProviderError>> {
         Box::pin(async move { self.sections().await.map(drop) })
     }
