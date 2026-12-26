@@ -77,9 +77,16 @@
           </option><option value="permissive">Permissive · allow unverified files</option>
         </select>
       </label>
+      {#if library && !library.can_identify}
+        <p role="status">
+          Fingerprint identification is off. {preferences.verification === "permissive"
+            ? "New downloads can enter your library unverified."
+            : "New downloads will wait in Quarantine."}
+        </p>
+      {/if}
       <p class="quiet">
-        Without fingerprint identification, Balanced and Strict put every otherwise acceptable
-        download in quarantine. Local folder imports keep their existing checks.
+        These limits apply to automatic downloads. When duration is unknown, only the maximum file
+        size applies. Folder imports keep their existing checks.
       </p>
       <label>
         Maximum MB per track <input
@@ -264,7 +271,7 @@
       <p>
         <label>
           <input type="checkbox" bind:checked={preferences.whole_albums} />
-          Download every file of a torrent, not only the songs you want
+          Include extra files from the torrent up to the maximum file size
         </label>
       </p>
       <p class="quiet">

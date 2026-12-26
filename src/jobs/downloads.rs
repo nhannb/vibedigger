@@ -228,6 +228,20 @@ impl Row {
     }
 }
 
+fn track_seconds(
+    c: &Connection,
+    track: i64,
+    existing: Option<i64>,
+) -> rusqlite::Result<Option<u32>> {
+    let seconds = c.query_row(
+        "SELECT coalesce(track.duration_ms, file.duration_ms) FROM track
+                 LEFT JOIN file ON file.id = ?2 WHERE track.id = ?1",
+        params![track, existing],
+        |row| row.get::<_, Option<i64>>(0),
+    )?;
+    Ok(seconds.and_then(|ms| u32::try_from((ms + 500) / 1000).ok()))
+}
+
 /// What to look for. `existing` is the file that is to be replaced.
 pub fn wish(
     c: &Connection,
@@ -239,18 +253,13 @@ pub fn wish(
     let Some(sheet) = Sheet::of_track(c, track)? else {
         return Ok(None);
     };
-    let seconds = c.query_row(
-        "SELECT coalesce(track.duration_ms, file.duration_ms) FROM track
-                 LEFT JOIN file ON file.id = ?2 WHERE track.id = ?1",
-        params![track, existing],
-        |row| row.get::<_, Option<i64>>(0),
-    )?;
+    let seconds = track_seconds(c, track, existing)?;
     let existing = best_file(c, track, &preferences)?.map(|(_, quality)| quality);
     Ok(Some(Wish {
         title: sheet.title,
         artist: sheet.artist,
         album: sheet.album,
-        seconds: seconds.and_then(|ms| u32::try_from((ms + 500) / 1000).ok()),
+        seconds,
         existing: existing.filter(|_| row_wants_better(c, id).unwrap_or(true)),
     }))
 }
@@ -1222,6 +1231,22 @@ impl DownloadJob {
             return Err(Stop::Give("Nothing was picked".into()));
         };
         let offer = &candidate.offer;
+        // Saved candidates can predate a settings change or a restart.
+        if !row.is_picked && row.transfer.is_none() {
+            let (Some(track), existing) = (row.track, row.existing) else {
+                return Err(Stop::Give("The song is no longer listed".into()));
+            };
+            let (preferences, seconds) = self
+                .db
+                .read(move |c| Ok((Preferences::load(c)?, track_seconds(c, track, existing)?)))
+                .await?;
+            if preferences.too_large(offer.size, &offer.quality.format, seconds.or(offer.seconds)) {
+                return Err(Stop::Next {
+                    reason: "Exceeds the track size limit".into(),
+                    same_user: false,
+                });
+            }
+        }
         let held = self.held_path(row, &offer.path)?;
         // A crash can come between putting it there and saving so.
         if !self.has_size(&held, offer.size) {

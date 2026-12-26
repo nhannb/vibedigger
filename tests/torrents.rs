@@ -790,3 +790,27 @@ async fn a_pick_needs_a_list_and_leaves_the_users_torrent_alone() {
     assert_eq!(refused.to_string(), "Swarm has this torrent already");
     assert_eq!(world.ask::<i64>("SELECT count(*) FROM download").await, 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_album_excludes_oversized_extras() {
+    let world = World::new().await;
+    world
+        .choose(|p| {
+            p.whole_albums = true;
+            p.max_mb = 2;
+        })
+        .await;
+    let good = world.flac();
+    let large = world.root.path().join("made/large");
+    fs::File::create(&large)
+        .unwrap()
+        .set_len(2_000_001)
+        .unwrap();
+    world
+        .swarm
+        .list(FIRST, 5, &[(&good, SEXY_BOY), (&large, ALL_I_NEED)]);
+    world.job.want(12).await.unwrap();
+    world.until_over().await;
+    assert!(world.torrent(SEXY_BOY).exists());
+    assert!(!world.torrent(ALL_I_NEED).exists());
+}

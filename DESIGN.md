@@ -111,7 +111,7 @@ and export, and keep them visible in the list.
 ## Settings
 
 - Settings has one tab for each topic: **Quality**, **Library**, **Torrents**, and **Connections**.
-- Quality defaults to Balanced verification and limits of 100 MB per track, 15 MB per lossless minute and 3 MB per lossy minute. Show verification reasons in Downloads and allow listening in Quarantine.
+- Quality defaults to Balanced verification and limits of 100 MB per track, 15 MB per lossless minute and 3 MB per lossy minute. Show a warning when fingerprint identification is off. Show verification reasons in Downloads and allow listening in Quarantine.
 - Show a saved key or password only as set, never its value.
 - Put fields that few people change behind **More**.
 

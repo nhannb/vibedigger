@@ -225,15 +225,21 @@ remix) with the song that you wanted.
 | Result | What happens |
 | --- | --- |
 | It is the song | The file is imported as verified. |
-| Unsure, for example AcoustID does not know the sound or does not respond | The file is imported as unverified. An upgrade is rejected instead, so your current file stays. |
+| Unsure, for example AcoustID does not know the sound or does not respond | The verification setting determines what happens. An uncertain automatic upgrade never replaces your file. |
 | It is another song or version | The file is rejected. |
 
-Without AcoustID keys, files are imported as unverified, and upgrades cannot replace a file.
+Choose a policy in **Settings → Quality**. **Balanced** puts uncertain downloads in Quarantine
+and tries alternatives where available. Without AcoustID keys it stops after the first uncertain
+file. **Strict** also blocks manual acceptance of quarantined downloads. **Permissive** allows
+unverified new files. Folder imports retain their existing checks. Downloads shows the saved reason.
+
+The default track limit is 100 MB. When duration is available, the lower limit applies between
+that maximum and 15 MB per minute for lossless or 3 MB per minute for lossy audio. A manual
+**Get anyway** selection can override the limit. Extra torrent files use the absolute limit.
 
 ### Rejected files
 
-A rejected file goes to the **Quarantine**, where you can review it and import it anyway. vibedigger
-then tries the next file or torrent.
+Open **Downloads → Quarantine** and choose **Listen** to review a file before deciding whether to keep it.
 
 ## Download with torrents
 

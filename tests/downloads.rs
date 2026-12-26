@@ -561,4 +561,41 @@ async fn balanced_holds_an_unidentified_song_for_review() {
             .await
             .starts_with("Needs review:")
     );
+
+    world
+        .db
+        .write(|tx| {
+            let mut settings = Preferences::load(tx)?;
+            settings.verification = vibedigger::preferences::Verification::Strict;
+            settings.save(tx)
+        })
+        .await
+        .unwrap();
+    let id = world.ask::<i64>("SELECT id FROM quarantine").await;
+    assert!(world.job.import_anyway(id).await.is_err());
+    assert!(world.music().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permissive_keeps_an_unidentified_song_marked_unverified() {
+    let world = World::new().await;
+    world
+        .db
+        .write(|tx| {
+            let mut settings = Preferences::load(tx)?;
+            settings.verification = vibedigger::preferences::Verification::Permissive;
+            settings.save(tx)
+        })
+        .await
+        .unwrap();
+    world.ears.0.lock().unwrap().clear();
+    world.peers.share("ann", SEXY_BOY, &world.flac());
+    let id = world.job.search(31).await.unwrap();
+    world.until("SELECT state='choosing' FROM download").await;
+    world.job.pick(id, 0).await.unwrap();
+    world.until_over().await;
+    assert_eq!(
+        world.ask::<String>("SELECT verify_state FROM file").await,
+        "unverified"
+    );
 }
