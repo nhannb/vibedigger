@@ -83,6 +83,10 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 - An album card has two links: one to the album and one to its artist.
 - Search, page numbers, and the address of the page work the same in both views.
 
+## Tracks
+
+Search local titles with optional artist, album and year fields. Link each result to its album.
+
 ## Discover
 
 - Start with three suggested artists and the reason for each. The others open on request.

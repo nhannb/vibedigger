@@ -8,6 +8,7 @@
   import { savedTheme, themes, useTheme } from "./lib/theme.ts";
   import { trail, type Crumb } from "./lib/trail.svelte.ts";
   import Album from "./pages/Album.svelte";
+  import Tracks from "./pages/Tracks.svelte";
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
   import Artists from "./pages/Artists.svelte";
@@ -63,12 +64,13 @@
   }
 
   const groups = [
-    { title: "Library", pages: ["artists", "albums", "discover"] },
+    { title: "Library", pages: ["artists", "albums", "tracks", "discover"] },
     { title: "Manage", pages: ["search", "import", "downloads", "tidy", "settings"] },
   ] as const;
   const names = {
     artists: "Artists",
     albums: "Albums",
+    tracks: "Tracks",
     discover: "Discover",
     search: "Add music",
     import: "Import",
@@ -216,6 +218,8 @@
         <Artists {version} />
       {:else if route.page === "albums"}
         <Albums {version} />
+      {:else if route.page === "tracks"}
+        <Tracks {version} />
       {:else if route.page === "artist"}
         {#key route.argument}
           <Artist id={Number(route.argument)} {version} />
