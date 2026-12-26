@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { get, startScan, type Library, type Problem } from "./lib/api.ts";
   import { count, number } from "./lib/format.ts";
   import Icon from "./lib/Icon.svelte";
@@ -40,7 +40,8 @@
     timer = setTimeout(refresh, library?.scan.running ? 1_000 : 30_000);
   }
   $effect(() => {
-    void refresh();
+    // Untracked: refresh reads `library`, which it also writes.
+    untrack(() => void refresh());
     return () => clearTimeout(timer);
   });
 
