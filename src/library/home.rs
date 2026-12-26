@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 
-use crate::rules::songs::{Same, Track, same_song};
+use crate::rules::songs::{Same, Track, same_recording};
 
 /// An album that has the song.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,8 +95,8 @@ pub fn elsewhere(c: &Connection, album: i64) -> rusqlite::Result<HashMap<i64, El
             { owned.iter() }.find(|(other, _)| song.song.is_some() && other.song == song.song);
         let place = same.map(|(_, place)| place.clone()).or_else(|| {
             let mut others = owned.iter();
-            let unclear =
-                others.find(|(other, _)| same_song(&song.track(), &other.track()) == Same::Unclear);
+            let unclear = others
+                .find(|(other, _)| same_recording(&song.track(), &other.track()) == Same::Unclear);
             unclear.map(|(_, place)| Elsewhere {
                 unsure: true,
                 ..place.clone()

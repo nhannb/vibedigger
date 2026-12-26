@@ -13,26 +13,36 @@ use tokio::sync::Semaphore;
 const CONNECTIONS: usize = 4;
 
 /// Applied in order. Never edit one that has been released: add another.
-const MIGRATIONS: &[M<'_>] = &[
-    M::up(include_str!("migrations/001_library.sql")),
-    M::up(include_str!("migrations/002_scan.sql")),
-    M::up(include_str!("migrations/003_discography.sql")).foreign_key_check(),
-    M::up(include_str!("migrations/004_about.sql")),
-    M::up(include_str!("migrations/005_downloads.sql")),
-    M::up(include_str!("migrations/006_import.sql")),
-    M::up(include_str!("migrations/007_tidy.sql")),
-    M::up(include_str!("migrations/008_discovery.sql")),
-    M::up(include_str!("migrations/009_biographies.sql")),
-    M::up(include_str!("migrations/010_search_and_import.sql")),
-    M::up(include_str!("migrations/011_lyrics.sql")).foreign_key_check(),
-    M::up(include_str!("migrations/012_torrents.sql")),
-    M::up(include_str!("migrations/013_latest.sql")),
-    M::up(include_str!("migrations/014_import_score.sql")),
-    M::up(include_str!("migrations/015_deleted.sql")),
-    M::up(include_str!("migrations/016_guest_credits.sql")),
-    M::up(include_str!("migrations/017_playlists.sql")),
-    M::up(include_str!("migrations/018_playlist_sync.sql")),
-];
+fn migrations() -> Migrations<'static> {
+    Migrations::new(vec![
+        M::up(include_str!("migrations/001_library.sql")),
+        M::up(include_str!("migrations/002_scan.sql")),
+        M::up(include_str!("migrations/003_discography.sql")).foreign_key_check(),
+        M::up(include_str!("migrations/004_about.sql")),
+        M::up(include_str!("migrations/005_downloads.sql")),
+        M::up(include_str!("migrations/006_import.sql")),
+        M::up(include_str!("migrations/007_tidy.sql")),
+        M::up(include_str!("migrations/008_discovery.sql")),
+        M::up(include_str!("migrations/009_biographies.sql")),
+        M::up(include_str!("migrations/010_search_and_import.sql")),
+        M::up(include_str!("migrations/011_lyrics.sql")).foreign_key_check(),
+        M::up(include_str!("migrations/012_torrents.sql")),
+        M::up(include_str!("migrations/013_latest.sql")),
+        M::up(include_str!("migrations/014_import_score.sql")),
+        M::up(include_str!("migrations/015_deleted.sql")),
+        M::up(include_str!("migrations/016_guest_credits.sql")),
+        M::up(include_str!("migrations/017_playlists.sql")),
+        M::up(include_str!("migrations/018_playlist_sync.sql")),
+        // 019: Rebuild recording links once, even for unchanged files.
+        M::up_with_hook("", |tx: &Transaction| {
+            let mut artists = tx.prepare("SELECT id FROM artist ORDER BY id")?;
+            for artist in artists.query_map([], |r| r.get(0))? {
+                crate::library::catalogue::link_songs(tx, artist?)?;
+            }
+            Ok(())
+        }),
+    ])
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -62,7 +72,7 @@ impl Db {
         // A migration that copies a table drops the old one, and that must not
         // delete the rows that point to it.
         connections[0].pragma_update(None, "foreign_keys", false)?;
-        Migrations::from_slice(MIGRATIONS).to_latest(&mut connections[0])?;
+        migrations().to_latest(&mut connections[0])?;
         connections[0].pragma_update(None, "foreign_keys", true)?;
         while connections.len() < CONNECTIONS {
             connections.push(connect(file)?);
@@ -192,15 +202,39 @@ mod tests {
     const ADD: &str = "INSERT INTO artist (name, name_key) VALUES ('Air', 'air')";
 
     #[test]
+    fn upgrade_separates_solo_and_duet_without_queueing_a_possible_copy() {
+        use crate::library::home;
+        let mut c = Connection::open_in_memory().unwrap();
+        migrations().to_version(&mut c, 18).unwrap();
+        c.execute_batch("INSERT INTO artist(id,name,name_key) VALUES(1,'Air','air');
+          INSERT INTO album(id,artist_id,title,title_key,kind) VALUES (1,1,'A','a','album'),(2,1,'B','b','album');
+          INSERT INTO track(id,album_id,title,artist_credit,duration_ms,song_id,isrc)
+          VALUES(1,1,'Snow','Air',144040,1,'one'),(2,2,'Snow (feat. Guest)','Air',144000,1,'two');
+          INSERT INTO file(track_id,path,size,mtime_ns,added_at,duration_ms) VALUES(1,'snow.flac',10,0,0,144040);").unwrap();
+        migrations().to_latest(&mut c).unwrap();
+        assert!(home::elsewhere(&c, 2).unwrap()[&2].unsure);
+        assert!(home::songs_to_complete(&c, 2).unwrap().is_empty());
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM track WHERE song_id IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
+
+    #[test]
     fn migrations_are_valid() {
-        Migrations::from_slice(MIGRATIONS).validate().unwrap();
+        migrations().validate().unwrap();
     }
 
     #[test]
     fn an_older_library_keeps_its_albums_and_songs() {
         let mut c = Connection::open_in_memory().unwrap();
         c.pragma_update(None, "foreign_keys", false).unwrap();
-        let migrations = Migrations::from_slice(MIGRATIONS);
+        let migrations = migrations();
         migrations.to_version(&mut c, 2).unwrap();
         c.execute_batch(
             "INSERT INTO artist (id, name, name_key) VALUES (1, 'Air', 'air');
