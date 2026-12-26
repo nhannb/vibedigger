@@ -225,15 +225,21 @@ remix) with the song that you wanted.
 | Result | What happens |
 | --- | --- |
 | It is the song | The file is imported as verified. |
-| Unsure, for example AcoustID does not know the sound or does not respond | The file is imported as unverified. An upgrade is rejected instead, so your current file stays. |
+| Unsure, for example AcoustID does not know the sound or does not respond | The verification setting determines what happens. An uncertain automatic upgrade never replaces your file. |
 | It is another song or version | The file is rejected. |
 
-Without AcoustID keys, files are imported as unverified, and upgrades cannot replace a file.
+Choose a policy in **Settings → Quality**. **Balanced** puts uncertain downloads in Quarantine
+and tries alternatives where available. Without AcoustID keys it stops after the first uncertain
+file. **Strict** also blocks manual acceptance of quarantined downloads. **Permissive** allows
+unverified new files. Folder imports retain their existing checks. Downloads shows the saved reason.
+
+The default track limit is 100 MB. When duration is available, the lower limit applies between
+that maximum and 15 MB per minute for lossless or 3 MB per minute for lossy audio. A manual
+**Get anyway** selection can override the limit. Extra torrent files use the absolute limit.
 
 ### Rejected files
 
-A rejected file goes to the **Quarantine**, where you can review it and import it anyway. vibedigger
-then tries the next file or torrent.
+Open **Downloads → Quarantine** and choose **Listen** to review a file before deciding whether to keep it.
 
 ## Download with torrents
 
@@ -332,7 +338,28 @@ Lyrics are accepted only if the title, artist, and length match. If LRCLIB does 
 stays on the list. If LRCLIB has no lyrics, vibedigger asks again after 30 days, at most four times.
 Existing lyrics are never overwritten, and they move with their song.
 
-## Tidy up your library
+## Tracks and playlists
+
+Search **Tracks** with a title, or combine it with filters such as
+`Marry Me artist:Train album:"Save Me San Francisco" year:2009`. Use `year:2000-2009`
+for an inclusive range, or `year:>2009` and `year:<2009` for strict comparisons.
+
+Choose **+ Playlist** on a local track or the player, or **Add album to playlist** on an album.
+Open **Playlists** to play, shuffle, rename, duplicate or delete a list. Drag a handle or use the
+arrows to reorder tracks. Removing a track from a playlist leaves the music file in place.
+Save an exported M3U8 in the root of your music folder so relative paths resolve.
+
+### Sync a playlist to Plex
+
+Open the playlist and turn on **Sync to Plex**. This uses the configured server account and
+music path. Each list starts with sync off. A new server playlist is created when every local file
+has been indexed. Existing playlists with the same name are left alone. Changes to the title,
+tracks and order are sent after edits and library scans. Changes made in Plex can be overwritten.
+If a path is missing, check the music folder mapping. The app retries after two minutes.
+Turning off sync or deleting the local list leaves its server copy intact. Turning it back on
+resumes updates to that copy. Duplicating a local list does not enable sync for the duplicate.
+
+## Library care
 
 Each task lists its proposed changes and applies only the changes that you keep selected. A file that
 changed after the list was made is skipped.
@@ -347,14 +374,14 @@ changed after the list was made is skipped.
 
 ### Undo a run
 
-**History** on the **Tidy up** page lists up to ten recent runs that moved files, from all tasks, newest first.
+**History** on the **Library care** page lists up to ten recent runs that moved files, from all tasks, newest first.
 **Undo** takes back only the newest run. Earlier runs become available in order. If a file cannot go back, its run stays in the list, so that you can try again. A run stays in the
 list for 30 days.
 
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
 
-To find damaged files, use **Manage → Damaged files → Check all files**. vibedigger decodes each file and
+To find damaged files, use **Manage → Library care → Damaged files → Check all files**. vibedigger decodes each file and
 lists the files that are damaged or incomplete, with the reason. It changes nothing. A file stays on the
 list until it changes on disk.
 

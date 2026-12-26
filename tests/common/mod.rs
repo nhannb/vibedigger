@@ -140,6 +140,9 @@ impl Provider for Shelf {
 }
 
 impl Discography for Shelf {
+    fn has_portraits(&self) -> bool {
+        self.id == "pictures"
+    }
     fn uses_mbids(&self) -> bool {
         self.uses_mbids
     }

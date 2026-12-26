@@ -40,7 +40,7 @@
   });
 </script>
 
-<h1>Damaged files</h1>
+<h2>Damaged files</h2>
 <p class="quiet">
   Plays every file of the library through, silently, and lists those that are damaged or cut off. It
   changes no file, and continues in the background when you leave this page.

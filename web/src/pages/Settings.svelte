@@ -67,6 +67,52 @@
 {:else if preferences}
   <form onsubmit={save}>
     {#if tab === "Quality"}
+      <h2>Download checks</h2>
+      <label>
+        Verification <select bind:value={preferences.verification}>
+          <option value="balanced">Balanced · hold uncertain files for review</option><option
+            value="strict"
+          >
+            Strict · verified only
+          </option><option value="permissive">Permissive · allow unverified files</option>
+        </select>
+      </label>
+      {#if library && !library.can_identify}
+        <p role="status">
+          Fingerprint identification is off. {preferences.verification === "permissive"
+            ? "New downloads can enter your library unverified."
+            : "New downloads will wait in Quarantine."}
+        </p>
+      {/if}
+      <p class="quiet">
+        These limits apply to automatic downloads. When duration is unknown, only the maximum file
+        size applies. Folder imports keep their existing checks.
+      </p>
+      <label>
+        Maximum MB per track <input
+          type="number"
+          required
+          min="1"
+          bind:value={preferences.max_mb}
+        />
+      </label>
+      <label>
+        Lossless MB per minute <input
+          type="number"
+          required
+          min="1"
+          bind:value={preferences.lossless_mb_min}
+        />
+      </label>
+      <label>
+        Lossy MB per minute <input
+          type="number"
+          required
+          min="1"
+          bind:value={preferences.lossy_mb_min}
+        />
+      </label>
+      <h2>Quality order</h2>
       <p class="quiet">
         The best comes first. Formats that are not on the list are not downloaded. Files that are at
         least “good enough” are never replaced.
@@ -144,7 +190,7 @@
       </p>
       <p class="quiet">
         You can use {"{artist}"}, {"{album}"}, {"{year}"}, {"{disc}"}, {"{track}"} and {"{title}"}.
-        New downloads get this name. For files that you have, open “Tidy up”.
+        New downloads get this name. For files that you have, open “Library care”.
       </p>
 
       <h2>Extra tags</h2>
@@ -173,7 +219,7 @@
       </p>
       <p class="quiet">
         They are saved beside the song. Lyrics that are there already are never replaced. For songs
-        that you have, open “Tidy up”.
+        that you have, open “Library care”.
       </p>
 
       <h2>Imports</h2>
@@ -196,8 +242,8 @@
 
       <h2>Without asking</h2>
       <p class="quiet">
-        These run on their own after each scan. While they are off, “Tidy up” shows what they would
-        do.
+        These run on their own after each scan. While they are off, “Library care” shows what they
+        would do.
       </p>
       {#each Object.entries(tasks) as [task, text] (task)}
         <p>
@@ -225,7 +271,7 @@
       <p>
         <label>
           <input type="checkbox" bind:checked={preferences.whole_albums} />
-          Download every file of a torrent, not only the songs you want
+          Include extra files from the torrent up to the maximum file size
         </label>
       </p>
       <p class="quiet">

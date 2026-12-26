@@ -103,3 +103,37 @@ async fn a_later_track_postpones_only_its_own_folder_across_restart() {
     assert!(restarted.send().await.unwrap());
     assert_eq!(*player.heard.lock().unwrap(), ["B", "A"]);
 }
+
+#[tokio::test]
+async fn playlist_sync_is_opt_in_and_retries_after_edits_and_scans() {
+    use vibedigger::jobs::playlists::send;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("test.db")).unwrap();
+    let server = Player::default();
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO playlist(name) VALUES('Local');
+ INSERT INTO job_run(job,started_at) VALUES('scan',1);",
+        )
+    })
+    .await
+    .unwrap();
+    assert!(!send(&db, &server).await.unwrap());
+    db.write(|tx| tx.execute("UPDATE playlist SET sync=1", []))
+        .await
+        .unwrap();
+    assert!(send(&db, &server).await.unwrap());
+    assert!(!send(&db, &server).await.unwrap());
+    db.write(|tx| tx.execute("UPDATE playlist SET name='Edited'", []))
+        .await
+        .unwrap();
+    assert!(send(&db, &server).await.unwrap());
+    db.write(|tx| tx.execute("UPDATE job_run SET finished_at=2", []))
+        .await
+        .unwrap();
+    assert!(send(&db, &server).await.unwrap());
+    db.write(|tx| tx.execute("UPDATE playlist SET sync=0", []))
+        .await
+        .unwrap();
+    assert!(!send(&db, &server).await.unwrap());
+}

@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
   import { get, type Page } from "./api.ts";
   import { number } from "./format.ts";
+  import { parseTracks } from "./trackQuery";
   import Icon from "./Icon.svelte";
   import { address, follow, route } from "./route.svelte.ts";
 
@@ -37,8 +38,9 @@
 
   $effect(() => {
     void version;
-    const query = new URLSearchParams({ page: String(route.at) });
-    if (route.search) query.set("search", route.search);
+    const query = source === "tracks" ? parseTracks(route.search) : new URLSearchParams();
+    query.set("page", String(route.at));
+    if (source !== "tracks" && route.search) query.set("search", route.search);
     let current = true;
     get<Page<T>>(`${source}${source.includes("?") ? "&" : "?"}${query}`)
       .then((answer) => current && ((page = answer), (error = "")))
@@ -80,6 +82,14 @@
         oninput={search}
       />
     {/if}
+    {#if source === "tracks"}<details>
+        <summary>Search filters</summary>
+        <p>
+          Try <code>Hey Soul Sister artist:Train album:"Save Me San Francisco" year:2009</code>. Use
+          <code>year:2010-2020</code>
+          or <code>year:&gt;2020</code> for a range.
+        </p>
+      </details>{/if}
     {#if card}
       <div class="tabs" role="group" aria-label="View">
         <button

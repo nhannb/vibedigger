@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { picker } from "../lib/playlists.svelte.ts";
   import { player } from "../lib/player.svelte.ts";
   import { call, get, send, type AlbumDetail, type Song } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
@@ -61,7 +62,13 @@
     const other = song.elsewhere?.unsure === false ? song.elsewhere.file_id : null;
     const file = song.missing ? null : (song.file_id ?? other);
     const url = file === null ? `/api/tracks/${song.track_id}/clip` : `/api/files/${file}/audio`;
-    player.current = { key, title: song.title, url, isOwn: file !== null };
+    player.current = {
+      key,
+      track: file !== null && song.file_id ? song.track_id : undefined,
+      title: song.title,
+      url,
+      isOwn: file !== null,
+    };
   }
 
   $effect(() => {
@@ -180,6 +187,9 @@
         {kind(album)}{album.release_date ? ` / ${year(album.release_date)}` : ""}
       </p>
       <h1>{album.title}</h1>
+      {#if here.size}<button onclick={() => (picker.item = { album: id })}>
+          Add album to playlist
+        </button>{/if}
       <p class="facts">
         <a href="#/artist/{album.artist_id}">{album.artist}</a>
         {#if total > 0}· {coverage}{/if}
@@ -350,6 +360,11 @@
               {/if}
             </td>
             <td class="actions">
+              {#if song.file_id && !song.missing}<button
+                  onclick={() => (picker.item = { track: song.track_id })}
+                >
+                  + Playlist
+                </button>{/if}
               {#if song.path !== null}
                 {#if canDownload && !song.missing}
                   <button

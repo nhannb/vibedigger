@@ -115,6 +115,9 @@ pub struct FoundAlbum {
 /// Every list is complete. When only a part could be read, the answer is an
 /// `AccessError`.
 pub trait Discography: Provider {
+    fn has_portraits(&self) -> bool {
+        false
+    }
     /// Whether its artist ids are MusicBrainz ids, which an [`ArtistRegistry`]
     /// can look up.
     fn uses_mbids(&self) -> bool {
@@ -383,11 +386,31 @@ pub struct SimilarArtist {
     pub score: f64,
 }
 
+/// A local snapshot. Only the issuing server understands the saved identity.
+pub struct Playlist {
+    pub name: String,
+    pub remote: Option<String>,
+    pub paths: Vec<LibraryPath>,
+}
+
+pub enum Published {
+    /// Save the new identity before any more changes.
+    Created(String),
+    Synced,
+}
+
 /// The program that plays the music.
 ///
 /// It is told about changes and is never asked before one: an import must
 /// succeed while it is switched off.
 pub trait MediaServer: Provider {
+    fn publish<'a>(&'a self, _list: &'a Playlist) -> Answer<'a, Result<Published, ProviderError>> {
+        Box::pin(async {
+            Err(ProviderError::BadResponse(
+                "Playlist publishing unavailable".into(),
+            ))
+        })
+    }
     fn check(&self) -> Answer<'_, Result<(), ProviderError>>;
     /// Files inside these library folders were added, replaced or removed.
     fn folders_changed<'a>(

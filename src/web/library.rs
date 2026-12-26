@@ -66,6 +66,7 @@ pub(super) fn page<T>(
 
 #[derive(Serialize)]
 pub struct Overview {
+    version: &'static str,
     artists: i64,
     albums: i64,
     tracks: i64,
@@ -154,6 +155,7 @@ pub async fn overview(State(app): State<App>) -> Result<Json<Overview>, Failure>
             [],
             |row| {
                 Ok(Overview {
+                    version: crate::APP_VERSION,
                     artists: row.get(0)?,
                     albums: row.get(1)?,
                     tracks: row.get(2)?,
@@ -254,6 +256,7 @@ pub struct TrackQuery {
 
 #[derive(Serialize)]
 pub struct TrackHit {
+    id: i64,
     title: String,
     artist: String,
     album: String,
@@ -271,15 +274,19 @@ pub async fn tracks(
         WHERE instr(lower(t.title), lower(?1)) > 0
           AND (instr(lower(t.artist_credit), lower(?2)) > 0 OR instr(lower(r.name), lower(?2)) > 0)
           AND instr(lower(a.title), lower(?3)) > 0
-          AND (?4 = '' OR substr(a.release_date, 1, 4) = ?4)
+          AND (?4 = '' OR (substr(a.release_date,1,4) GLOB '[0-9][0-9][0-9][0-9]' AND
+          CASE WHEN ?4 GLOB '>[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)>substr(?4,2)
+          WHEN ?4 GLOB '<[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)<substr(?4,2)
+          WHEN ?4 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4) BETWEEN substr(?4,1,4) AND substr(?4,6)
+          ELSE substr(a.release_date,1,4)=?4 END))
           AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)";
     let found = app.db.read(move |c| {
         page(c, &format!("SELECT count(*) {FROM}"),
-            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), '')
+            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id
                 {FROM} ORDER BY t.title COLLATE NOCASE, t.id"),
             params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim()],
             i64::from(query.page) * PAGE_SIZE,
-            |row| Ok(TrackHit {title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
+            |row| Ok(TrackHit {id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
     }).await?;
     Ok(Json(found))
 }

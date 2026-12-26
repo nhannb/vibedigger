@@ -88,6 +88,8 @@ pub struct Download {
     is_import: bool,
     /// From a torrent, whose title is the first part of `file`.
     is_torrent: bool,
+    verify_state: Option<String>,
+    verify_reason: Option<String>,
     error: Option<String>,
     updated_at: i64,
 }
@@ -96,7 +98,7 @@ const DOWNLOAD: &str = "SELECT download.id, track_id, album_id, download.title, 
         state, size, done_bytes, queue_place,
         candidates ->> ('$[' || place || '].user'),
         coalesce(import_path, candidates ->> ('$[' || place || '].path')), error, updated_at,
-        import_path IS NOT NULL, uses_torrents
+        import_path IS NOT NULL, uses_torrents,download.verify_state, download.verify_reason
     FROM download LEFT JOIN track ON track.id = track_id";
 
 fn download_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Download> {
@@ -117,6 +119,8 @@ fn download_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Download> {
         updated_at: row.get(13)?,
         is_import: row.get(14)?,
         is_torrent: row.get(15)?,
+        verify_state: row.get(16)?,
+        verify_reason: row.get(17)?,
     })
 }
 

@@ -843,7 +843,7 @@ impl TorrentJob {
         }
 
         let is_chosen = |file: &TorrentFile| {
-            preferences.whole_albums
+            (preferences.whole_albums && !preferences.too_large(file.size, "", None))
                 || songs
                     .iter()
                     .any(|song| song.path.as_ref() == Some(&file.path))
@@ -891,15 +891,29 @@ impl TorrentJob {
         let (download, track, torrent) = (song.download, song.track, row.id);
         let read = self.db.read(move |c| {
             let wish = track.map(|track| super::downloads::wish(c, download, track, None));
-            Ok((wish.transpose()?.flatten(), Preferences::load(c)?.targets))
+            Ok((wish.transpose()?.flatten(), Preferences::load(c)?))
         });
-        let (wish, targets): (Option<Wish>, _) = read.await?;
+        let (wish, preferences): (Option<Wish>, _) = read.await?;
         let audio: Vec<TorrentFile> = { files.iter() }
             .filter(|file| tags::is_audio(&file.path) && LibraryPath::new(&file.path).is_ok())
             .cloned()
             .collect();
-        let found =
-            wish.and_then(|wish| find_song(&wish, &row.title, &row.indexer, &audio, &targets));
+        let found = wish.and_then(|wish| {
+            find_song(
+                &wish,
+                &row.title,
+                &row.indexer,
+                &audio,
+                &preferences.targets,
+            )
+            .filter(|(_, item)| {
+                !preferences.too_large(
+                    item.offer.size,
+                    &item.offer.quality.format,
+                    wish.seconds.or(item.offer.seconds),
+                )
+            })
+        });
         let Some((place, judged)) = found else {
             let refuse = self
                 .db
@@ -1002,7 +1016,9 @@ impl TorrentJob {
         let is_stalled = !is_new && now - row.changed_at > self.patience.stalled;
         let is_loading = preferences.whole_albums
             && !is_stalled
-            && files.iter().any(|file| file.done < file.size);
+            && files
+                .iter()
+                .any(|file| file.done < file.size && !preferences.too_large(file.size, "", None));
         let finished_at = (!is_waiting && !is_loading).then_some(row.finished_at.unwrap_or(now));
         let progress: Vec<(String, u64)> = { files.iter() }
             .filter(|file| is_new && file.done > 0)

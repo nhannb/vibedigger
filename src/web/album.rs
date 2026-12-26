@@ -207,6 +207,37 @@ pub async fn audio(
         path.optional()
     });
     let path = path.await?.ok_or(Failure::NotFound)?;
+    serve_audio(app, id, path, false, request).await
+}
+
+pub async fn review_audio(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let path: String = app
+        .db
+        .read(move |c| {
+            c.query_row("SELECT path FROM quarantine WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+        })
+        .await?
+        .ok_or(Failure::NotFound)?;
+    if !path.starts_with("quarantine/") {
+        return Err(Failure::NotFound);
+    }
+    serve_audio(app, id, path, true, request).await
+}
+
+async fn serve_audio(
+    app: App,
+    id: i64,
+    path: String,
+    review: bool,
+    request: Request,
+) -> Result<Response, Failure> {
     let path = LibraryPath::new(path).map_err(|_| Failure::NotFound)?;
     let kind = match path.as_str().rsplit_once('.').map(|(_, ending)| ending) {
         Some(ending) => match ending.to_ascii_lowercase().as_str() {
@@ -221,7 +252,11 @@ pub async fn audio(
         },
         None => "application/octet-stream",
     };
-    let file = app.downloads.folders().full(&Spot::Music(path));
+    let file = app.downloads.folders().full(&if review {
+        Spot::Work(path)
+    } else {
+        Spot::Music(path)
+    });
     let mut answer = match ServeFile::new(file).try_call(request).await {
         Ok(answer) => answer.map(Body::new),
         Err(error) => {

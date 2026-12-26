@@ -27,7 +27,7 @@ use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, free_pla
 use crate::library::scan::unix_now;
 use crate::library::sheet::{Cover, Extras, Sheet, write_extras, write_own_tags, write_tags};
 use crate::library::{catalogue, home, lyrics, measure, tags};
-use crate::preferences::Preferences;
+use crate::preferences::{Preferences, Verification};
 use crate::providers::Providers;
 use crate::rules::quality::{Quality, is_lossless};
 use crate::rules::retry::{self, Attempt};
@@ -228,6 +228,20 @@ impl Row {
     }
 }
 
+fn track_seconds(
+    c: &Connection,
+    track: i64,
+    existing: Option<i64>,
+) -> rusqlite::Result<Option<u32>> {
+    let seconds = c.query_row(
+        "SELECT coalesce(track.duration_ms, file.duration_ms) FROM track
+                 LEFT JOIN file ON file.id = ?2 WHERE track.id = ?1",
+        params![track, existing],
+        |row| row.get::<_, Option<i64>>(0),
+    )?;
+    Ok(seconds.and_then(|ms| u32::try_from((ms + 500) / 1000).ok()))
+}
+
 /// What to look for. `existing` is the file that is to be replaced.
 pub fn wish(
     c: &Connection,
@@ -239,18 +253,13 @@ pub fn wish(
     let Some(sheet) = Sheet::of_track(c, track)? else {
         return Ok(None);
     };
-    let seconds = c.query_row(
-        "SELECT coalesce(track.duration_ms, file.duration_ms) FROM track
-                 LEFT JOIN file ON file.id = ?2 WHERE track.id = ?1",
-        params![track, existing],
-        |row| row.get::<_, Option<i64>>(0),
-    )?;
+    let seconds = track_seconds(c, track, existing)?;
     let existing = best_file(c, track, &preferences)?.map(|(_, quality)| quality);
     Ok(Some(Wish {
         title: sheet.title,
         artist: sheet.artist,
         album: sheet.album,
-        seconds: seconds.and_then(|ms| u32::try_from((ms + 500) / 1000).ok()),
+        seconds,
         existing: existing.filter(|_| row_wants_better(c, id).unwrap_or(true)),
     }))
 }
@@ -681,7 +690,7 @@ impl DownloadJob {
                         let track: Option<i64> = row.get(0)?;
                         let (path, reason): (String, String) = (row.get(1)?, row.get(2)?);
                         let replaces: Option<i64> = row.get(4)?;
-                        Ok((track, path, reason, row.get(3)?, replaces))
+                        Ok((track, path, reason, row.get::<_, bool>(3)?, replaces))
                     },
                 )
                 .optional()?;
@@ -693,6 +702,11 @@ impl DownloadJob {
                 return Ok(Err(Refused::Because(text.into())));
             };
             let preferences = Preferences::load(tx)?;
+            if !is_import && preferences.verification == Verification::Strict {
+                return Ok(Err(Refused::Because(
+                    "Strict verification requires a confirmed recording".into(),
+                )));
+            }
             if is_import && replaces.is_none() && has_file(tx, track)? {
                 return Ok(Err(Refused::Because(HAVE_IT.into())));
             }
@@ -1114,6 +1128,17 @@ impl DownloadJob {
                 }
             }
             ranked = rank(&wish, offers.clone(), &preferences.targets);
+            for item in &mut ranked {
+                let offer = &item.offer;
+                if preferences.too_large(
+                    offer.size,
+                    &offer.quality.format,
+                    wish.seconds.or(offer.seconds),
+                ) {
+                    item.refusal = Some("Exceeds the track size limit".into());
+                }
+            }
+            ranked.sort_by_key(|item| item.refusal.is_some());
             if ranked.first().is_some_and(|best| best.refusal.is_none()) {
                 break;
             }
@@ -1206,6 +1231,22 @@ impl DownloadJob {
             return Err(Stop::Give("Nothing was picked".into()));
         };
         let offer = &candidate.offer;
+        // Saved candidates can predate a settings change or a restart.
+        if !row.is_picked && row.transfer.is_none() {
+            let (Some(track), existing) = (row.track, row.existing) else {
+                return Err(Stop::Give("The song is no longer listed".into()));
+            };
+            let (preferences, seconds) = self
+                .db
+                .read(move |c| Ok((Preferences::load(c)?, track_seconds(c, track, existing)?)))
+                .await?;
+            if preferences.too_large(offer.size, &offer.quality.format, seconds.or(offer.seconds)) {
+                return Err(Stop::Next {
+                    reason: "Exceeds the track size limit".into(),
+                    same_user: false,
+                });
+            }
+        }
         let held = self.held_path(row, &offer.path)?;
         // A crash can come between putting it there and saving so.
         if !self.has_size(&held, offer.size) {
@@ -1538,6 +1579,11 @@ impl DownloadJob {
                         "It is no better than the file you have: {}",
                         quality.label()
                     )
+                } else if !is_sure
+                    && row.original.is_none()
+                    && preferences.verification != Verification::Permissive
+                {
+                    format!("Needs review: {reason}")
                 } else if is_upgrade && !is_sure {
                     format!("Not sure enough to replace a file: {reason}")
                 } else {
@@ -1563,6 +1609,9 @@ impl DownloadJob {
         });
         let name = name.unwrap_or_else(|| "file".into());
         blocking(move || moves::quarantine(&db, &folders, id, &held, &name, &text)).await?;
+        if bad.starts_with("Needs review:") && self.providers.sounds.is_none() {
+            return Err(Stop::Give(bad));
+        }
         Err(Stop::Next {
             reason: bad,
             same_user: false,

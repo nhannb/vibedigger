@@ -99,7 +99,9 @@ async fn suggestions_name_who_led_to_them_and_leave_out_known_artists() {
     registry.uses_mbids = true;
     let mut providers = no_providers();
     providers.similar = likeness.clone();
-    providers.discographies = vec![Arc::new(registry)];
+    let mut pictures = Shelf::new("pictures").artist("1", "Röyksopp", &[]);
+    pictures.artists[0].0.image_url = Some("portrait".into());
+    providers.discographies = vec![Arc::new(registry), Arc::new(pictures)];
 
     let job = DiscoveryJob::new(db.clone(), providers.clone());
     job.refresh().await.unwrap();
@@ -110,6 +112,10 @@ async fn suggestions_name_who_led_to_them_and_leave_out_known_artists() {
     );
     let names: Vec<&str> = found.artists.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names, ["Röyksopp", "Massive Attack"]);
+    assert_eq!(
+        found.pictures.get("m-Röyksopp").map(String::as_str),
+        Some("portrait")
+    );
     let because: Vec<&str> = { found.artists[0].because.iter() }
         .map(|(name, _)| name.as_str())
         .collect();

@@ -51,7 +51,7 @@
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
   const because = (one: Suggestion) =>
     one.because.length > 0 ? `Because of ${list.format(one.because.map(([name]) => name))}` : "";
-  const portrait = (one: Suggestion) => (one.mbid ? found?.portraits[one.mbid] : undefined);
+  const portrait = (one: Suggestion) => found?.portraits[one.mbid ?? "name:" + one.name];
 
   const songs = (release: Discovery["releases"][number]) => {
     if (release.songs === null) return `${count(release.tracks, "song")} here`;

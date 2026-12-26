@@ -22,6 +22,7 @@ mod health;
 mod imports;
 mod lyrics;
 mod notices;
+pub mod playlists;
 mod tidy;
 mod torrents;
 
