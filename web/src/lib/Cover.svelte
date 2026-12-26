@@ -17,15 +17,23 @@
 <span class={["cover", share === undefined && "plain"]} style:--share={share ?? 0}>
   {#if src && url !== failed}
     <img
-      class={share === undefined ? undefined : "grey"}
+      class={share === undefined || share === 1 ? undefined : "grey"}
       {src}
       alt=""
+      decoding="async"
       loading="lazy"
       referrerpolicy="no-referrer"
       onerror={() => (failed = url ?? undefined)}
     />
-    {#if share}
-      <img class="owned" {src} alt="" loading="lazy" referrerpolicy="no-referrer" />
+    {#if share && share < 1}
+      <img
+        class="owned"
+        {src}
+        alt=""
+        decoding="async"
+        loading="lazy"
+        referrerpolicy="no-referrer"
+      />
     {/if}
   {:else}
     <span class="blank" aria-hidden="true">{title}</span>

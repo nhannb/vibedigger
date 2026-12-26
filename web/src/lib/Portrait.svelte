@@ -26,6 +26,7 @@
     <img
       src={thumbnail(url)}
       alt=""
+      decoding="async"
       loading="lazy"
       referrerpolicy="no-referrer"
       onerror={() => (failed = url ?? undefined)}

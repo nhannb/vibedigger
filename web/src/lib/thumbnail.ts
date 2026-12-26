@@ -8,5 +8,5 @@ export function thumbnail(url: string): string {
     return `/api/cover?url=${encodeURIComponent(url)}`;
   }
   // Deezer makes any size that the address names.
-  return url.replace(/(\.dzcdn\.net\/images\/.+\/)500x500-/, "$1250x250-");
+  return url.replace(/(\.dzcdn\.net\/images\/.+\/)(?:[5-9]\d{2}|\d{4,})x\d+-/, "$1250x250-");
 }
