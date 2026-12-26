@@ -68,50 +68,58 @@
   <form onsubmit={save}>
     {#if tab === "Quality"}
       <h2>Download checks</h2>
-      <label>
-        Verification <select bind:value={preferences.verification}>
-          <option value="balanced">Balanced · hold uncertain files for review</option><option
-            value="strict"
-          >
-            Strict · verified only
-          </option><option value="permissive">Permissive · allow unverified files</option>
-        </select>
-      </label>
-      {#if library && !library.can_identify}
-        <p role="status">
-          Fingerprint identification is off. {preferences.verification === "permissive"
-            ? "New downloads can enter your library unverified."
-            : "New downloads will wait in Quarantine."}
+      <section class="checks" aria-label="Download checks">
+        <div class="verify">
+          <label>
+            Verification<select bind:value={preferences.verification}>
+              <option value="balanced">Balanced</option><option value="strict">
+                Strict
+              </option><option value="permissive">Permissive</option>
+            </select>
+          </label>
+          <p class="quiet">
+            {preferences.verification === "balanced"
+              ? "Try alternatives and hold uncertain files for review."
+              : preferences.verification === "strict"
+                ? "Only accept verified recordings."
+                : "Allow unverified new tracks into the library."}
+          </p>
+        </div>
+        {#if library && !library.can_identify}
+          <p role="status">
+            Fingerprint identification is off. {preferences.verification === "permissive"
+              ? "New downloads can enter your library unverified."
+              : "New downloads will wait in Quarantine."}
+          </p>
+        {/if}
+
+        <div class="limits">
+          <label>
+            Track limit<span>
+              <input type="number" min="1" required bind:value={preferences.max_mb} />MB
+            </span>
+          </label>
+          <label>
+            Lossless<span>
+              <input
+                type="number"
+                min="1"
+                required
+                bind:value={preferences.lossless_mb_min}
+              />MB/min
+            </span>
+          </label>
+          <label>
+            Lossy<span>
+              <input type="number" min="1" required bind:value={preferences.lossy_mb_min} />MB/min
+            </span>
+          </label>
+        </div>
+        <p class="quiet">
+          Automatic downloads use the lower limit. Only the track limit applies when duration is
+          unknown.
         </p>
-      {/if}
-      <p class="quiet">
-        These limits apply to automatic downloads. When duration is unknown, only the maximum file
-        size applies. Folder imports keep their existing checks.
-      </p>
-      <label>
-        Maximum MB per track <input
-          type="number"
-          required
-          min="1"
-          bind:value={preferences.max_mb}
-        />
-      </label>
-      <label>
-        Lossless MB per minute <input
-          type="number"
-          required
-          min="1"
-          bind:value={preferences.lossless_mb_min}
-        />
-      </label>
-      <label>
-        Lossy MB per minute <input
-          type="number"
-          required
-          min="1"
-          bind:value={preferences.lossy_mb_min}
-        />
-      </label>
+      </section>
       <h2>Quality order</h2>
       <p class="quiet">
         The best comes first. Formats that are not on the list are not downloaded. Files that are at
@@ -303,6 +311,65 @@
 {/if}
 
 <style>
+  .checks {
+    max-width: 40rem;
+  }
+  .checks label {
+    display: grid;
+    gap: 0.4rem;
+    font-weight: 600;
+    min-width: 0;
+  }
+  .verify,
+  .limits {
+    display: grid;
+    gap: 1rem;
+    align-items: end;
+  }
+  .verify {
+    grid-template-columns: 1fr 2fr;
+    padding: 0.5rem 0 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .verify p {
+    margin: 0;
+  }
+  .limits {
+    grid-template-columns: repeat(3, 1fr);
+    margin-top: 1rem;
+  }
+  .limits span {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--quiet);
+    font-size: 0.85rem;
+    font-weight: 400;
+  }
+  .limits input,
+  .verify select {
+    width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
+    font-size: 1rem;
+    color: var(--text);
+    font-weight: 400;
+  }
+  @media (max-width: 36rem) {
+    .limits,
+    .verify {
+      grid-template-columns: 1fr;
+      gap: 0.6rem;
+    }
+    .checks label {
+      grid-template-columns: 1fr 1.35fr;
+      align-items: center;
+    }
+    .limits input {
+      width: 5.5rem;
+    }
+  }
+
   h2 {
     margin: 2rem 0 0.5rem;
   }

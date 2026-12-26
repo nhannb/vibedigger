@@ -4,6 +4,7 @@
   import { player, type Playing } from "../lib/player.svelte.ts";
   import { route } from "../lib/route.svelte.ts";
   import { ago, count, length } from "../lib/format.ts";
+  import Icon from "../lib/Icon.svelte";
   import Cover from "../lib/Cover.svelte";
   let { version }: { version: number } = $props();
   let lists = $state.raw<Summary[]>([]);
@@ -137,7 +138,11 @@
   }
   function duration(ms: number) {
     const m = Math.round(ms / 60000);
-    return m ? Math.floor(m / 60) + "h " + (m % 60) + "m" : "";
+    return m >= 60
+      ? " · " + Math.floor(m / 60) + "h " + (m % 60) + "m"
+      : m
+        ? " · " + m + " min"
+        : "";
   }
 </script>
 
@@ -166,7 +171,7 @@
         <a href="#/playlists/{list.id}">
           {@render artwork(list)}<span class="title">{list.name}</span>
         </a>
-        <p class="sub">{count(list.songs, "track")} {duration(list.ms)}</p>
+        <p class="sub">{count(list.songs, "track")}{duration(list.ms)}</p>
         {#if list.sync}<p class="sub">{list.server ?? "Media server"} · {status(list)}</p>{/if}
       </li>
     {/each}
@@ -181,47 +186,82 @@
       {@render artwork(current)}
       <div>
         <h1>{current.name}</h1>
-        <p>{count(current.songs, "track")} {duration(current.ms)}</p>
-        <label>
-          <input
-            type="checkbox"
-            checked={current.sync}
-            disabled={busy || (!current.server && !current.sync)}
-            onchange={(event) => change({ sync: event.currentTarget.checked })}
-          />
-          Sync to {current.server ?? "media server"}
-        </label>
-        <p class="quiet">
-          Changes flow from vibedigger only. Turning sync off or deleting this list keeps the server
-          copy.
-        </p>
-        {#if current.sync || !current.server}<p role="status">
-            {status(current)}
-            {#if current.sync_error && current.server && current.sync}<button
+        <p class="quiet meta">{count(current.songs, "track")}{duration(current.ms)}</p>
+        <div class="actions toolbar">
+          <button class="primary" disabled={!shown.some((s) => s.file)} onclick={() => play()}>
+            <Icon name="play" />Play
+          </button>
+          <button
+            class="icon-action"
+            title="Shuffle"
+            aria-label="Shuffle"
+            disabled={!shown.some((s) => s.file)}
+            onclick={() => play(0, true)}
+          >
+            <Icon name="shuffle" />
+          </button>
+          <a href="#/tracks"><Icon name="search" /> Add tracks</a>
+          <div class="management">
+            <button
+              class="icon-action"
+              title="Rename playlist"
+              aria-label="Rename playlist"
+              onclick={() => rename(current)}
+            >
+              <Icon name="edit" />
+            </button>
+            <button
+              class="icon-action"
+              title="Duplicate playlist"
+              aria-label="Duplicate playlist"
+              onclick={() => create(current)}
+            >
+              <Icon name="copy" />
+            </button>
+            <button
+              class="icon-action"
+              title="Export M3U8 to your music folder"
+              aria-label="Export M3U8"
+              onclick={() => exportList(current)}
+            >
+              <Icon name="downloads" />
+            </button>
+            <button
+              class="icon-action"
+              title="Delete playlist"
+              aria-label="Delete playlist"
+              onclick={() => remove(current)}
+            >
+              <Icon name="trash" />
+            </button>
+          </div>
+        </div>
+        <div class="sync">
+          <label>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={current.sync}
+              disabled={busy || (!current.server && !current.sync)}
+              onchange={(event) => change({ sync: event.currentTarget.checked })}
+            />Sync to {current.server ?? "media server"}
+          </label>
+          {#if current.sync || !current.server}
+            <span class="quiet" role="status">{status(current)}</span>
+            {#if current.sync && current.server && current.sync_error}<button
                 disabled={busy}
                 onclick={() => change({ sync: true })}
               >
                 Retry now
               </button>{/if}
-          </p>{/if}
-
-        <div class="actions">
-          <button class="primary" disabled={!shown.some((s) => s.file)} onclick={() => play()}>
-            Play
-          </button>
-          <button disabled={!shown.some((s) => s.file)} onclick={() => play(0, true)}>
-            Shuffle
-          </button>
-          <a href="#/tracks">+ Add tracks</a>
-          <button onclick={() => rename(current)}>Rename</button>
-          <button onclick={() => create(current)}>Duplicate</button>
-          <button
-            onclick={() => exportList(current)}
-            title="Save in the music folder. Unavailable tracks are skipped."
-          >
-            Export M3U8
-          </button>
-          <button onclick={() => remove(current)}>Delete</button>
+          {/if}
+          <details>
+            <summary>How sync works</summary>
+            <p class="quiet">
+              Edits flow from vibedigger to the server. Turning sync off or deleting this playlist
+              leaves the server copy intact.
+            </p>
+          </details>
         </div>
       </div>
     </div>
@@ -231,7 +271,7 @@
       aria-label="Filter tracks"
       bind:value={filter}
     />
-    {#if !songs.length}<p>Add tracks using + Playlist on a track, album or the player.</p>
+    {#if !songs.length}<p>Choose Add to playlist on a track, an album or the player.</p>
     {:else}
       <ol>
         {#each shown as song, i (song.id)}
@@ -243,6 +283,7 @@
             }}
           >
             <button
+              class="handle"
               draggable="true"
               ondragstart={(e) => {
                 dragged = song.id;
@@ -265,20 +306,32 @@
             <span>{song.file ? length(song.ms) : "Unavailable"}</span>
             <div class="actions">
               <button
+                class="icon-action"
+                title="Move up"
                 disabled={i === 0 || busy}
                 aria-label={"Move " + song.title + " up"}
                 onclick={() => move(song.id, shown[i - 1].id)}
               >
-                ↑
+                <Icon name="up" />
               </button>
               <button
+                class="icon-action"
+                title="Move down"
                 disabled={i === shown.length - 1 || busy}
                 aria-label={"Move " + song.title + " down"}
                 onclick={() => move(song.id, shown[i + 1].id)}
               >
-                ↓
+                <Icon name="down" />
               </button>
-              <button disabled={busy} onclick={() => change({ remove: song.id })}>Remove</button>
+              <button
+                class="icon-action"
+                title="Remove from playlist"
+                aria-label="Remove {song.title} from playlist"
+                disabled={busy}
+                onclick={() => change({ remove: song.id })}
+              >
+                <Icon name="close" />
+              </button>
             </div>
           </li>
         {/each}
@@ -288,6 +341,115 @@
 {/if}
 
 <style>
+  .hero h1 {
+    font-size: clamp(2rem, 4vw, 3.4rem);
+    line-height: 1.08;
+  }
+  .meta {
+    margin: 0.5rem 0 1.2rem;
+  }
+  .toolbar a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.9rem;
+    min-height: 2.75rem;
+  }
+  .toolbar .primary {
+    border-radius: 2rem;
+    padding-inline: 1.15rem;
+  }
+  .management,
+  .sync,
+  .sync label {
+    display: flex;
+    align-items: center;
+  }
+  .management {
+    margin-left: 0.35rem;
+    border-left: 1px solid var(--line-strong);
+    padding-left: 0.65rem;
+  }
+  .sync {
+    gap: 0.35rem 1rem;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--line);
+    margin-top: 0.9rem;
+    padding-top: 0.7rem;
+    font-size: 0.88rem;
+  }
+  .sync label {
+    gap: 0.5rem;
+    cursor: pointer;
+    min-height: 2.25rem;
+  }
+  .sync input {
+    appearance: none;
+    position: relative;
+    width: 2.2rem;
+    height: 1.25rem;
+    border-radius: 1rem;
+    background: var(--line-strong);
+    margin: 0;
+    cursor: pointer;
+  }
+  .sync input:before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0.16rem;
+    transform: translateY(-50%);
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 50%;
+    background: var(--text);
+  }
+  .sync input:checked {
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+  }
+  .sync input:checked:before {
+    left: auto;
+    right: 0.16rem;
+    background: var(--on-accent);
+  }
+  .sync summary {
+    cursor: pointer;
+    color: var(--quiet);
+  }
+  .sync details[open] {
+    flex-basis: 100%;
+  }
+  .handle {
+    border: none;
+    color: var(--quiet);
+    padding: 0.2rem;
+    font-family: var(--mono);
+  }
+  ol .actions {
+    gap: 0;
+  }
+  @media (max-width: 56rem) {
+    .management {
+      margin: 0;
+      border: 0;
+      padding: 0;
+      flex-basis: 100%;
+    }
+  }
+  @media (max-width: 47.5rem) {
+    .sync label,
+    .sync summary {
+      min-height: 2.75rem;
+      line-height: 2.75rem;
+    }
+    .hero .art {
+      width: 7rem;
+    }
+  }
+
   .actions,
   .hero {
     display: flex;

@@ -188,7 +188,7 @@
       </p>
       <h1>{album.title}</h1>
       {#if here.size}<button onclick={() => (picker.item = { album: id })}>
-          Add album to playlist
+          <Icon name="addList" /> Add album to playlist
         </button>{/if}
       <p class="facts">
         <a href="#/artist/{album.artist_id}">{album.artist}</a>
@@ -361,14 +361,19 @@
             </td>
             <td class="actions">
               {#if song.file_id && !song.missing}<button
+                  class="icon-action"
+                  title="Add to playlist"
+                  aria-label="Add {song.title} to playlist"
                   onclick={() => (picker.item = { track: song.track_id })}
                 >
-                  + Playlist
+                  <Icon name="addList" />
                 </button>{/if}
               {#if song.path !== null}
                 {#if canDownload && !song.missing}
                   <button
                     type="button"
+                    class="icon-action"
+                    title="Replace file"
                     aria-label="Replace {song.title}"
                     disabled={replacing === song.path}
                     onclick={() => {
@@ -376,11 +381,17 @@
                       replacing = song.path ?? undefined;
                     }}
                   >
-                    Replace
+                    <Icon name="replace" />
                   </button>
                 {/if}
-                <button type="button" aria-label="Delete {song.title}" onclick={() => remove(song)}>
-                  Delete
+                <button
+                  type="button"
+                  class="icon-action"
+                  title="Move to recycle bin"
+                  aria-label="Delete {song.title}"
+                  onclick={() => remove(song)}
+                >
+                  <Icon name="trash" />
                 </button>
               {/if}
             </td>
@@ -502,11 +513,7 @@
     text-align: right;
     white-space: nowrap;
   }
-  .actions button {
-    min-height: 0;
-    padding: 0.2rem 0.6rem;
-    font-size: 0.8rem;
-  }
+
   .quality a {
     font-weight: 400;
     text-decoration: underline;

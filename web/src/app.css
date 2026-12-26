@@ -397,6 +397,26 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+button.icon-action {
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  color: var(--quiet);
+}
+button.icon-action:hover:not(:disabled),
+button.icon-action:focus-visible {
+  color: var(--accent-text);
+  background: var(--surface);
+}
+@media (max-width: 47.5rem) {
+  button.icon-action {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
 /* The one main action of a page */
 button.primary {
   color: var(--on-accent);

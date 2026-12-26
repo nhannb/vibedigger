@@ -51,6 +51,9 @@ impl SimilarArtists for Likeness {
         _limit: usize,
     ) -> Answer<'a, Outcome<Vec<SimilarArtist>>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
+        if artist.mbid.as_deref() == Some("m-failed") {
+            return Box::pin(async { Outcome::AccessError(ProviderError::RateLimited) });
+        }
         let rows = self.rows.get(artist.mbid.as_deref().unwrap());
         let rows = rows
             .into_iter()
@@ -159,4 +162,30 @@ async fn suggestions_name_who_led_to_them_and_leave_out_known_artists() {
     let after = db.read(DiscoveryJob::load).await.unwrap();
     assert_eq!(after.artists, found.artists);
     assert!(after.error.unwrap().contains("Diary"));
+}
+
+#[tokio::test]
+async fn partial_recommendations_still_get_portraits() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Db::open(&root.path().join("test.db")).unwrap();
+    db.write(|tx| tx.execute_batch(LIBRARY)).await.unwrap();
+    let mut similar = Likeness::default();
+    similar.rows.insert("m-air", vec![("Guest", 1.0)]);
+    let mut registry = Shelf::new("registry").artist("m-failed", "Portishead", &[]);
+    registry.uses_mbids = true;
+    let mut pictures = Shelf::new("pictures").artist("1", "Guest", &[]);
+    pictures.artists[0].0.image_url = Some("portrait".into());
+    let mut providers = no_providers();
+    providers.similar = Arc::new(similar);
+    providers.discographies = vec![Arc::new(registry), Arc::new(pictures)];
+    DiscoveryJob::new(db.clone(), providers)
+        .refresh()
+        .await
+        .unwrap();
+    let result = db.read(DiscoveryJob::load).await.unwrap();
+    assert!(result.error.is_some());
+    assert_eq!(
+        result.pictures.get("m-Guest").map(String::as_str),
+        Some("portrait")
+    );
 }

@@ -15,6 +15,8 @@ Index.
 
 ## Themes
 
+Show the running version in muted text above the theme selector in the sidebar on every page.
+
 The layout is the same in every theme. Only the colors change. The **Theme** menu has three themes,
 and each browser remembers its choice.
 
@@ -91,8 +93,6 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 Use one live search box. Bare words match the title. Support artist:, album: and year: filters, quoted phrases, year ranges and inequalities. Link each result to its album.
 
-Show the running version beside the breadcrumbs on the Artists homepage.
-
 ## Playlists
 
 Show a grid of playlists with artwork from the first four distinct albums, track counts and duration.
@@ -101,12 +101,16 @@ handle or arrow buttons. Add local tracks from Tracks, an album or the player. A
 per playlist. M3U8 paths are relative to the music folder. Skip unavailable songs during playback
 and export, and keep them visible in the list.
 
+Keep Play and Add tracks labeled. Use named icon buttons for shuffle, playlist management
+and track actions. Show a compact duration beside the track count. Put sync details behind
+How sync works. The picker has searchable artwork rows, inline creation and a confirmation.
+
 Each playlist has its own one-way sync switch, off by default. Show the configured server name,
 pending changes, last success or error, and a retry button. Disabling sync preserves the remote copy.
 
 ## Discover
 
-- Cache unambiguous artist portraits during each discovery refresh. Start with three suggested artists and the reason for each. The others open on request.
+- Cache unambiguous artist portraits even when only some recommendations are available. Start with three suggested artists and the reason for each. The others open on request.
 - Show large pictures only if at least one of the three has a stored picture. Otherwise use rows with a
   small disc.
 - Show one "Because you listen to" group at a time. Each arrow names the artist that it moves to.
@@ -114,6 +118,9 @@ pending changes, last success or error, and a retry button. Disabling sync prese
 - Keep new releases from followed artists together, with their dates and song counts.
 
 ## Settings
+
+Group the verification mode and its description above three aligned size limits. Keep each
+unit with its input and stack the fields on phones.
 
 - Settings has one tab for each topic: **Quality**, **Library**, **Torrents**, and **Connections**.
 - Quality defaults to Balanced verification and limits of 100 MB per track, 15 MB per lossless minute and 3 MB per lossy minute. Show a warning when fingerprint identification is off. Show verification reasons in Downloads and allow listening in Quarantine.
@@ -130,6 +137,6 @@ pending changes, last success or error, and a retry button. Disabling sync prese
 - Show errors on the page, never only behind a closed section.
 - Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
-- A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
+- A song that is here has **Replace** and **Delete**, as labeled icons beside Add to playlist. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.
 - One compact player stays fixed at the viewport bottom across pages until playback ends or the listener stops it. Playlist playback shows Next and continues across pages.

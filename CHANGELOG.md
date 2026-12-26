@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1]
+
+- Load suggested artist portraits even when some recommendations fail.
+- Show the running version in the sidebar on every page.
+- Align download limits with their units and clarify verification modes.
+- Simplify playlist controls, track actions and sync status. Search playlists by name and
+  create a playlist directly in the picker.
+
 ## [0.4.0]
 
 - Create and play playlists, export M3U8 and opt individual lists into one-way Plex sync.
