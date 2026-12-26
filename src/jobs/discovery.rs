@@ -156,7 +156,8 @@ impl DiscoveryJob {
                 }
             }
         }
-        if result.error.is_none() {
+        // A partial recommendation result still has artists to illustrate.
+        if !result.artists.is_empty() {
             let mut pictures = HashMap::new();
             for one in &result.artists {
                 let key = one
