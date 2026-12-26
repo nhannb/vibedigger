@@ -155,13 +155,12 @@ pub(super) fn merge_guests(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         // Never guess between namesakes or discard competing provider records.
         if count != 1
             || tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM album a JOIN album b USING (source, source_id)
-                 WHERE a.artist_id=?1 AND b.artist_id=?2)
-             OR EXISTS (SELECT 1 FROM artist_match a JOIN artist_match b USING (source)
+                "SELECT EXISTS (SELECT 1 FROM artist_match a JOIN artist_match b USING (source)
                  WHERE a.artist_id=?1 AND b.artist_id=?2 AND a.source_id IS NOT b.source_id)",
                 [old, id],
                 |r| r.get::<_, bool>(0),
             )?
+            || !resolve_overlaps(tx, old, id)?
         {
             continue;
         }
@@ -196,4 +195,44 @@ pub(super) fn merge_guests(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         super::catalogue::choose_targets(tx, id)?;
     }
     Ok(())
+}
+
+/// Both artists may have fetched the same catalogue. Only discard a cached
+/// copy if its exact provider release survives and no user state depends on it.
+fn resolve_overlaps(tx: &Transaction<'_>, old: i64, target: i64) -> rusqlite::Result<bool> {
+    let mut pairs = tx.prepare_cached(
+        "SELECT a.id, b.id FROM album a JOIN album b USING (source, source_id)
+         WHERE a.artist_id=?1 AND b.artist_id=?2",
+    )?;
+    let mut protected = tx.prepare_cached(
+        "SELECT edition_locked OR is_added OR allow_copies
+             OR EXISTS (SELECT 1 FROM torrent WHERE album_id=?1)
+             OR EXISTS (SELECT 1 FROM track t WHERE album_id=?1 AND (
+                 deleted_at IS NOT NULL OR attempt_count>0 OR attempt_file_id IS NOT NULL
+                 OR EXISTS (SELECT 1 FROM file WHERE track_id=t.id)
+                 OR EXISTS (SELECT 1 FROM wanted WHERE track_id=t.id)
+                 OR EXISTS (SELECT 1 FROM download WHERE track_id=t.id)
+                 OR EXISTS (SELECT 1 FROM quarantine WHERE track_id=t.id)
+                 OR EXISTS (SELECT 1 FROM recycled WHERE track_id=t.id)
+                 OR EXISTS (SELECT 1 FROM playlist_song WHERE track_id=t.id)
+                 OR EXISTS (SELECT 1 FROM lyrics WHERE track_id=t.id)))
+         FROM album WHERE id=?1",
+    )?;
+    let mut discard = Vec::new();
+    let mut rows = pairs.query([old, target])?;
+    while let Some(row) = rows.next()? {
+        let (a, b): (i64, i64) = (row.get(0)?, row.get(1)?);
+        if !protected.query_row([a], |r| r.get::<_, bool>(0))? {
+            discard.push(a);
+        } else if !protected.query_row([b], |r| r.get::<_, bool>(0))? {
+            discard.push(b);
+        } else {
+            return Ok(false);
+        }
+    }
+    for id in discard {
+        tx.prepare_cached("DELETE FROM album WHERE id=?1")?
+            .execute([id])?;
+    }
+    Ok(true)
 }

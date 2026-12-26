@@ -543,3 +543,66 @@ async fn group_names_and_distinct_artist_ids_stay_separate() {
         ["Air", "Air", "Little Feat", "Simon & Garfunkel"]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_catalogues_keep_the_owned_copy_on_either_side() {
+    let library = Library::new();
+    library.song("a.wav", 1, &[(TrackTitle, "One"), (TrackArtist, "Air")]);
+    library.song(
+        "b.wav",
+        2,
+        &[(TrackTitle, "Two"), (TrackArtist, "Air feat. Beck")],
+    );
+    library.scan().await;
+    let before = library.index().await;
+    library
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+        "INSERT INTO artist (id,name,name_key) VALUES (99,'Air feat. Beck','air feat beck');
+         UPDATE album SET artist_id=99 WHERE title='Two';
+         UPDATE album SET source='example',source_id=title;
+         INSERT INTO album (artist_id,title,title_key,kind,source,source_id)
+         SELECT iif(artist_id=99,1,99),title,title_key,kind,source,source_id FROM album;"
+    )
+        })
+        .await
+        .unwrap();
+    library.scan().await;
+    assert_eq!(library.index().await, before);
+    assert_eq!(
+        library.rows("SELECT title FROM album ORDER BY title").await,
+        ["One", "Two"]
+    );
+    assert_eq!(library.rows("SELECT name FROM artist").await, ["Air"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_owned_releases_leave_both_artists_intact() {
+    let library = Library::new();
+    library.song("a.wav", 1, &[(TrackTitle, "One"), (TrackArtist, "Air")]);
+    library.song(
+        "b.wav",
+        2,
+        &[(TrackTitle, "Two"), (TrackArtist, "Air feat. Beck")],
+    );
+    library.scan().await;
+    library
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+        "INSERT INTO artist (id,name,name_key) VALUES (99,'Air feat. Beck','air feat beck');
+         UPDATE album SET artist_id=99 WHERE title='Two';
+         UPDATE album SET source='example',source_id='shared';"
+    )
+        })
+        .await
+        .unwrap();
+    let before = library.index().await;
+    library.scan().await;
+    assert_eq!(library.index().await, before);
+    assert_eq!(
+        library.rows("SELECT name FROM artist ORDER BY name").await,
+        ["Air", "Air feat. Beck"]
+    );
+}
