@@ -354,7 +354,7 @@ list for 30 days.
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
 
-To find damaged files, use **Check all files** on the **Tidy up** page. vibedigger decodes each file and
+To find damaged files, use **Manage → Damaged files → Check all files**. vibedigger decodes each file and
 lists the files that are damaged or incomplete, with the reason. It changes nothing. A file stays on the
 list until it changes on disk.
 

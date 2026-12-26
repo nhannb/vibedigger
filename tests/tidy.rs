@@ -583,3 +583,34 @@ async fn a_file_that_cannot_go_back_can_be_tried_again() {
     assert!(world.music("x/one.mp3").is_file());
     assert!(world.db.read(tidy::runs).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn history_returns_the_newest_ten_runs_without_removing_older_records() {
+    let world = World::new().await;
+    world
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<12)
+         INSERT INTO plan(id, task, state, created_at) SELECT i,'rename','done',i FROM n;
+         INSERT INTO file_op(id,batch,kind,from_path,to_path,state,created_at)
+         SELECT id,id,'rename','music/old','music/new','done',id FROM plan;",
+            )
+        })
+        .await
+        .unwrap();
+    let runs = world.db.read(tidy::runs).await.unwrap();
+    assert_eq!(runs.len(), 10);
+    assert_eq!((runs[0].id, runs[9].id), (12, 3));
+    assert_eq!(
+        world
+            .db
+            .read(
+                |c| c.query_row("SELECT count(*) FROM file_op", [], |row| row
+                    .get::<_, i64>(0))
+            )
+            .await
+            .unwrap(),
+        12
+    );
+}
