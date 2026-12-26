@@ -568,7 +568,7 @@ th.number:first-child {
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.15rem;
+  gap: 0.5rem;
   margin-bottom: 1.25rem;
 }
 .tabs a,

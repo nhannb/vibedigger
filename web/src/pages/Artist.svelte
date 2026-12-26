@@ -1,5 +1,6 @@
 <!-- An artist, with everything they released and how much of it is here. -->
 <script lang="ts">
+  import { thumbnail } from "../lib/thumbnail.ts";
   import { addArtist, get, send, type ArtistDetail, type Card } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import { ago, count, number, year } from "../lib/format.ts";
@@ -111,7 +112,12 @@
 {#if artist}
   <div class="hero">
     {#if image}
-      <img src={image} alt="" referrerpolicy="no-referrer" onerror={() => (imageFailed = true)} />
+      <img
+        src={thumbnail(image)}
+        alt=""
+        referrerpolicy="no-referrer"
+        onerror={() => (imageFailed = true)}
+      />
     {/if}
     <div>
       <p class="kicker">
@@ -197,7 +203,11 @@
       {#each group.cards as card (card.id)}
         <li>
           <a href="#/album/{card.id}">
-            <Cover url={card.cover_url} title={card.title} share={part(card, card.owned)} />
+            <Cover
+              url={card.cover_url ?? `/api/albums/${card.id}/cover`}
+              title={card.title}
+              share={part(card, card.owned)}
+            />
             <span class="title">{card.title}</span>
           </a>
           <p class={["meta", isComplete(card) && "complete", !isCovered(card) && "gap"]}>

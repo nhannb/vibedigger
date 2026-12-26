@@ -42,8 +42,7 @@
 
 {#if error}<p role="alert">{error}</p>{/if}
 {#if runs.length > 0}
-  <h2>History</h2>
-  <p class="quiet">Undo starts with the newest run. Runs stay here for 30 days.</p>
+  <p class="quiet">Up to 10 recent runs from the last 30 days. Undo one at a time, newest first.</p>
   <ul>
     {#each runs as run, at (run.id)}
       <li>
@@ -56,12 +55,14 @@
               : ""}
           </span>
         </div>
-        <button type="button" disabled={isBusy} onclick={() => back(run.id)}>
-          {at === 0 ? "Undo" : `Undo back to ${clock(run.applied_at)}`}
-        </button>
+        {#if at === 0}<button type="button" disabled={isBusy} onclick={() => back(run.id)}>
+            Undo
+          </button>{/if}
       </li>
     {/each}
   </ul>
+{:else if !error}
+  <p class="quiet">No changes to undo.</p>
 {/if}
 
 <style>

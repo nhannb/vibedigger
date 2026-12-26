@@ -1,0 +1,29 @@
+# Changelog
+
+## [0.3.0]
+
+This release improves music library browsing, playback, maintenance, and metadata reliability.
+
+### Added
+
+- Local music search by title, artist, album, or year.
+- Persistent compact music player across pages.
+- Dedicated Manage page for library maintenance and damaged file checks.
+
+### Changed
+
+- Group album editions and display the most complete edition.
+- Recover missing album artwork and preserve guest artist credits.
+- Simplify library navigation and unify maintenance history.
+- Display the ten most recent maintenance runs, with newest-first undo.
+- Align album card designs across Library and Add Music.
+- Reduce unnecessary image processing on library pages.
+- Improve tab spacing and visual consistency.
+
+### Fixed
+
+- Prevent conflicting release identifiers from following imported tracks into Plex.
+- Wait for music folders to settle before requesting Plex library scans.
+- Correct candidate enumeration during download cleanup.
+
+[0.3.0]: https://github.com/nhannb/vibedigger/pull/50

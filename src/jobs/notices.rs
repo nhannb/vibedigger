@@ -12,9 +12,10 @@ use tokio::time::sleep;
 
 use crate::contracts::{LibraryPath, MediaServer};
 use crate::db::{Db, DbError};
+use crate::library::scan::unix_now;
 
-/// Changes that come this close together go into one notice.
-const TOGETHER: Duration = Duration::from_secs(20);
+/// Wait for each folder to go quiet after its last write.
+const QUIET_SECONDS: i64 = 180;
 const TRY_AGAIN: Duration = Duration::from_secs(300);
 
 pub struct NoticeJob {
@@ -39,9 +40,9 @@ impl NoticeJob {
 
     pub async fn run(self: Arc<Self>) {
         loop {
-            let wait = match self.send().await {
-                Ok(true) => None,
-                Ok(false) => Some(TRY_AGAIN),
+            let wait = match self.send_at(unix_now()).await {
+                Ok((true, next)) => next,
+                Ok((false, _)) => Some(TRY_AGAIN),
                 Err(error) => {
                     tracing::error!(%error, "could not read the changed folders");
                     Some(TRY_AGAIN)
@@ -49,17 +50,18 @@ impl NoticeJob {
             };
             match wait {
                 Some(wait) => sleep(wait).await,
-                None => {
-                    self.changed.notified().await;
-                    sleep(TOGETHER).await;
-                }
+                None => self.changed.notified().await,
             }
         }
     }
 
-    /// Sends what is on the list. False if the server did not take it.
+    /// Sends settled folders. False if the server did not take it.
     pub async fn send(&self) -> Result<bool, DbError> {
-        let waiting: Vec<(String, i64)> = self
+        self.send_at(unix_now()).await.map(|(ok, _)| ok)
+    }
+
+    async fn send_at(&self, now: i64) -> Result<(bool, Option<Duration>), DbError> {
+        let mut waiting: Vec<(String, i64)> = self
             .db
             .read(|c| {
                 c.prepare("SELECT path, changed_at FROM changed_folder ORDER BY path")?
@@ -67,8 +69,20 @@ impl NoticeJob {
                     .collect()
             })
             .await?;
+        // A busy album must not delay unrelated folders. Recheck the oldest
+        // pending deadline even when no further notifications arrive.
+        let mut next = None;
+        waiting.retain(|&(_, at)| {
+            let remaining = QUIET_SECONDS - now.saturating_sub(at).max(0);
+            if remaining <= 0 || self.server.is_none() {
+                return true;
+            }
+            let delay = Duration::from_secs(remaining as u64);
+            next = Some(next.map_or(delay, |old: Duration| old.min(delay)));
+            false
+        });
         if waiting.is_empty() {
-            return Ok(true);
+            return Ok((true, next));
         }
         if let Some(server) = &self.server {
             let folders: Vec<LibraryPath> = waiting
@@ -78,7 +92,7 @@ impl NoticeJob {
             if let Err(error) = server.folders_changed(&folders).await {
                 let (name, count) = (server.name(), folders.len());
                 tracing::warn!(%error, count, "{name} did not take the changed folders");
-                return Ok(false);
+                return Ok((false, None));
             }
         }
         self.db
@@ -92,6 +106,6 @@ impl NoticeJob {
                 Ok(())
             })
             .await?;
-        Ok(true)
+        Ok((true, next))
     }
 }

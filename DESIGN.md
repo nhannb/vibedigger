@@ -68,20 +68,28 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 - Show artists as round portraits and releases as square covers.
 - If an artist has no picture, show their initials on a grooved disc.
+- Use another edition’s artwork or the album folder’s cover.jpg when catalogue art is absent.
 - If a release has no cover, show its title on a plain sleeve.
+- Add music shows full-color album cards with the library grid and metadata style.
 - Keep titles and links outside the image.
 - On an artist page, an album page, and Discover, a cover is gray where songs are missing. Color rises
   with each song in the library. On the **Albums** page, covers are in full color, because the list does
   not say whether a release is complete.
 - Use only artwork that the app has stored. A list must not request data for each card.
+- Use small images for cards and portraits, and a single image for complete covers.
 - Load images lazily and send no referrer.
 
 ## Artists and albums
 
 - Both pages open as a grid and can change to a table. Each page remembers its view.
 - A grid has five items per row on a wide screen and two on a phone.
+- Albums shows the edition with the most distinct local tracks per family. Other editions remain available on the album page.
 - An album card has two links: one to the album and one to its artist.
 - Search, page numbers, and the address of the page work the same in both views.
+
+## Tracks
+
+Search local titles with optional artist, album and year fields. Link each result to its album.
 
 ## Discover
 
@@ -100,10 +108,14 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 ## Behavior
 
+- Manage → Damaged files shows progress for the single background file check.
 - Keep the labels of busy buttons and announce progress to screen readers.
+- Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
+- Tidy up places expandable History above the task preview.
 - Show errors on the page, never only behind a closed section.
+- Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as small buttons in its row. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.
-- The album page can play a song. There is no queue and no decorative motion.
+- One compact player stays open across pages until playback ends or the listener stops it. There is no queue and no decorative motion.

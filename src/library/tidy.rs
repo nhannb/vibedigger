@@ -157,7 +157,7 @@ pub fn runs(c: &Connection) -> rusqlite::Result<Vec<Run>> {
             "SELECT plan.id, task, coalesce(applied_at, plan.created_at), count(*)
              FROM plan JOIN file_op ON batch = plan.id AND file_op.state = 'done'
              WHERE plan.state = 'done'
-             GROUP BY plan.id ORDER BY max(file_op.id) DESC",
+             GROUP BY plan.id ORDER BY max(file_op.id) DESC LIMIT 10",
         )?
         .query_map([], |row| {
             Ok(Run {

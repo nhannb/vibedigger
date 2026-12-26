@@ -68,3 +68,38 @@ async fn folders_wait_until_the_server_is_back_and_are_told_once() {
     // The second one is the music folder itself.
     assert_eq!(*player.heard.lock().unwrap(), ["", "Air/Moon Safari"]);
 }
+
+#[tokio::test]
+async fn a_later_track_postpones_only_its_own_folder_across_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Db::open(&root.path().join("test.db")).unwrap();
+    let player = Arc::new(Player::default());
+    let now = vibedigger::library::scan::unix_now();
+    db.write(move |tx| {
+        for (file, age) in [("A/1.flac", 300), ("B/1.flac", 181), ("A/2.flac", 60)] {
+            note_change(tx, &LibraryPath::new(file).unwrap(), now - age)?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let job = NoticeJob::new(db.clone(), Some(player.clone()));
+    assert!(job.send().await.unwrap());
+    assert_eq!(*player.heard.lock().unwrap(), ["B"]);
+    db.write(|tx| {
+        assert_eq!(
+            tx.execute(
+                "UPDATE changed_folder SET changed_at = changed_at - 180 WHERE path = 'A'",
+                []
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let restarted = NoticeJob::new(db, Some(player.clone()));
+    assert!(restarted.send().await.unwrap());
+    assert!(restarted.send().await.unwrap());
+    assert_eq!(*player.heard.lock().unwrap(), ["B", "A"]);
+}

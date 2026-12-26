@@ -29,6 +29,7 @@ const MIGRATIONS: &[M<'_>] = &[
     M::up(include_str!("migrations/013_latest.sql")),
     M::up(include_str!("migrations/014_import_score.sql")),
     M::up(include_str!("migrations/015_deleted.sql")),
+    M::up(include_str!("migrations/016_guest_credits.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

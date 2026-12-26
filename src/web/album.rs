@@ -84,7 +84,12 @@ pub async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Al
             return Ok(None);
         };
         let family = this.family;
-        let cover_url = this.release.cover_url.clone();
+        let cover_url = this.release.cover_url.clone().or_else(|| {
+            let family = family?;
+            rows.iter()
+                .filter(|row| row.family == Some(family))
+                .find_map(|row| row.release.cover_url.clone())
+        });
         let needs_songs = !this.songs_checked && !this.release.source.is_empty();
         rows.retain(|row| row.id == id || (family.is_some() && row.family == family));
         rows.sort_by(|a, b| a.release.date.cmp(&b.release.date));
@@ -231,6 +236,53 @@ pub async fn audio(
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
     Ok(answer)
+}
+
+/// A lazy fallback for albums with no catalogue art. Stream a fixed filename
+/// from the indexed folder, never a user-supplied path or a symlink outside it.
+pub async fn folder_cover(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let path = app
+        .db
+        .read(move |c| {
+            c.query_row(
+                "SELECT path FROM track JOIN file ON track.id = file.track_id
+            WHERE album_id = ?1 AND missing_since IS NULL ORDER BY track.id LIMIT 1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+        })
+        .await?
+        .ok_or(Failure::NotFound)?;
+    let path = LibraryPath::new(path).map_err(|_| Failure::NotFound)?;
+    let root = tokio::fs::canonicalize(&app.downloads.folders().music)
+        .await
+        .map_err(|_| Failure::NotFound)?;
+    let cover = root.join(path.as_str()).with_file_name("cover.jpg");
+    let file = tokio::fs::canonicalize(&cover)
+        .await
+        .map_err(|_| Failure::NotFound)?;
+    if file != cover || !file.starts_with(&root) || file.parent() == Some(root.as_path()) {
+        return Err(Failure::NotFound);
+    }
+    let mut response = ServeFile::new(file)
+        .try_call(request)
+        .await
+        .map_err(|_| Failure::NotFound)?
+        .map(Body::new);
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    Ok(response)
 }
 
 /// Makes this the edition to complete, whatever the rules say.

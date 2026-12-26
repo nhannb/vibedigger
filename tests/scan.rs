@@ -402,3 +402,39 @@ async fn songs_are_filed_by_what_their_tags_mean() {
     let unfiled = "SELECT path FROM file WHERE track_id IS NULL";
     assert_eq!(library.rows(unfiled).await, ["h.wav"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_is_credited_on_the_song_without_splitting_the_album() {
+    let library = Library::new();
+    library.song(
+        "a/1.wav",
+        1,
+        &[
+            (TrackTitle, "One"),
+            (TrackArtist, "Air"),
+            (AlbumTitle, "Together"),
+        ],
+    );
+    library.song(
+        "a/2.wav",
+        2,
+        &[
+            (TrackTitle, "Two"),
+            (TrackArtist, "Air feat. Beck"),
+            (AlbumTitle, "Together"),
+        ],
+    );
+    library.song(
+        "b/1.wav",
+        3,
+        &[
+            (TrackTitle, "Three"),
+            (TrackArtist, "Air feat. Beck"),
+            (AlbumArtist, "Various Artists"),
+            (AlbumTitle, "Other"),
+        ],
+    );
+    library.scan().await;
+    assert_eq!(library.rows("SELECT artist.name || '|' || track.artist_credit FROM track JOIN album ON album.id = album_id JOIN artist ON artist.id = artist_id ORDER BY track.title").await,
+        ["Air|Air","Various Artists|Air feat. Beck","Air|Air feat. Beck"]);
+}

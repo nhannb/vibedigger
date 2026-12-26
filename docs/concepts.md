@@ -52,7 +52,9 @@ its length fits, that a lossless file was not made from a lossy one, and, with A
 song that you wanted. See [How vibedigger checks a file](user-guide.md#how-vibedigger-checks-a-file).
 
 A rejected file goes to the **Quarantine**. An accepted file receives tags, a cover, and a file name.
-vibedigger then tells Plex, if configured, which folder changed. The import does not wait for Plex.
+If Plex is configured, vibedigger waits until a folder has gone three minutes without another
+change before asking Plex to scan it. Each folder has its own timer. The import does not wait for
+Plex. Scans started by Plex itself run independently.
 
 ## Changes to your files
 

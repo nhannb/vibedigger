@@ -80,13 +80,13 @@
 
   const about = (one: FoundAlbum) =>
     [
-      kind(one.release),
       year(one.release.date),
+      kind(one.release),
       one.release.tracks ? count(one.release.tracks, "song") : "",
       one.known ? "already listed" : "",
     ]
       .filter(Boolean)
-      .join(", ");
+      .join(" · ");
 </script>
 
 <p class="kicker">Manage / Search</p>
@@ -167,15 +167,15 @@
 
 {#if found && found.albums.length > 0}
   <h2>Albums</h2>
-  <ul class="cards">
+  <ul class="cards library">
     {#each found.albums as one (one.release.id)}
       <li>
         <button type="button" class="card" disabled={isBusy} onclick={() => openAlbum(one)}>
-          <Cover url={one.release.cover_url} title={one.release.title} share={0} />
+          <Cover url={one.release.cover_url} title={one.release.title} />
           <span class="title">{one.release.title}</span>
         </button>
-        <p>{one.artist}</p>
-        <p class="quiet">{about(one)}</p>
+        <p class="sub">{one.artist}</p>
+        <p class="data">{about(one)}</p>
       </li>
     {/each}
   </ul>
@@ -245,5 +245,11 @@
     background: none;
     border: 0;
     border-radius: var(--radius);
+  }
+  button.card:hover:not(:disabled) {
+    background: none;
+  }
+  .card:hover .title {
+    text-decoration: underline;
   }
 </style>
