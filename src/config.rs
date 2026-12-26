@@ -57,7 +57,7 @@ const OTHER_ENV: &[&str] = &["VIBEDIGGER_CONFIG", "VIBEDIGGER_LOG"];
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub listen: SocketAddr,
-    /// Asked for by the browser, with any user name. Without one there is no login.
+    /// Shared by all users. Without one there is no login.
     pub password: Option<Secret>,
     /// Holds the database.
     pub data_dir: PathBuf,

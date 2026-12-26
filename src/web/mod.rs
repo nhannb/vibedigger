@@ -59,6 +59,12 @@ pub struct App {
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route(
+            "/api/session",
+            get(login::status)
+                .post(login::sign_in)
+                .delete(login::sign_out),
+        )
         .route("/api/library", get(library::overview))
         .route("/api/artists", get(library::artists))
         .route("/api/artists", post(artist::add))
@@ -139,6 +145,7 @@ pub fn router(app: App) -> Router {
             app.password.clone(),
             login::ask,
         ))
+        .layer(axum::Extension(login::Sessions::default()))
         .with_state(app)
 }
 

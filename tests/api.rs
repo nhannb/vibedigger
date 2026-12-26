@@ -224,12 +224,13 @@ async fn a_scan_that_cannot_run_says_why_and_other_sites_cannot_start_one() {
 }
 
 #[tokio::test]
-async fn a_password_closes_everything_but_the_health_check() {
+async fn a_password_protects_library_data() {
     let folder = tempfile::tempdir().unwrap();
     let db = Db::open(&folder.path().join("test.db")).unwrap();
     let mut app = common::app(&db, folder.path(), common::no_providers());
     // "me:pass:word"
     let config: vibedigger::config::Config = toml::from_str("password = 'pass:word'").unwrap();
+    assert_eq!(json(&router(app.clone()), "/api/session").await, "open");
     app.password = config.password;
     let router = router(app);
     let with = |login: &str| {
@@ -237,7 +238,48 @@ async fn a_password_closes_everything_but_the_health_check() {
         request.body(Body::empty()).unwrap()
     };
     assert_eq!(get(&router, "/api/health").await.0, StatusCode::OK);
-    assert_eq!(get(&router, "/").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get(&router, "/api/library").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(json(&router, "/api/session").await, "locked");
+    let login = |password: &str| {
+        Request::post("/api/session")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"password":password}).to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        send(&router, login("wrong")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let answer = router.clone().oneshot(login("pass:word")).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+    let cookie = answer.headers()["set-cookie"].to_str().unwrap();
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
+    let cookie = cookie.split(';').next().unwrap();
+    let status = Request::get("/api/session")
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(status).await.unwrap();
+    assert_eq!(
+        to_bytes(response.into_body(), 100).await.unwrap(),
+        r#""active""#
+    );
+    let library = || {
+        Request::get("/api/library")
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(send(&router, library()).await.0, StatusCode::OK);
+    let logout = Request::delete("/api/session")
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&router, logout).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&router, library()).await.0, StatusCode::UNAUTHORIZED);
     let (status, _) = send(&router, with("Basic bWU6cGFzczp3b3Jk")).await;
     assert_eq!(status, StatusCode::OK);
     for wrong in ["Basic bWU6cGFzcw==", "Basic bWU6", "Bearer pass:word"] {

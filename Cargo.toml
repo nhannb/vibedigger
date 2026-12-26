@@ -1,6 +1,6 @@
 [package]
 name = "vibedigger"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.97"
 description = "A small self-hosted music library app"
@@ -13,6 +13,7 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 base64 = "0.22"
 caseless = "0.2.2"
 difflib = "0.4"
+getrandom = "0.4"
 lofty = "0.26"
 regex = "1.13"
 # HTTP/1.1 is enough: each service gets one request at a time.

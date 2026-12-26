@@ -58,6 +58,12 @@ Missing songs are amber, not red. A library with many gaps must not look like a 
 - Controls on a phone are at least 44 px high.
 - Artwork is square with 5 px corners. Surfaces are flat. Rows have thin dividers.
 
+## Sign in
+
+When a password is set, show a centered record sleeve with a grooved disc above it. Use the
+browser’s saved theme. Ask only for the shared password, with a **Show** or **Hide** button and
+errors beside the field. Open the requested page after sign-in. Keep **Sign out** in the rail.
+
 ## Artwork
 
 - Show artists as round portraits and releases as square covers.
