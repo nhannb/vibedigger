@@ -54,6 +54,30 @@ const LIBRARY: &str = "
         (NULL, 'bad.flac', 1, 1, NULL, NULL, 1, NULL, 'broken'), (NULL, 'x.mp3', 1, 1, 'mp3', 128, 1, NULL, NULL);";
 
 #[tokio::test]
+async fn tracks_filter_local_copies_by_title_artist_album_and_year() {
+    let (_folder, _db, router) = app(LIBRARY).await;
+    let hits = json(
+        &router,
+        "/api/tracks?search=boy&artist=AIR&album=saf&year=1998",
+    )
+    .await;
+    assert_eq!(hits["total"], 1);
+    assert_eq!(hits["items"][0]["album_id"], 2);
+    for query in [
+        "year=1999",
+        "artist=other",
+        "album=other",
+        "search=_",
+        "search=femme",
+    ] {
+        assert_eq!(
+            json(&router, &format!("/api/tracks?{query}")).await["total"],
+            0
+        );
+    }
+}
+
+#[tokio::test]
 async fn health_and_page_files() {
     let (_folder, db, router) = app("").await;
     assert_eq!(json(&router, "/api/health").await["database"], "ok");

@@ -242,6 +242,48 @@ pub struct AlbumRow {
     pub tracks: i64,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct TrackQuery {
+    page: u32,
+    search: String,
+    artist: String,
+    album: String,
+    year: String,
+}
+
+#[derive(Serialize)]
+pub struct TrackHit {
+    title: String,
+    artist: String,
+    album: String,
+    album_id: i64,
+    year: String,
+}
+
+pub async fn tracks(
+    State(app): State<App>,
+    Query(query): Query<TrackQuery>,
+) -> Result<Json<Page<TrackHit>>, Failure> {
+    // Match literal substrings. A second copy of a track must not add a row.
+    const FROM: &str = "FROM track t JOIN album a ON a.id = t.album_id
+        JOIN artist r ON r.id = a.artist_id
+        WHERE instr(lower(t.title), lower(?1)) > 0
+          AND (instr(lower(t.artist_credit), lower(?2)) > 0 OR instr(lower(r.name), lower(?2)) > 0)
+          AND instr(lower(a.title), lower(?3)) > 0
+          AND (?4 = '' OR substr(a.release_date, 1, 4) = ?4)
+          AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)";
+    let found = app.db.read(move |c| {
+        page(c, &format!("SELECT count(*) {FROM}"),
+            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), '')
+                {FROM} ORDER BY t.title COLLATE NOCASE, t.id"),
+            params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim()],
+            i64::from(query.page) * PAGE_SIZE,
+            |row| Ok(TrackHit {title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
+    }).await?;
+    Ok(Json(found))
+}
+
 #[derive(Serialize)]
 pub struct ListedAlbum {
     #[serde(flatten)]
