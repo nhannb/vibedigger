@@ -1922,9 +1922,9 @@ impl DownloadJob {
         }
         self.drop_transfer(&row).await;
         let work = self.folders.work();
-        for place in 0..row.candidates.len() {
+        for (place, candidate) in row.candidates.iter().enumerate() {
             // Only names that this download gave.
-            let ending = row.candidates[place].offer.path.rsplit_once('.');
+            let ending = candidate.offer.path.rsplit_once('.');
             let ending = ending.map_or("", |(_, ending)| ending).to_lowercase();
             let _ = fs::remove_file(work.join(holding(&format!("{id}-{place}.{ending}"))));
         }
