@@ -19,6 +19,18 @@
   import Settings from "./pages/Settings.svelte";
   import Tidy from "./pages/Tidy.svelte";
 
+  let { canSignOut }: { canSignOut: boolean } = $props();
+  let logoutFailed = $state(false);
+  async function signOut() {
+    try {
+      const response = await fetch("/api/session", { method: "DELETE" });
+      if (response.ok) return location.reload();
+    } catch {
+      /* Show the same recovery action below. */
+    }
+    logoutFailed = true;
+  }
+
   let library = $state.raw<Library>();
   let unreachable = $state(false);
   let theme = $state(savedTheme());
@@ -152,6 +164,10 @@
         <Icon name="scan" />
         {library?.scan.running ? "Scanning…" : "Scan now"}
       </button>
+      {#if canSignOut}
+        <button type="button" onclick={signOut}>Sign out</button>
+        {#if logoutFailed}<p role="alert">Could not sign out. Try again.</p>{/if}
+      {/if}
     </div>
   </div>
 

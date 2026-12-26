@@ -80,12 +80,15 @@ User 1000 must be able to write to the data and configuration folders. To use a 
    docker compose exec vibedigger vibedigger check
    ```
 
-6. Open port 8077 in a browser. When asked, enter any user name and your password.
+6. Open port 8077 in a browser. If prompted, enter your vibedigger password.
 
 The `latest` image is built from the newest commit on the `main` branch. To build the image yourself,
 run `docker build -t vibedigger .`.
 
 ## Security
+
+Use **Sign out** in the menu to end this browser’s session. Sessions expire after seven days or
+when the server restarts. Signing in on a 65th browser ends the oldest session.
 
 Set `VIBEDIGGER_PASSWORD` if other people can reach the port. vibedigger shows a warning if no
 password is set. The password is sent without encryption. For access from outside your network, use a
@@ -414,3 +417,13 @@ Wikipedia, similar artists from ListenBrainz, and lyrics from LRCLIB. None of th
 MusicBrainz asks each application for a contact web address or email address and can block requests
 that do not have one. Set yours in `metadata.contact`. It is sent to all of these services with each
 request.
+
+## Releases
+
+Use an exact image tag such as `ghcr.io/nhannb/vibedigger:0.2.0` to stay on a release.
+The `latest` tag follows successful builds of the main branch.
+
+For maintainers, set the semantic version in Cargo.toml and update Cargo.lock before merging.
+After the main build publishes its image, tag that commit with `v` followed by the package
+version (for example, `v0.2.0`). Push the tag to publish the same image under its version number.
+Use a new version for each release.

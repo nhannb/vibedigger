@@ -1,9 +1,9 @@
 import { mount } from "svelte";
 
-import App from "./App.svelte";
+import Gate from "./Gate.svelte";
 import "./app.css";
 import { savedTheme, useTheme } from "./lib/theme.ts";
 
 useTheme(savedTheme());
 
-mount(App, { target: document.body });
+mount(Gate, { target: document.body });

@@ -441,6 +441,7 @@ export interface Connections {
 
 async function ask(path: string, options?: RequestInit) {
   const answer = await fetch(`/api/${path}`, options);
+  if (answer.status === 401) location.reload();
   if (answer.status === 404) throw new Error("This does not exist.");
   if (answer.status === 502) throw new Error(`The service did not answer: ${await answer.text()}.`);
   if (answer.status === 409) throw new Error(`${await answer.text()}.`);
