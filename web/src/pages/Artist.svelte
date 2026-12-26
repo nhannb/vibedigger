@@ -1,5 +1,6 @@
 <!-- An artist, with everything they released and how much of it is here. -->
 <script lang="ts">
+  import { thumbnail } from "../lib/thumbnail.ts";
   import { addArtist, get, send, type ArtistDetail, type Card } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import { ago, count, number, year } from "../lib/format.ts";
@@ -111,7 +112,12 @@
 {#if artist}
   <div class="hero">
     {#if image}
-      <img src={image} alt="" referrerpolicy="no-referrer" onerror={() => (imageFailed = true)} />
+      <img
+        src={thumbnail(image)}
+        alt=""
+        referrerpolicy="no-referrer"
+        onerror={() => (imageFailed = true)}
+      />
     {/if}
     <div>
       <p class="kicker">

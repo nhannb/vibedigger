@@ -69,11 +69,13 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 - Show artists as round portraits and releases as square covers.
 - If an artist has no picture, show their initials on a grooved disc.
 - If a release has no cover, show its title on a plain sleeve.
+- Add music shows full-color album cards with the library grid and metadata style.
 - Keep titles and links outside the image.
 - On an artist page, an album page, and Discover, a cover is gray where songs are missing. Color rises
   with each song in the library. On the **Albums** page, covers are in full color, because the list does
   not say whether a release is complete.
 - Use only artwork that the app has stored. A list must not request data for each card.
+- Use small images for cards and portraits, and a single image for complete covers.
 - Load images lazily and send no referrer.
 
 ## Artists and albums
