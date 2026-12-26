@@ -15,6 +15,8 @@ Index.
 
 ## Themes
 
+Show the running version in muted text above the theme selector in the sidebar on every page.
+
 The layout is the same in every theme. Only the colors change. The **Theme** menu has three themes,
 and each browser remembers its choice.
 
@@ -90,8 +92,6 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 ## Tracks
 
 Use one live search box. Bare words match the title. Support artist:, album: and year: filters, quoted phrases, year ranges and inequalities. Link each result to its album.
-
-Show the running version beside the breadcrumbs on the Artists homepage.
 
 ## Playlists
 
