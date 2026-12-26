@@ -10,7 +10,7 @@
     type Plan,
     type Task,
   } from "../lib/api.ts";
-  import CheckFiles from "../lib/CheckFiles.svelte";
+
   import History from "../lib/History.svelte";
   import { ago, count, number } from "../lib/format.ts";
   import { address, route } from "../lib/route.svelte.ts";
@@ -243,8 +243,6 @@
 {/if}
 
 {#if showsBoxes}{@render history()}{/if}
-
-<CheckFiles />
 
 <style>
   .actions {

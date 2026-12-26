@@ -100,6 +100,7 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 ## Behavior
 
+- Manage → Damaged files shows progress for the single background file check.
 - Keep the labels of busy buttons and announce progress to screen readers.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
 - Show errors on the page, never only behind a closed section.

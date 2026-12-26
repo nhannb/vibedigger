@@ -17,6 +17,7 @@
   import Import from "./pages/Import.svelte";
   import Search from "./pages/Search.svelte";
   import Settings from "./pages/Settings.svelte";
+  import CheckFiles from "./lib/CheckFiles.svelte";
   import Tidy from "./pages/Tidy.svelte";
 
   let { canSignOut }: { canSignOut: boolean } = $props();
@@ -64,7 +65,7 @@
 
   const groups = [
     { title: "Library", pages: ["artists", "albums", "discover"] },
-    { title: "Manage", pages: ["search", "import", "downloads", "tidy", "settings"] },
+    { title: "Manage", pages: ["search", "import", "downloads", "tidy", "check", "settings"] },
   ] as const;
   const names = {
     artists: "Artists",
@@ -73,6 +74,7 @@
     search: "Add music",
     import: "Import",
     downloads: "Downloads",
+    check: "Damaged files",
     tidy: "Tidy up",
     settings: "Settings",
   };
@@ -241,6 +243,8 @@
         <Downloads quarantined={library?.quarantined ?? 0} />
       {:else if route.page === "tidy"}
         <Tidy />
+      {:else if route.page === "check"}
+        <CheckFiles />
       {:else if route.page === "settings"}
         <Settings {library} />
       {:else}
