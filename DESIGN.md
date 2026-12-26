@@ -101,6 +101,7 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 ## Behavior
 
 - Keep the labels of busy buttons and announce progress to screen readers.
+- Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
 - Show errors on the page, never only behind a closed section.
 - Show a progress bar only when the total size is known. Give its value in words as well.
