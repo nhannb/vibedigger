@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0]
+
+- Create and play playlists, export M3U8 and opt individual lists into one-way Plex sync.
+- Keep playback controls at the bottom and show the running version on the homepage.
+- Search tracks with inline filters, load suggested artist portraits in the background and
+  find damaged files in Library care.
+- Review uncertain downloads in Quarantine, see fingerprint results and configure size limits.
+  Balanced verification is the default. Without fingerprint keys, new downloads need review.
+
 ## [0.3.0]
 
 This release improves music library browsing, playback, maintenance, and metadata reliability.
