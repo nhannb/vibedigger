@@ -1,0 +1,25 @@
+name: Restore 0.3.0 image tag
+on:
+  push:
+    branches: [codex/repair-ghcr-030]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v0.3.0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/nhannb/vibedigger
+          DIGEST: sha256:045c7a1922300035df04c20b484ed54c9d5854641f6ef93a596c7cc51a1158cd
+        run: |
+          test "$(git rev-parse HEAD)" = d52ad50f97f879073e0442a2fb5327a36ba5351c
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE@$DIGEST"
+          test "$(docker inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE@$DIGEST")" = "$(git rev-parse HEAD)"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:0.3.0" "$IMAGE@$DIGEST"
+          docker buildx imagetools inspect "$IMAGE:0.3.0" | grep "$DIGEST"
