@@ -481,3 +481,48 @@ async fn the_fullest_edition_wins_and_keeps_the_other_edition_accessible() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn playlist_order_survives_renames_and_copies_are_independent() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    db.write(|tx| {
+        tx.execute(
+            "UPDATE file SET track_id=2,missing_since=NULL WHERE path='a.flac'",
+            [],
+        )
+    })
+    .await
+    .unwrap();
+    async fn write(router: &Router, method: &str, path: &str, data: Value) -> String {
+        let request = Request::builder()
+            .uri(path)
+            .method(method)
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string()))
+            .unwrap();
+        let (status, text) = send(router, request).await;
+        assert!(status.is_success(), "{status} {text}");
+        text
+    }
+    let base = "/api/playlists";
+    let one = "/api/playlists/1";
+    assert_eq!(
+        write(&router, "POST", base, json!({"name":"First"})).await,
+        "1"
+    );
+    write(&router, "PUT", one, json!({"album":2})).await;
+    assert_eq!(json(&router, one).await["items"][0]["id"], 2);
+    write(&router, "PUT", one, json!({"move":{"track":1,"target":2}})).await;
+    write(&router, "PUT", one, json!({"rename":"Morning"})).await;
+    db.write(|tx| tx.execute("UPDATE file SET path='new.mp3' WHERE path='a.mp3'", []))
+        .await
+        .unwrap();
+    assert_eq!(json(&router, one).await["items"][0]["path"], "new.mp3");
+    assert_eq!(json(&router, base).await["items"][0]["name"], "Morning");
+    write(&router, "POST", base, json!({"name":"Copy","copy":1})).await;
+    write(&router, "PUT", one, json!({"remove":1})).await;
+    assert_eq!(json(&router, one).await["total"], 1);
+    write(&router, "DELETE", one, Value::Null).await;
+    assert_eq!(json(&router, "/api/playlists/2").await["total"], 2);
+    assert_eq!(json(&router, base).await["total"], 1);
+}

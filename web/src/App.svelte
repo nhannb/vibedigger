@@ -9,6 +9,8 @@
   import { savedTheme, themes, useTheme } from "./lib/theme.ts";
   import { trail, type Crumb } from "./lib/trail.svelte.ts";
   import Album from "./pages/Album.svelte";
+  import Playlists from "./pages/Playlists.svelte";
+  import PlaylistPicker from "./lib/PlaylistPicker.svelte";
   import Tracks from "./pages/Tracks.svelte";
   import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
@@ -66,13 +68,14 @@
   }
 
   const groups = [
-    { title: "Library", pages: ["artists", "albums", "tracks", "discover"] },
+    { title: "Library", pages: ["artists", "albums", "tracks", "playlists", "discover"] },
     { title: "Manage", pages: ["search", "import", "downloads", "tidy", "settings"] },
   ] as const;
   const names = {
     artists: "Artists",
     albums: "Albums",
     tracks: "Tracks",
+    playlists: "Playlists",
     discover: "Discover",
     search: "Add music",
     import: "Import",
@@ -221,7 +224,7 @@
         <Artists {version} />
       {:else if route.page === "albums"}
         <Albums {version} />
-      {:else if route.page === "tracks"}
+      {:else if route.page === "playlists"}<Playlists {version} />{:else if route.page === "tracks"}
         <Tracks {version} />
       {:else if route.page === "artist"}
         {#key route.argument}
@@ -254,6 +257,6 @@
         <p>This page does not exist.</p>
       {/if}
     </main>
-    <Player />
+    <Player /><PlaylistPicker />
   </div>
 </div>

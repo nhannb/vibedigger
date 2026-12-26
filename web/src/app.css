@@ -87,7 +87,8 @@ body {
 /* The rail on the left, which becomes a menu on narrow screens */
 .shell {
   display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr);
+  --rail-width: 14rem;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   min-height: 100vh;
 }
 .rail {
@@ -261,6 +262,7 @@ main:focus {
 }
 @media (max-width: 47.5rem) {
   .shell {
+    --rail-width: 0px;
     display: block;
   }
   .rail {

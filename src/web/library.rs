@@ -254,6 +254,7 @@ pub struct TrackQuery {
 
 #[derive(Serialize)]
 pub struct TrackHit {
+    id: i64,
     title: String,
     artist: String,
     album: String,
@@ -279,11 +280,11 @@ pub async fn tracks(
           AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)";
     let found = app.db.read(move |c| {
         page(c, &format!("SELECT count(*) {FROM}"),
-            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), '')
+            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id
                 {FROM} ORDER BY t.title COLLATE NOCASE, t.id"),
             params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim()],
             i64::from(query.page) * PAGE_SIZE,
-            |row| Ok(TrackHit {title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
+            |row| Ok(TrackHit {id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
     }).await?;
     Ok(Json(found))
 }

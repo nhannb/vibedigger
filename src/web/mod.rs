@@ -29,6 +29,7 @@ mod downloads;
 mod imports;
 mod library;
 mod login;
+mod playlists;
 mod preferences;
 mod search;
 mod tidy;
@@ -82,6 +83,16 @@ pub fn router(app: App) -> Router {
         )
         .route("/api/search", get(search::search))
         .route("/api/search/open", post(search::open))
+        .route(
+            "/api/playlists",
+            get(playlists::list).post(playlists::create),
+        )
+        .route(
+            "/api/playlists/{id}",
+            get(playlists::songs)
+                .put(playlists::change)
+                .delete(playlists::remove),
+        )
         .route("/api/tracks", get(library::tracks))
         .route("/api/albums", get(library::albums))
         .route("/api/albums/{id}", get(album::page))

@@ -332,7 +332,18 @@ Lyrics are accepted only if the title, artist, and length match. If LRCLIB does 
 stays on the list. If LRCLIB has no lyrics, vibedigger asks again after 30 days, at most four times.
 Existing lyrics are never overwritten, and they move with their song.
 
-## Tidy up your library
+## Tracks and playlists
+
+Search **Tracks** with a title, or combine it with filters such as
+`Marry Me artist:Train album:"Save Me San Francisco" year:2009`. Use `year:2000-2009`
+for an inclusive range, or `year:>2009` and `year:<2009` for strict comparisons.
+
+Choose **+ Playlist** on a local track or the player, or **Add album to playlist** on an album.
+Open **Playlists** to play, shuffle, rename, duplicate or delete a list. Drag a handle or use the
+arrows to reorder tracks. Removing a track from a playlist leaves the music file in place.
+Save an exported M3U8 in the root of your music folder so relative paths resolve.
+
+## Library care
 
 Each task lists its proposed changes and applies only the changes that you keep selected. A file that
 changed after the list was made is skipped.
@@ -347,14 +358,14 @@ changed after the list was made is skipped.
 
 ### Undo a run
 
-**History** on the **Tidy up** page lists up to ten recent runs that moved files, from all tasks, newest first.
+**History** on the **Library care** page lists up to ten recent runs that moved files, from all tasks, newest first.
 **Undo** takes back only the newest run. Earlier runs become available in order. If a file cannot go back, its run stays in the list, so that you can try again. A run stays in the
 list for 30 days.
 
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
 
-To find damaged files, use **Manage → Damaged files → Check all files**. vibedigger decodes each file and
+To find damaged files, use **Manage → Library care → Damaged files → Check all files**. vibedigger decodes each file and
 lists the files that are damaged or incomplete, with the reason. It changes nothing. A file stays on the
 list until it changes on disk.
 
