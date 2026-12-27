@@ -2,23 +2,29 @@
   import type { ListedAlbum } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import { count, kind, number, year } from "../lib/format.ts";
+  import type { LibraryResults } from "../lib/libraryResults.ts";
   import List from "../lib/List.svelte";
 
-  let { version }: { version: number } = $props();
+  let { results }: { results: LibraryResults<ListedAlbum> } = $props();
 </script>
 
-<List source="albums" title="Albums" empty="No music has been found yet." searchable {version}>
+<List source="albums" empty="No music has been found yet." {results}>
   {#snippet card(album: ListedAlbum)}
-    <a href="#/album/{album.id}">
+    <a class={results.preview ? "preview-card" : undefined} href="#/album/{album.id}">
       <Cover url={album.cover_url ?? `/api/albums/${album.id}/cover`} title={album.title} />
-      <span class="title">{album.title}</span>
+      <span>
+        <span class="title">{album.title}</span>
+        {#if results.preview}<span class="sub">
+            {album.artist} · {year(album.release_date)}
+          </span>{/if}
+      </span>
     </a>
-    <p class="sub"><a href="#/artist/{album.artist_id}">{album.artist}</a></p>
-    <p class="data">
-      {[year(album.release_date), kind(album), count(album.tracks, "song")]
-        .filter(Boolean)
-        .join(" · ")}
-    </p>
+    {#if !results.preview}<p class="sub"><a href="#/artist/{album.artist_id}">{album.artist}</a></p>
+      <p class="data">
+        {[year(album.release_date), kind(album), count(album.tracks, "song")]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>{/if}
   {/snippet}
   {#snippet head()}
     <th>Album</th>

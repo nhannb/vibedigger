@@ -139,7 +139,7 @@ body {
 .rail nav .kicker {
   margin: 0 0.85rem 0.6rem;
 }
-.rail nav a {
+.rail nav :is(a, .add-music) {
   display: flex;
   align-items: center;
   gap: 0.8rem;
@@ -148,10 +148,17 @@ body {
   border-radius: var(--radius);
   font-weight: 500;
 }
-.rail nav a:hover {
+.rail nav .add-music {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  font: inherit;
+}
+.rail nav :is(a, .add-music):hover {
   background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-.rail nav a[aria-current] {
+.rail nav :is(a, .add-music)[aria-current] {
   color: var(--paper);
   background: var(--text);
 }

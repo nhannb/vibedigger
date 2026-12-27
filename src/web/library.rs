@@ -19,6 +19,8 @@ pub struct ListQuery {
     page: u32,
     #[serde(default)]
     search: String,
+    #[serde(default)]
+    metadata: bool,
 }
 
 impl ListQuery {
@@ -248,6 +250,7 @@ pub struct AlbumRow {
 #[serde(default)]
 pub struct TrackQuery {
     page: u32,
+    metadata: bool,
     search: String,
     artist: String,
     album: String,
@@ -271,7 +274,10 @@ pub async fn tracks(
     // Match literal substrings. A second copy of a track must not add a row.
     const FROM: &str = "FROM track t JOIN album a ON a.id = t.album_id
         JOIN artist r ON r.id = a.artist_id
-        WHERE instr(lower(t.title), lower(?1)) > 0
+        WHERE (instr(lower(t.title), lower(?1)) > 0 OR (?5 AND (
+            instr(lower(t.artist_credit), lower(?1)) > 0
+            OR instr(lower(r.name), lower(?1)) > 0
+            OR instr(lower(a.title), lower(?1)) > 0)))
           AND (instr(lower(t.artist_credit), lower(?2)) > 0 OR instr(lower(r.name), lower(?2)) > 0)
           AND instr(lower(a.title), lower(?3)) > 0
           AND (?4 = '' OR (substr(a.release_date,1,4) GLOB '[0-9][0-9][0-9][0-9]' AND
@@ -284,7 +290,7 @@ pub async fn tracks(
         page(c, &format!("SELECT count(*) {FROM}"),
             &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id
                 {FROM} ORDER BY t.title COLLATE NOCASE, t.id"),
-            params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim()],
+            params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim(),query.metadata],
             i64::from(query.page) * PAGE_SIZE,
             |row| Ok(TrackHit {id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
     }).await?;
@@ -320,7 +326,9 @@ pub async fn albums(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<ListedAlbum>>, Failure> {
     let rows = app.db.read(move |c| {
-        let filter = format!("WHERE title_key LIKE ?1 ESCAPE '\\' AND {ALBUM_HAS_FILES}
+        let filter = format!("WHERE (title_key LIKE ?1 ESCAPE '\\' OR (?2 AND EXISTS (SELECT 1 FROM artist WHERE artist.id = album.artist_id
+                                          AND artist.name_key LIKE ?1 ESCAPE '\\')))
+            AND {ALBUM_HAS_FILES}
             AND (family_id IS NULL OR album.id = (
                 SELECT sibling.id FROM album sibling
                 WHERE sibling.family_id = album.family_id
@@ -333,7 +341,7 @@ pub async fn albums(
             c,
             &format!("SELECT count(*) FROM album {filter}"),
             &format!("{ALBUM} {filter} ORDER BY title_key, album.id"),
-            params![query.pattern()],
+            params![query.pattern(), query.metadata],
             query.offset(),
             album_row,
         )?;
