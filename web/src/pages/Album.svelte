@@ -130,7 +130,7 @@
   $effect(() => {
     if (!album) return;
     trail.items = [
-      { text: "Albums", href: "#/albums" },
+      { text: "Albums", href: "#/library/albums" },
       { text: album.artist, href: `#/artist/${album.artist_id}` },
       { text: album.title },
     ];

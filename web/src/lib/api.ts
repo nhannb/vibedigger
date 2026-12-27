@@ -515,3 +515,12 @@ export interface TorrentOffer {
   quality: string | null;
   refusal: string | null;
 }
+
+export interface TrackHit {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  album_id: number;
+  year: string;
+}

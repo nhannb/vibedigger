@@ -53,7 +53,8 @@
     void load();
   });
   $effect(() => {
-    if (artist) trail.items = [{ text: "Artists", href: "#/artists" }, { text: artist.name }];
+    if (artist)
+      trail.items = [{ text: "Artists", href: "#/library/artists" }, { text: artist.name }];
   });
   $effect(() => {
     // Reads the releases if the list is old.

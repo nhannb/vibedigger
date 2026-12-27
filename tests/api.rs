@@ -86,6 +86,25 @@ async fn tracks_filter_local_copies_by_title_artist_album_and_year() {
 }
 
 #[tokio::test]
+async fn unified_search_matches_artist_and_album_metadata() {
+    let (_folder, _db, router) = app(LIBRARY).await;
+    for (path, expected) in [
+        ("albums?search=air", 0),
+        ("albums?search=air&metadata=true", 1),
+        ("tracks?search=air", 0),
+        ("tracks?search=air&metadata=true", 1),
+        ("tracks?search=safari&metadata=true", 1),
+        ("tracks?search=air&metadata=true&year=1999", 0),
+    ] {
+        assert_eq!(
+            json(&router, &format!("/api/{path}")).await["total"],
+            expected,
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn health_and_page_files() {
     let (_folder, db, router) = app("").await;
     assert_eq!(json(&router, "/api/health").await["database"], "ok");

@@ -158,7 +158,7 @@ sent without conversion. All browsers play MP3, FLAC, and AAC. ALAC plays mainly
 
 ## Add music
 
-Use **Add music** to find an artist or album that is not in your library. vibedigger searches Deezer,
+Use **Add music → Find music** to find an artist or album that is not in your library. vibedigger searches Deezer,
 then iTunes, then MusicBrainz, and shows the first result. Buttons on the page search the other
 services. Select an artist to follow them, or an album to download its songs.
 
@@ -286,7 +286,7 @@ the qBittorrent folder `/data/music` is `/mnt/torrents/music` for vibedigger.
 
 1. Put albums or songs in the import folder (default: `/data/import`). It must not be inside the music
    or downloads folder. On the same volume, files are moved without copying.
-2. Open **Import**. vibedigger proposes a release for each album from its tags, or from its folder and
+2. Open **Add music → Import files**. vibedigger proposes a release for each album from its tags, or from its folder and
    file names. If nothing matches, it proposes nothing. The list shows how sure each match is and marks a
    match below 85% as doubtful.
 3. Review the match. You can select another release, search for one, change the song for a file, or
@@ -340,7 +340,9 @@ Existing lyrics are never overwritten, and they move with their song.
 
 ## Tracks and playlists
 
-Search **Tracks** with a title, or combine it with filters such as
+Search **Library** by artist, album, or track. **All** previews matches by type. Use the
+**Artists**, **Albums**, or **Tracks** tab to see more matches without retyping the query.
+In **Tracks**, search by title, artist, or album, or combine the query with filters such as
 `Marry Me artist:Train album:"Save Me San Francisco" year:2009`. Use `year:2000-2009`
 for an inclusive range, or `year:>2009` and `year:<2009` for strict comparisons.
 

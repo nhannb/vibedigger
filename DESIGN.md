@@ -81,7 +81,15 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 - Use small images for cards and portraits, and a single image for complete covers.
 - Load images lazily and send no referrer.
 
-## Artists and albums
+## Library
+
+Use one Library destination with All, Artists, Albums and Tracks views. Keep the query when
+switching views, and start the selected view at its first page. The tabs show matching totals.
+All previews up to three artists, four albums and five tracks. Hide empty sections, and offer
+View all when the preview omits results. Album searches match title or artist. Track searches
+match title, artist or album. Artist and album artwork use compact rows in the overview.
+
+### Artists and albums
 
 - Both pages open as a grid and can change to a table. Each page remembers its view.
 - A grid has five items per row on a wide screen and two on a phone.
@@ -89,9 +97,15 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 - An album card has two links: one to the album and one to its artist.
 - Search, page numbers, and the address of the page work the same in both views.
 
-## Tracks
+### Tracks
 
-Use one live search box. Bare words match the title. Support artist:, album: and year: filters, quoted phrases, year ranges and inequalities. Link each result to its album.
+Show help for artist:, album: and year: filters in the Tracks view. Support quoted filter values,
+year ranges and inequalities. Link each result to its album.
+
+## Add music
+
+Use one Add music entry under Manage. Open a dialog with Find music for catalogue search and
+Import files for the server-side import folder. Keep the current page in place while choosing.
 
 ## Playlists
 

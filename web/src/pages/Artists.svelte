@@ -1,19 +1,22 @@
 <script lang="ts">
   import type { Artist } from "../lib/api.ts";
   import { count, number } from "../lib/format.ts";
+  import type { LibraryResults } from "../lib/libraryResults.ts";
   import List from "../lib/List.svelte";
   import Portrait from "../lib/Portrait.svelte";
 
-  let { version }: { version: number } = $props();
+  let { results }: { results: LibraryResults<Artist> } = $props();
 </script>
 
-<List source="artists" title="Artists" empty="No music has been found yet." searchable {version}>
+<List source="artists" empty="No music has been found yet." {results}>
   {#snippet card(artist: Artist)}
-    <a class="artist" href="#/artist/{artist.id}">
+    <a class={results.preview ? "preview-card" : "artist"} href="#/artist/{artist.id}">
       <Portrait url={artist.image_url} name={artist.name} />
       <span class="title">{artist.name}</span>
     </a>
-    <p class="sub">{count(artist.albums, "album")} · {count(artist.tracks, "song")}</p>
+    {#if !results.preview}<p class="sub">
+        {count(artist.albums, "album")} · {count(artist.tracks, "song")}
+      </p>{/if}
   {/snippet}
   {#snippet head()}
     <th>Artist</th>

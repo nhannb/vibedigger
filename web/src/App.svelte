@@ -8,13 +8,12 @@
   import Status from "./lib/Status.svelte";
   import { savedTheme, themes, useTheme } from "./lib/theme.ts";
   import { trail, type Crumb } from "./lib/trail.svelte.ts";
+  import AddMusic from "./lib/AddMusic.svelte";
+  import LibraryPage from "./pages/Library.svelte";
   import Album from "./pages/Album.svelte";
   import Playlists from "./pages/Playlists.svelte";
   import PlaylistPicker from "./lib/PlaylistPicker.svelte";
-  import Tracks from "./pages/Tracks.svelte";
-  import Albums from "./pages/Albums.svelte";
   import Artist from "./pages/Artist.svelte";
-  import Artists from "./pages/Artists.svelte";
   import Discover from "./pages/Discover.svelte";
   import Downloads from "./pages/Downloads.svelte";
   import Files from "./pages/Files.svelte";
@@ -68,10 +67,11 @@
   }
 
   const groups = [
-    { title: "Library", pages: ["artists", "albums", "tracks", "playlists", "discover"] },
-    { title: "Manage", pages: ["search", "import", "downloads", "tidy", "settings"] },
+    { title: "Library", pages: ["library", "playlists", "discover"] },
+    { title: "Manage", pages: ["search", "downloads", "tidy", "settings"] },
   ] as const;
   const names = {
+    library: "Library",
     artists: "Artists",
     albums: "Albums",
     tracks: "Tracks",
@@ -89,7 +89,11 @@
 
   /** The list that the page belongs to. */
   const section = $derived(
-    route.page === "artist" ? "artists" : route.page === "album" ? "albums" : route.page,
+    route.page === "artist" || route.page === "album"
+      ? "library"
+      : route.page === "import"
+        ? "search"
+        : route.page,
   );
   const crumbs = $derived.by((): Crumb[] => {
     if (route.page === "artist" || route.page === "album") {
@@ -97,10 +101,21 @@
         ? trail.items
         : [{ text: names[`${route.page}s`], href: `#/${route.page}s` }];
     }
+    if (route.page === "library") return [{ text: "Library" }];
+    if (route.page === "import")
+      return [{ text: "Manage" }, { text: "Add music" }, { text: "Import files" }];
     const group = groups.find((g) => (g.pages as readonly string[]).includes(route.page));
     const name = names[route.page as keyof typeof names];
     return name && group ? [{ text: group.title }, { text: name }] : [];
   });
+
+  let addMusic: ReturnType<typeof AddMusic>;
+
+  async function chooseMusic() {
+    closeMenu();
+    await tick();
+    addMusic.open();
+  }
 
   let main = $state<HTMLElement>();
   let menuOpen = $state(false);
@@ -110,7 +125,7 @@
   async function openMenu() {
     menuOpen = true;
     await tick();
-    rail?.querySelector<HTMLElement>("nav a")?.focus();
+    rail?.querySelector<HTMLElement>("nav a, nav button")?.focus();
   }
 
   function closeMenu() {
@@ -135,20 +150,32 @@
     <div class="shade" role="presentation" onclick={closeMenu}></div>
   {/if}
   <div id="menu" class={["rail", menuOpen && "open"]} bind:this={rail}>
-    <a class="name" href="#/artists">vibedigger</a>
+    <a class="name" href="#/library">vibedigger</a>
     {#each groups as group (group.title)}
       <nav aria-label={group.title}>
         <p class="kicker">{group.title}</p>
         {#each group.pages as page (page)}
-          <a href="#/{page}" aria-current={section === page ? "page" : undefined}>
-            <Icon name={page} />
-            {names[page]}
-            {#if page === "downloads" && library && library.downloading > 0}
-              <span class="count">
-                {number(library.downloading)}<span class="hidden"> downloading</span>
-              </span>
-            {/if}
-          </a>
+          {#if page === "search"}
+            <button
+              class="add-music"
+              type="button"
+              aria-haspopup="dialog"
+              aria-current={section === page ? "page" : undefined}
+              onclick={chooseMusic}
+            >
+              <Icon name="search" /> Add music
+            </button>
+          {:else}
+            <a href="#/{page}" aria-current={section === page ? "page" : undefined}>
+              <Icon name={page} />
+              {names[page]}
+              {#if page === "downloads" && library && library.downloading > 0}
+                <span class="count">
+                  {number(library.downloading)}<span class="hidden"> downloading</span>
+                </span>
+              {/if}
+            </a>
+          {/if}
         {/each}
       </nav>
     {/each}
@@ -221,12 +248,10 @@
     {/if}
 
     <main id="main" tabindex="-1" bind:this={main}>
-      {#if route.page === "artists"}
-        <Artists {version} />
-      {:else if route.page === "albums"}
-        <Albums {version} />
-      {:else if route.page === "playlists"}<Playlists {version} />{:else if route.page === "tracks"}
-        <Tracks {version} />
+      {#if route.page === "library"}
+        <LibraryPage {version} />
+      {:else if route.page === "playlists"}
+        <Playlists {version} />
       {:else if route.page === "artist"}
         {#key route.argument}
           <Artist id={Number(route.argument)} {version} />
@@ -258,6 +283,6 @@
         <p>This page does not exist.</p>
       {/if}
     </main>
-    <Player /><PlaylistPicker />
+    <Player /><PlaylistPicker /><AddMusic bind:this={addMusic} />
   </div>
 </div>

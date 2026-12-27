@@ -200,7 +200,7 @@
           >
             <Icon name="shuffle" />
           </button>
-          <a href="#/tracks"><Icon name="search" /> Add tracks</a>
+          <a href="#/library/tracks"><Icon name="search" /> Add tracks</a>
           <div class="management">
             <button
               class="icon-action"
