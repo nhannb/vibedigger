@@ -34,14 +34,22 @@ const SAME_LENGTH_MS: u64 = 3000;
 const OTHER_LENGTH_MS: u64 = 10_000;
 
 pub fn same_song(a: &Track<'_>, b: &Track<'_>) -> Same {
+    if shares_id(a, b) {
+        return Same::Yes;
+    }
+    by_description(a, b)
+}
+
+fn shares_id(a: &Track, b: &Track) -> bool {
     let shared = |a: Option<&str>, b: Option<&str>| {
         a.zip(b)
             .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b))
     };
     // Different ids prove nothing: one recording can have several.
-    if shared(a.recording_mbid, b.recording_mbid) || shared(a.isrc, b.isrc) {
-        return Same::Yes;
-    }
+    shared(a.recording_mbid, b.recording_mbid) || shared(a.isrc, b.isrc)
+}
+
+fn by_description(a: &Track, b: &Track) -> Same {
     if song_key(a.title) != song_key(b.title) {
         return Same::No;
     }
@@ -56,6 +64,36 @@ pub fn same_song(a: &Track<'_>, b: &Track<'_>) -> Same {
     } else {
         Same::Unclear
     }
+}
+
+/// A catalogue match can suppress a download or move a file. Do not infer
+/// identical performances from similar lengths after discarding guest credits.
+/// A service can put the same guest on either the title or the artist.
+pub fn same_recording(a: &Track<'_>, b: &Track<'_>) -> Same {
+    if shares_id(a, b) {
+        return Same::Yes;
+    }
+    let evidence = by_description(a, b);
+    if evidence == Same::Yes && guests(a) != guests(b) {
+        return Same::Unclear;
+    }
+    evidence
+}
+
+fn guests(track: &Track<'_>) -> Vec<String> {
+    static GUEST: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)(?:[(\[]\s*(?:feat(?:uring)?|ft|with)|\s+(?:feat(?:uring)?|ft))\.?\s+([^()\[\]]+)",
+        )
+    });
+    let mut names: Vec<_> = [track.title, track.artist]
+        .into_iter()
+        .flat_map(|s| GUEST.captures_iter(s))
+        .map(|m| name_key(&m[1]))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// For each track, the position of the first one that is the same song.
@@ -74,7 +112,7 @@ pub fn group_songs(tracks: &[Track<'_>]) -> Vec<usize> {
         // longer than the last, does not become one song.
         let first = known.or_else(|| {
             let mut firsts = titled.iter().copied();
-            firsts.find(|&other| same_song(&tracks[other], track) == Same::Yes)
+            firsts.find(|&other| same_recording(&tracks[other], track) == Same::Yes)
         });
         let first = first.unwrap_or(i);
         if first == i {
@@ -152,6 +190,54 @@ mod tests {
         }
         assert_eq!(song_key("Lift"), "lift");
         assert_eq!(song_key("(Remastered)"), "(remastered)");
+    }
+
+    #[test]
+    fn only_a_shared_id_can_override_conflicting_guests() {
+        let solo = Track {
+            isrc: Some("one"),
+            ..HALO
+        };
+        let duet = Track {
+            title: "Halo (with Guest)",
+            isrc: Some("two"),
+            ..HALO
+        };
+        let credited = Track {
+            artist: "Beyoncé feat. Guest",
+            ..HALO
+        };
+        assert_eq!(same_recording(&solo, &duet), Same::Unclear);
+        assert_eq!(same_recording(&duet, &credited), Same::Yes);
+        assert_eq!(
+            same_recording(
+                &duet,
+                &Track {
+                    title: "Halo (feat. Other)",
+                    ..HALO
+                }
+            ),
+            Same::Unclear
+        );
+        assert_eq!(
+            same_recording(
+                &solo,
+                &Track {
+                    isrc: Some("ONE"),
+                    ..duet
+                }
+            ),
+            Same::Yes
+        );
+        assert_eq!(group_songs(&[solo, duet, credited]), [0, 1, 1]);
+        for title in [
+            "Halo (Live)",
+            "Halo (Acoustic)",
+            "Halo (Remix)",
+            "Halo (Instrumental)",
+        ] {
+            assert_eq!(same_recording(&solo, &Track { title, ..HALO }), Same::No);
+        }
     }
 
     #[test]
