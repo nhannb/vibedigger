@@ -40,3 +40,21 @@ fn check_and_scan_report_what_they_find() {
     assert!(good && text.contains("\"unreadable\": 1"), "{text}");
     assert!(!run("dance", root.path()).0);
 }
+
+#[test]
+fn verified_scan_records_an_unreadable_file_without_moving_it() {
+    let root = tempfile::tempdir().unwrap();
+    let music = root.path().join("music");
+    fs::create_dir(&music).unwrap();
+    let file = music.join("broken.mp3");
+    fs::write(&file, "not music").unwrap();
+
+    let (good, text) = run("scan --verify", root.path());
+    assert!(good && text.contains("\"unreadable\": 1"), "{text}");
+    let db = rusqlite::Connection::open(root.path().join("data/vibedigger.db")).unwrap();
+    let state: String = db
+        .query_row("SELECT verify_state FROM file", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(state, "failed");
+    assert_eq!(fs::read_to_string(file).unwrap(), "not music");
+}

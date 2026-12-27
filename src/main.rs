@@ -26,7 +26,7 @@ const HELP: &str = "\
 Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
-  scan       Compare the music folder with the library once
+  preview    Report proposed recording and album matches without changing the library\n  scan       Compare the music folder with the library once (--verify checks indexed audio)
   check      Check the settings, folders, database and outside services
              (--offline leaves out the services)
   version    Print the version
@@ -39,6 +39,7 @@ fn main() -> ExitCode {
     let result = match command.as_deref() {
         None | Some("serve") => serve(),
         Some("scan") => run_scan(),
+        Some("preview") => run_preview(),
         Some("check") => run_check(),
         Some("version" | "--version") => {
             println!("{APP_NAME} {APP_VERSION}");
@@ -100,15 +101,42 @@ fn start_logging() {
         .init();
 }
 
+fn run_preview() -> anyhow::Result<ExitCode> {
+    let config = load_config()?;
+    let music = config.library.music_dir.canonicalize()?;
+    vibedigger::library::preview::report(
+        &config.database_file(),
+        |_, path| {
+            let path = vibedigger::contracts::LibraryPath::new(path).ok()?;
+            let file = music.join(path.as_str()).canonicalize().ok()?;
+            if !file.starts_with(&music) {
+                return None;
+            }
+            vibedigger::library::tags::read(&file)
+                .ok()
+                .map(|(_, tags)| tags)
+        },
+        std::io::stdout().lock(),
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run_scan() -> anyhow::Result<ExitCode> {
     start_logging();
     let config = load_config()?;
     let db = Db::open(&config.database_file())?;
+    let verify = std::env::args().skip(2).any(|arg| arg == "--verify");
+    let providers = verify.then(|| Providers::new(&config)).transpose()?;
     let report = runtime()?.block_on(async move {
-        let music_dir = config.library.music_dir;
-        let task = move || scan::scan(&db, &music_dir, false, &Progress::default());
-        tokio::task::spawn_blocking(task).await
-    })??;
+        let scan_db = db.clone();
+        let music_dir = config.library.music_dir.clone();
+        let task = move || scan::scan(&scan_db, &music_dir, false, &Progress::default());
+        let report = tokio::task::spawn_blocking(task).await??;
+        if let Some(providers) = providers {
+            DownloadJob::verify_library(&db, &providers, &config.library.music_dir).await?;
+        }
+        Ok::<_, anyhow::Error>(report)
+    })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(ExitCode::SUCCESS)
 }

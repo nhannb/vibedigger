@@ -41,6 +41,8 @@ pub struct SongTags {
     pub disc: Option<u32>,
     pub number: Option<u32>,
     pub date: Option<String>,
+    pub release_mbid: Option<String>,
+    pub original_date: Option<String>,
     pub kind: Option<ReleaseKind>,
     pub isrc: Option<String>,
     pub recording_mbid: Option<String>,
@@ -114,6 +116,8 @@ fn song_tags(tag: &Tag) -> SongTags {
         album: text(ItemKey::AlbumTitle),
         disc: tag.disk().filter(|&disc| disc > 0),
         number: tag.track().filter(|&number| number > 0),
+        release_mbid: text(ItemKey::MusicBrainzReleaseId).filter(|v| is_mbid(v)),
+        original_date: text(ItemKey::OriginalReleaseDate),
         date: text(ItemKey::RecordingDate)
             .or_else(|| text(ItemKey::ReleaseDate))
             .or_else(|| text(ItemKey::Year))
