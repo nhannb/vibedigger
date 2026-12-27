@@ -68,6 +68,14 @@ Replace `/path/to/data` with the folder that contains your `music` folder, then 
 AI agents wrote most of this project, with some human review. It is new, so keep a backup of your music.
 The published image supports x86-64 only.
 
+## Scan and verify an existing library
+
+Run `vibedigger scan --verify` to index the music folder and check unchecked audio files
+with the same checks used for downloads. Configure AcoustID to check recording matches.
+The scan records the result for each file in the database. It does not retag, move, or
+quarantine files. A fresh import can use a separate `VIBEDIGGER_DATA_DIR` and a read-only
+music mount. The command does not start automatic maintenance.
+
 ## Preview recording and album matches
 
 Run `vibedigger preview > preview.ndjson` with the existing database and music folder available.

@@ -1561,7 +1561,7 @@ impl DownloadJob {
         let Some(song) = song else {
             return Err(Stop::Give("The song is no longer listed".into()));
         };
-        let checked = self.examine(&file, &song).await?;
+        let checked = Self::examine(&self.providers, &file, &song).await?;
         let is_upgrade = row.reason == "upgrade";
         let id = row.id;
         let bad = match checked {
@@ -1618,7 +1618,75 @@ impl DownloadJob {
         })
     }
 
-    async fn examine(&self, file: &Path, song: &Song) -> Result<Checked, Stop> {
+    /// Check indexed audio without importing, moving or quarantining it.
+    pub async fn verify_library(
+        db: &Db,
+        providers: &Providers,
+        music: &Path,
+    ) -> anyhow::Result<()> {
+        let root = music.canonicalize()?;
+        let mut last_id = 0;
+        loop {
+            let next = db
+                .read(move |c| {
+                    c.query_row(
+                        "SELECT f.id, f.path, coalesce(t.title, ''), coalesce(t.artist_credit, '')
+                     FROM file f LEFT JOIN track t ON t.id = f.track_id
+                     WHERE f.id > ?1 AND f.missing_since IS NULL AND f.verify_state = 'unchecked'
+                     ORDER BY f.id LIMIT 1",
+                        [last_id],
+                        |row| {
+                            Ok((
+                                row.get::<_, i64>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                })
+                .await?;
+            let Some((id, path, title, artist)) = next else {
+                break;
+            };
+            last_id = id;
+            let path = LibraryPath::new(path)?;
+            let full = root.join(path.as_str());
+            let full = match full.canonicalize() {
+                Ok(full) if full.starts_with(&root) => full,
+                _ => continue,
+            };
+            let song = Song {
+                title,
+                artist,
+                seconds: None,
+                aliases: Vec::new(),
+            };
+            let (state, reason) = match Self::examine(providers, &full, &song).await {
+                Ok(Checked::Good {
+                    is_sure: true,
+                    reason,
+                    ..
+                }) => ("verified", reason),
+                Ok(Checked::Good { reason, .. }) => ("unverified", reason),
+                Ok(Checked::Bad(reason)) => ("failed", reason),
+                Err(_) => anyhow::bail!("Could not complete the audio check for file {id}"),
+            };
+            db.write(move |c| {
+                c.execute(
+                    "UPDATE file SET verify_state = ?2, verify_reason = ?3
+                     WHERE id = ?1 AND path = ?4 AND verify_state = 'unchecked'",
+                    params![id, state, reason, path.as_str()],
+                )?;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn examine(providers: &Providers, file: &Path, song: &Song) -> Result<Checked, Stop> {
         let bad = |reason: String| Ok(Checked::Bad(reason));
         let path = file.to_owned();
         let read = tokio::task::spawn_blocking(move || tags::read(&path)).await;
@@ -1675,7 +1743,7 @@ impl DownloadJob {
                 reason,
             })
         };
-        let Some(sounds) = self.providers.sounds.as_deref() else {
+        let Some(sounds) = providers.sounds.as_deref() else {
             return good(false, "Fingerprint checks are not set up".into());
         };
         let print = match measure::fingerprint(file).await {
@@ -1710,7 +1778,7 @@ impl DownloadJob {
                 if asked.len() == 3 {
                     break;
                 }
-                let titles = self.providers.recordings.other_titles(&recording.id).await;
+                let titles = providers.recordings.other_titles(&recording.id).await;
                 if let Outcome::Results(titles) = titles {
                     recording.other_titles = titles;
                 }
