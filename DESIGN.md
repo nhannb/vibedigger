@@ -55,7 +55,9 @@ Missing songs are amber, not red. A library with many gaps must not look like a 
 
 - Navigation is a rail on the left. Below 760 px it becomes a menu that closes with Escape and returns
   focus to its button.
-- Above each page are its breadcrumbs and links to problems in the library.
+- Keep breadcrumbs and links to library problems above the page. The desktop rail is 16rem wide.
+- Library and playlist search fields center a leading magnifier beside the text. Library tabs and the view switch share a wrapping row.
+- Preview rows emphasize the record title, with artist and year in secondary text.
 - A scan that runs or failed is shown above the page content, with its recovery action.
 - Controls on a phone are at least 44 px high.
 - Artwork is square with 5 px corners. Surfaces are flat. Rows have thin dividers.
@@ -85,7 +87,7 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 Use one Library destination with All, Artists, Albums and Tracks views. Keep the query when
 switching views, and start the selected view at its first page. The tabs show matching totals.
-All previews up to three artists, four albums and five tracks. Hide empty sections, and offer
+All previews up to three artists, three albums and five tracks. Hide empty sections, and offer
 View all when the preview omits results. Album searches match title or artist. Track searches
 match title, artist or album. Artist and album artwork use compact rows in the overview.
 
@@ -100,12 +102,13 @@ match title, artist or album. Artist and album artwork use compact rows in the o
 ### Tracks
 
 Show help for artist:, album: and year: filters in the Tracks view. Support quoted filter values,
-year ranges and inequalities. Link each result to its album.
+year ranges and inequalities. Pair each track with its cover, emphasize the song title and keep the artist, album link and year secondary.
 
 ## Add music
 
-Use one Add music entry under Manage. Open a dialog with Find music for catalogue search and
-Import files for the server-side import folder. Keep the current page in place while choosing.
+Add music opens Find music directly. Use tabs for catalogue search and Import files, with
+separate addresses for browser history. Keep search results and the draft while switching tabs.
+Review individual imports on their own page before moving files.
 
 ## Playlists
 
@@ -115,6 +118,7 @@ handle or arrow buttons. Add local tracks from Tracks, an album or the player. A
 per playlist. M3U8 paths are relative to the music folder. Skip unavailable songs during playback
 and export, and keep them visible in the list.
 
+Use themed modal forms for playlist names and deletion. Keep failed edits in the open form.
 Keep Play and Add tracks labeled. Use named icon buttons for shuffle, playlist management
 and track actions. Show a compact duration beside the track count. Put sync details behind
 How sync works. The picker has searchable artwork rows, inline creation and a confirmation.

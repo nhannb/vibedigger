@@ -9,7 +9,8 @@
     type Opened,
   } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
-  import { thumbnail } from "../lib/thumbnail.ts";
+  import Icon from "../lib/Icon.svelte";
+  import Portrait from "../lib/Portrait.svelte";
   import { count, kind, year } from "../lib/format.ts";
   import { address, route } from "../lib/route.svelte.ts";
   import SameName from "../lib/SameName.svelte";
@@ -35,7 +36,14 @@
     }
     if (mine === latest) isBusy = false;
   }
+  let submitted: string | undefined;
   $effect(() => {
+    if (route.page !== "search" || submitted === route.search) return;
+    submitted = route.search;
+    latest++;
+    isBusy = false;
+    question = undefined;
+    error = "";
     text = route.search;
     found = undefined;
     if (route.search) void search(route.search);
@@ -54,13 +62,15 @@
     [question, error, isBusy] = [undefined, "", true];
     try {
       const opened = await call<Opened>("POST", "search/open", { ...what, ...answer });
+      if (route.page !== "search") return;
       if (opened.ask) question = { what, ask: opened.ask };
       else if (opened.album) location.hash = `#/album/${opened.album}`;
       else location.hash = `#/artist/${opened.artist}`;
     } catch (reason) {
       error = (reason as Error).message;
+    } finally {
+      isBusy = false;
     }
-    isBusy = false;
   }
 
   function openArtist(one: FoundArtist) {
@@ -89,13 +99,16 @@
       .join(" · ");
 </script>
 
-<p class="kicker">Manage / Search</p>
-<h1>Add music</h1>
 <form onsubmit={submit}>
-  <label>
-    <span class="quiet">Artist or album</span>
-    <input type="search" bind:value={text} />
-  </label>
+  <div class="search-field">
+    <Icon name="magnify" />
+    <input
+      type="search"
+      aria-label="Artist or album"
+      placeholder="Search for an artist or album"
+      bind:value={text}
+    />
+  </div>
   <button type="submit" class="primary" disabled={isBusy || !text.trim()}>Search</button>
 </form>
 
@@ -145,11 +158,7 @@
   <ul class="artists">
     {#each found.artists as one (one.id)}
       <li>
-        {#if one.image_url}
-          <img src={thumbnail(one.image_url)} alt="" loading="lazy" referrerpolicy="no-referrer" />
-        {:else}
-          <span class="blank" aria-hidden="true">{one.name.slice(0, 1)}</span>
-        {/if}
+        <div class="portrait"><Portrait url={one.image_url} name={one.name} /></div>
         <div>
           <button type="button" disabled={isBusy} onclick={() => openArtist(one)}>
             {one.name}
@@ -184,20 +193,11 @@
 <style>
   form {
     display: flex;
-    flex-wrap: wrap;
-    align-items: end;
+    align-items: stretch;
     gap: 0.75rem;
   }
-  label {
-    flex: 0 1 26rem;
-  }
-  label span {
-    display: block;
-    margin-bottom: 0.25rem;
-  }
-  input[type="search"] {
-    width: 100%;
-    margin: 0;
+  .search-field {
+    flex: 1;
   }
   h2 {
     margin: 2rem 0 0.75rem;
@@ -210,7 +210,7 @@
   }
   .artists {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
     gap: 1rem 1.5rem;
     list-style: none;
     padding: 0;
@@ -224,17 +224,9 @@
     margin: 0.3rem 0 0;
     font-size: 0.85rem;
   }
-  img,
-  .blank {
+  .portrait {
     flex: none;
-    display: grid;
-    place-items: center;
-    width: 4rem;
-    height: 4rem;
-    object-fit: cover;
-    color: var(--quiet);
-    background: var(--raised);
-    border-radius: var(--radius);
+    width: 4.65rem;
   }
   .card {
     display: block;

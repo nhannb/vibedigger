@@ -5,5 +5,6 @@ export interface LibraryResults<T> {
   error?: string;
   preview?: number;
   more?: string;
+  view?: string;
   label: string;
 }

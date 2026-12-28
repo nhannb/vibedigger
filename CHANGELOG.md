@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.2]
+
+- Browse artists, albums and tracks from one Library search, with aligned artwork,
+  quieter album links and a remembered grid or list view.
+- Open Add music directly and switch between Find music and Import files without losing a search.
+- Create, rename, copy and delete playlists in themed dialogs.
+- Widen the sidebar and align navigation, search fields and controls across themes.
+- Group featured credits under the lead artist and improve matching across releases.
+- Verify indexed audio during a one-shot scan.
+
 ## [0.4.1]
 
 - Load suggested artist portraits even when some recommendations fail.

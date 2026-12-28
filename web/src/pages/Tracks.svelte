@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { TrackHit } from "../lib/api.ts";
+  import Cover from "../lib/Cover.svelte";
   import Icon from "../lib/Icon.svelte";
   import type { LibraryResults } from "../lib/libraryResults.ts";
   import List from "../lib/List.svelte";
@@ -13,8 +14,18 @@
       <span class="hidden">Playlist</span>
     </th>{/snippet}
   {#snippet row(hit: TrackHit)}
-    <td>{hit.title}<br /><span class="quiet">{hit.artist}</span></td>
-    <td><a href="#/album/{hit.album_id}">{hit.album}</a> {hit.year}</td><td class="number">
+    <td>
+      <div class="song">
+        <Cover title={hit.album} url={hit.cover_url ?? `/api/albums/${hit.album_id}/cover`} />
+        <div><strong>{hit.title}</strong><br /><span class="quiet">{hit.artist}</span></div>
+      </div>
+    </td>
+    <td>
+      <a class="album" href="#/album/{hit.album_id}">{hit.album}</a>{#if hit.year}
+        · <span class="data">
+          {hit.year}
+        </span>{/if}
+    </td><td class="number">
       <button
         class="icon-action"
         aria-label="Add {hit.title} to playlist"
@@ -26,3 +37,24 @@
     </td>
   {/snippet}
 </List>
+
+<style>
+  .song {
+    display: grid;
+    grid-template-columns: 2.85rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.8rem;
+  }
+  .song .quiet,
+  .album {
+    font-size: 0.91rem;
+  }
+  .album {
+    color: var(--quiet);
+    font-weight: 400;
+  }
+  .data {
+    font: 0.79rem var(--mono);
+    color: var(--quiet);
+  }
+</style>

@@ -54,6 +54,18 @@ const LIBRARY: &str = "
         (NULL, 'bad.flac', 1, 1, NULL, NULL, 1, NULL, 'broken'), (NULL, 'x.mp3', 1, 1, 'mp3', 128, 1, NULL, NULL);";
 
 #[tokio::test]
+async fn tracks_include_album_art_when_available() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    let hits = json(&router, "/api/tracks").await;
+    assert_eq!(hits["items"][0].get("cover_url"), Some(&Value::Null));
+    db.write(|t| t.execute_batch("UPDATE album SET cover_url = 'cover.jpg' WHERE id = 2"))
+        .await
+        .unwrap();
+    let hits = json(&router, "/api/tracks").await;
+    assert_eq!(hits["items"][0]["cover_url"], "cover.jpg");
+}
+
+#[tokio::test]
 async fn tracks_filter_local_copies_by_title_artist_album_and_year() {
     let (_folder, _db, router) = app(LIBRARY).await;
     let hits = json(

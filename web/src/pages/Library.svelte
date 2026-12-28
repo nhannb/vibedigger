@@ -32,6 +32,15 @@
     }, 200);
   }
 
+  let views = $state<Record<string, string>>({});
+  const view = $derived(
+    views[route.argument] ?? localStorage.getItem("view:" + route.argument) ?? "grid",
+  );
+  function show(next: string) {
+    views[route.argument] = next;
+    localStorage.setItem("view:" + route.argument, next);
+  }
+
   function load<T>(tab: LibraryTab, limit: number) {
     let result = $state.raw<{ page?: Page<T>; error?: string }>({});
     const query = $derived.by(() => {
@@ -64,6 +73,7 @@
     return () =>
       ({
         ...result,
+        view,
         label: labels[tab],
         preview: route.argument ? undefined : limit,
         more: libraryAddress(tab, draft.trim()),
@@ -71,7 +81,7 @@
   }
 
   const artists = load<Artist>("artists", 3);
-  const albums = load<ListedAlbum>("albums", 4);
+  const albums = load<ListedAlbum>("albums", 3);
   const tracks = load<TrackHit>("tracks", 5);
   const results = { artists, albums, tracks };
   const counts = $derived([artists().page?.total, albums().page?.total, tracks().page?.total]);
@@ -79,7 +89,7 @@
 </script>
 
 <h1>Library</h1>
-<div class="search">
+<div class="search-field">
   <Icon name="magnify" />
   <input
     type="search"
@@ -90,17 +100,39 @@
   />
 </div>
 
-<nav class="tabs" aria-label="Library results">
-  {#each tabs as tab (tab)}
-    {const total = $derived(tab ? results[tab]().page?.total : undefined)}
-    <a
-      href={libraryAddress(tab, draft.trim())}
-      aria-current={route.argument === tab ? "page" : undefined}
-    >
-      {tab ? labels[tab] : "All"}{#if total !== undefined}<span>{number(total)}</span>{/if}
-    </a>
-  {/each}
-</nav>
+<div class="library-controls">
+  <nav class="tabs" aria-label="Library results">
+    {#each tabs as tab (tab)}
+      {const total = $derived(tab ? results[tab]().page?.total : undefined)}
+      <a
+        href={libraryAddress(tab, draft.trim())}
+        aria-current={route.argument === tab ? "page" : undefined}
+      >
+        {tab ? labels[tab] : "All"}{#if total !== undefined}<span>{number(total)}</span>{/if}
+      </a>
+    {/each}
+  </nav>
+  {#if (route.argument === "artists" || route.argument === "albums") && results[route.argument]().page?.total}
+    <div class="tabs" role="group" aria-label="View">
+      <button
+        type="button"
+        aria-label="Grid"
+        aria-pressed={view === "grid"}
+        onclick={() => show("grid")}
+      >
+        <Icon name="grid" />
+      </button>
+      <button
+        type="button"
+        aria-label="List"
+        aria-pressed={view === "list"}
+        onclick={() => show("list")}
+      >
+        <Icon name="list" />
+      </button>
+    </div>
+  {/if}
+</div>
 
 {#if route.argument === "tracks"}
   <details>
@@ -132,26 +164,35 @@
 {/if}
 
 <style>
-  .search {
+  .library-controls {
     display: flex;
     align-items: center;
-    position: relative;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0;
   }
-  .search :global(svg) {
-    position: absolute;
-    left: 0.75rem;
-    color: var(--quiet);
-    pointer-events: none;
-  }
-  input {
-    width: 100%;
-    max-width: none;
-    padding-left: 2.5rem;
+  .library-controls .tabs {
     margin: 0;
   }
   .tabs span {
-    margin-left: 0.45rem;
-    font-variant-numeric: tabular-nums;
+    font: 0.79rem var(--mono);
+    color: var(--quiet);
+  }
+  .tabs a[aria-current] span {
+    color: inherit;
+  }
+  @media (max-width: 30rem) {
+    .tabs a {
+      padding-inline: 0.4rem;
+      gap: 0.25rem;
+    }
+    .tabs span {
+      font-size: 0.7rem;
+    }
+    .tabs {
+      gap: 0.1rem;
+    }
   }
   details {
     margin-bottom: 1rem;

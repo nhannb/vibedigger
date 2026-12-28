@@ -12,7 +12,10 @@
   {#snippet card(artist: Artist)}
     <a class={results.preview ? "preview-card" : "artist"} href="#/artist/{artist.id}">
       <Portrait url={artist.image_url} name={artist.name} />
-      <span class="title">{artist.name}</span>
+      <span>
+        <span class="title">{artist.name}</span>
+        {#if results.preview}<span class="sub">{count(artist.albums, "album")}</span>{/if}
+      </span>
     </a>
     {#if !results.preview}<p class="sub">
         {count(artist.albums, "album")} · {count(artist.tracks, "song")}

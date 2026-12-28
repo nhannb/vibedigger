@@ -2,6 +2,7 @@
 <script lang="ts">
   import { get, send, type ImportList } from "../lib/api.ts";
   import { count, number } from "../lib/format.ts";
+  import Icon from "../lib/Icon.svelte";
   import ImportAlbum from "../lib/ImportAlbum.svelte";
   import { address, route } from "../lib/route.svelte.ts";
 
@@ -13,7 +14,7 @@
     clearTimeout(timer);
     try {
       const answer = await get<ImportList>(`imports?page=${page}`);
-      if (route.argument || page !== route.at) return;
+      if (route.page !== "import" || route.argument || page !== route.at) return;
       [list, error] = [answer, ""];
       clearTimeout(timer);
       if (answer.looking) timer = setTimeout(() => void load(page), 1_000);
@@ -27,7 +28,7 @@
     } catch (reason) {
       error = (reason as Error).message;
     }
-    await load(route.at);
+    if (route.page === "import") await load(route.at);
   }
   $effect(() => {
     // Files may have been added since the last visit.
@@ -43,29 +44,27 @@
     <ImportAlbum id={Number(route.argument)} />
   {/key}
 {:else}
-  <p class="kicker">Manage / From a folder</p>
-  <h1>Import</h1>
-  {#if list}
-    <p class="quiet">
-      Put albums or songs into <code>{list.folder}</code>. Nothing moves until you have seen where
-      it goes. Files get the same checks as downloads, and the originals stay until they are in the
-      library.
-    </p>
-    {#if list.problem}<p role="alert">{list.problem}.</p>{/if}
-  {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-
+  {#if list}
+    <div class={{ "empty-state": !list.total && !list.problem }}>
+      {#if !list.total && !list.problem}
+        <Icon name="import" />
+        <h2>{list.looking ? "Checking your import folder…" : "Your import folder is empty"}</h2>
+      {/if}
+      <p class="quiet">
+        Put albums or songs in <code>{list.folder}</code>. Review where each file goes before
+        anything moves. Originals stay until the files are in your library.
+      </p>
+      {#if list.problem}<p role="alert">{list.problem}.</p>{/if}
+      <button type="button" disabled={list.looking} onclick={look}>
+        <Icon name="scan" /> Check folder
+      </button>
+      {#if list.looking}<span class="quiet" role="status">
+          Reading files and matching albums…
+        </span>{/if}
+    </div>
+  {/if}
   {#if list && !list.problem}
-    <p>
-      <button type="button" disabled={list.looking} onclick={look}>Look again</button>
-      <span class="quiet" role="status">
-        {#if list.looking}
-          Reading the files and asking which albums they are…
-        {:else if list.total === 0}
-          There is no music in the folder.
-        {/if}
-      </span>
-    </p>
     {#if list.total > 0}
       <div class="scroll">
         <table class="stack">
