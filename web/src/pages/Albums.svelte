@@ -15,7 +15,8 @@
       <span>
         <span class="title">{album.title}</span>
         {#if results.preview}<span class="sub">
-            {album.artist} · {year(album.release_date)}
+            {album.artist}{#if year(album.release_date)}
+              · <span class="data">{year(album.release_date)}</span>{/if}
           </span>{/if}
       </span>
     </a>

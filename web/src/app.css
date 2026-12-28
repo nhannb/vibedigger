@@ -47,6 +47,7 @@
   --line-strong: light-dark(#b9a988, #6e5d52);
   --text: light-dark(#282319, #dcdad7);
   --quiet: light-dark(#645a46, #b3a59b);
+  --focus: light-dark(#2459bc, #86bbff);
   --accent: #f05a22;
   --accent-text: light-dark(#b8400f, #f05a22);
   --accent-fill: #b94519;
@@ -87,7 +88,7 @@ body {
 /* The rail on the left, which becomes a menu on narrow screens */
 .shell {
   display: grid;
-  --rail-width: 14rem;
+  --rail-width: 16rem;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
   min-height: 100vh;
 }
@@ -99,7 +100,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
-  padding: 1.75rem 1.125rem 1.25rem;
+  padding: 1.6rem 1rem 1.1rem;
   overflow-y: auto;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
@@ -139,26 +140,21 @@ body {
 .rail nav .kicker {
   margin: 0 0.85rem 0.6rem;
 }
-.rail nav :is(a, .add-music) {
+.rail nav a {
+  justify-content: flex-start;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 0.8rem;
-  min-height: 2.75rem;
+  min-height: 44px;
   padding: 0 0.85rem;
   border-radius: var(--radius);
   font-weight: 500;
 }
-.rail nav .add-music {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  font: inherit;
-}
-.rail nav :is(a, .add-music):hover {
+.rail nav a:hover {
   background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-.rail nav :is(a, .add-music)[aria-current] {
+.rail nav a[aria-current] {
   color: var(--paper);
   background: var(--text);
 }
@@ -196,6 +192,7 @@ body {
 .content {
   width: 100%;
   max-width: 82rem;
+  margin-inline: auto;
   box-sizing: border-box;
   padding: 0 min(4vw, 4rem) 4rem;
 }
@@ -203,7 +200,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: 4.6rem;
+  min-height: 4rem;
   margin-bottom: 1.5rem;
   border-bottom: 1px solid var(--line);
   font-size: 0.9rem;
@@ -277,7 +274,7 @@ main:focus {
     position: fixed;
     z-index: 3;
     left: 0;
-    width: 15rem;
+    width: 16rem;
     max-width: 85vw;
     height: 100dvh;
   }
@@ -314,8 +311,19 @@ main:focus {
 
 /* Text */
 a {
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+main a:where(:hover, :focus-visible):where(:not(.tabs a, .cards a, .preview-card)),
+.problems a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+main a[href^="http"],
+main p a:where(:not(.cards a)) {
   color: var(--accent-text);
 }
+
 .status,
 .quiet {
   color: var(--quiet);
@@ -353,6 +361,7 @@ h2 {
   letter-spacing: -0.035em;
 }
 h1 {
+  font-weight: 780;
   font-size: clamp(2.25rem, 4.6vw, 3.5rem);
   letter-spacing: -0.055em;
   line-height: 1.08;
@@ -464,7 +473,7 @@ td {
 th {
   padding-block: 0.7rem;
   font-weight: 500;
-  background: var(--sidebar);
+  background: var(--surface);
 }
 td {
   height: 2rem;
@@ -510,10 +519,11 @@ th.number:first-child {
   color: inherit;
   text-decoration: none;
 }
-.cards a:hover .title {
+.cards a:is(:hover, :focus-visible) .title {
   text-decoration: underline;
 }
-.cards .title {
+.cards .title,
+.preview-card .title {
   display: block;
   margin-top: 0.75rem;
   font-size: 1.05rem;
@@ -530,12 +540,6 @@ th.number:first-child {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1.5rem 0.875rem;
   }
-  button,
-  select,
-  input:not([type="checkbox"], [type="radio"]),
-  .tabs a {
-    min-height: 2.75rem;
-  }
 }
 
 /* The library as a grid: five sleeves or portraits to a row */
@@ -545,14 +549,19 @@ th.number:first-child {
 .cards.library li {
   contain-intrinsic-size: auto 18rem;
 }
-.cards .sub {
+.cards .sub,
+.preview-card .sub {
+  font-size: 0.91rem;
+  margin-top: 0.2rem;
   color: var(--quiet);
   font-size: 0.85rem;
 }
 .cards .sub a:hover {
   text-decoration: underline;
 }
-.cards .data {
+.cards .data,
+td .data,
+.preview-card .data {
   color: var(--quiet);
   font: 0.7rem var(--mono);
   text-transform: uppercase;
@@ -597,13 +606,14 @@ th.number:first-child {
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.3rem;
   margin-bottom: 1.25rem;
 }
 .tabs a,
 .tabs button {
   display: inline-flex;
   align-items: center;
+  gap: 0.55rem;
   padding: 0.45rem 0.875rem;
   color: inherit;
   text-decoration: none;
@@ -637,4 +647,128 @@ td a {
 }
 td a:hover {
   text-decoration: underline;
+}
+
+.search-field {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+}
+.search-field > svg,
+.search-field > input {
+  grid-area: 1/1;
+}
+.search-field > svg {
+  margin-inline-start: 0.8rem;
+  z-index: 1;
+  pointer-events: none;
+  color: var(--quiet);
+}
+.search-field > input[type="search"] {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding-inline-start: 2.55rem;
+  min-height: 2.85rem;
+}
+.preview-card {
+  display: grid;
+  grid-template-columns: 4.65rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  border-radius: var(--radius);
+}
+.preview-card:hover {
+  background: var(--surface);
+  box-shadow: 0 0 0 5px var(--surface);
+}
+.preview-card .title {
+  margin: 0;
+}
+.preview-card:is(:hover, :focus-visible) .title {
+  text-decoration: underline;
+}
+.preview-card .sub {
+  font-size: 0.91rem;
+  margin-top: 0.2rem;
+  display: block;
+  color: var(--quiet);
+}
+
+.playlist-dialog {
+  background: var(--paper);
+  color: var(--text);
+  border: 1px solid var(--line);
+  width: min(28rem, 92vw);
+  max-height: 85dvh;
+  box-sizing: border-box;
+  padding: 1.5rem;
+  border-radius: 9px;
+  box-shadow: 0 18px 70px #0005;
+}
+.playlist-dialog::backdrop {
+  background: #0009;
+}
+.preview-card .data {
+  font: 0.79rem var(--mono);
+}
+.empty-state {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  border-block: 1px solid var(--line);
+  margin-top: 1.5rem;
+}
+.empty-state p {
+  color: var(--quiet);
+  margin: 0.5rem auto 1.25rem;
+  max-width: 33rem;
+}
+.empty-state h2 {
+  margin: 0;
+}
+.empty-state > svg {
+  width: 2rem;
+  height: 2rem;
+  color: var(--quiet);
+  margin-bottom: 0.8rem;
+}
+.playlist-dialog header,
+.playlist-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.playlist-dialog header {
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.playlist-dialog h2 {
+  margin: 0;
+}
+.playlist-dialog footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 1.5rem;
+}
+.playlist-dialog input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 2.8rem;
+}
+.playlist-dialog label {
+  display: grid;
+  gap: 0.4rem;
+}
+@media (max-width: 47.5rem) {
+  button,
+  select,
+  input:not([type="checkbox"], [type="radio"]),
+  .tabs a,
+  button.icon-action {
+    min-height: 44px;
+  }
+  .playlist-dialog {
+    padding: 1rem;
+  }
 }

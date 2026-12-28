@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { all, picker, type Summary, type Song } from "../lib/playlists.svelte.ts";
   import { call, send } from "../lib/api.ts";
   import { player, type Playing } from "../lib/player.svelte.ts";
@@ -76,27 +77,54 @@
       busy = false;
     }
   }
-  function create(copy?: Summary) {
-    const name = prompt("Playlist name", copy ? copy.name + " copy" : "")?.trim();
-    if (name)
-      void act(async () => {
-        const key = await call<number>("POST", "playlists", { name, copy: copy?.id });
+  let dialog: HTMLDialogElement;
+  let field = $state<HTMLInputElement>();
+  let cancelButton: HTMLButtonElement;
+  let verb = $state<"Create" | "Copy" | "Rename" | "Delete">("Create");
+  let target = $state<Summary>();
+  let name = $state("");
+  let saveError = $state("");
+  async function open(action: typeof verb, list?: Summary) {
+    target = list;
+    verb = action;
+    name = (list?.name ?? "") + (action === "Copy" ? " copy" : "");
+    saveError = "";
+    await tick();
+    dialog.showModal();
+    if (action === "Delete") cancelButton.focus();
+    else {
+      field?.focus();
+      field?.select();
+    }
+  }
+  async function save(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || (verb !== "Delete" && !name.trim())) return;
+    busy = true;
+    saveError = "";
+    try {
+      if (verb === "Delete" && target) {
+        await send("DELETE", "playlists/" + target.id);
+        location.hash = "#/playlists";
+      } else if (verb === "Rename" && target) {
+        await send("PUT", "playlists/" + target.id, { rename: name.trim() });
+      } else {
+        const key = await call<number>("POST", "playlists", {
+          name: name.trim(),
+          copy: target?.id,
+        });
         location.hash = "#/playlists/" + key;
-      });
+      }
+      dialog.close();
+      picker.revision++;
+    } catch (e) {
+      saveError = (e as Error).message;
+    } finally {
+      busy = false;
+    }
   }
   function change(body: unknown) {
     void act(() => send("PUT", "playlists/" + id, body));
-  }
-  function rename(list: Summary) {
-    const name = prompt("Playlist name", list.name)?.trim();
-    if (name) change({ rename: name });
-  }
-  function remove(list: Summary) {
-    if (confirm("Delete “" + list.name + "”? Your music files will stay in the library."))
-      void act(async () => {
-        await send("DELETE", "playlists/" + list.id);
-        location.hash = "#/playlists";
-      });
   }
   function move(track: number | undefined, target: number) {
     if (track && track !== target) change({ move: { track, target } });
@@ -146,6 +174,51 @@
   }
 </script>
 
+<dialog
+  class="playlist-dialog"
+  bind:this={dialog}
+  aria-labelledby="playlist-heading"
+  oncancel={(e) => {
+    if (busy) e.preventDefault();
+  }}
+>
+  <form onsubmit={save}>
+    <header>
+      <h2 id="playlist-heading">{verb === "Create" ? "New" : verb} playlist</h2>
+      <button
+        class="icon-action"
+        type="button"
+        aria-label="Close"
+        disabled={busy}
+        onclick={() => dialog.close()}
+      >
+        <Icon name="close" />
+      </button>
+    </header>
+    {#if verb === "Delete"}<p>
+        Delete “{target?.name}”? Your music files will stay in the library.
+      </p>
+    {:else}<label>
+        Playlist name<input
+          bind:this={field}
+          bind:value={name}
+          maxlength="256"
+          required
+          readonly={busy}
+        />
+      </label>{/if}
+    {#if saveError}<p role="alert">{saveError}</p>{/if}
+    <footer>
+      <button bind:this={cancelButton} type="button" disabled={busy} onclick={() => dialog.close()}>
+        Cancel
+      </button>
+      <button class="primary" disabled={busy || (verb !== "Delete" && !name.trim())}>
+        {verb} playlist
+      </button>
+    </footer>
+  </form>
+</dialog>
+
 {#snippet artwork(list: Summary)}
   <div class={["art", { single: list.covers.length < 2 }]}>
     {#each list.covers.length < 2 ? [list.covers[0] ?? null] : Array.from({ length: 4 }, (_, i) => list.covers[i % list.covers.length]) as url}
@@ -157,14 +230,18 @@
 {#if !id}
   <div class="actions">
     <h1>Playlists</h1>
-    <button class="primary" onclick={() => create()}>+ New playlist</button>
+    <button class="primary" onclick={() => open("Create")}>
+      <Icon name="search" /> New playlist
+    </button>
   </div>
-  <input
-    type="search"
-    placeholder="Search playlists"
-    aria-label="Search playlists"
-    bind:value={filter}
-  />
+  <div class="search-field">
+    <Icon name="magnify" /><input
+      type="search"
+      placeholder="Search playlists"
+      aria-label="Search playlists"
+      bind:value={filter}
+    />
+  </div>
   <ul class="cards library">
     {#each lists.filter((l) => matches(l.name)) as list (list.id)}
       <li>
@@ -176,8 +253,13 @@
       </li>
     {/each}
   </ul>
-  {#if !loading && !lists.length}<p>
-      Create a playlist, then add music from Tracks or an album.
+  {#if !loading && !lists.length}<div class="empty-state">
+      <Icon name="playlists" />
+      <h2>No playlists yet</h2>
+      <p>Create a playlist, then add songs from Tracks or an album.</p>
+    </div>
+  {:else if !loading && !lists.some((l) => matches(l.name))}<p class="quiet">
+      No matching playlists.
     </p>{/if}
 {:else}
   <a href="#/playlists">‹ Playlists</a>
@@ -206,7 +288,7 @@
               class="icon-action"
               title="Rename playlist"
               aria-label="Rename playlist"
-              onclick={() => rename(current)}
+              onclick={() => open("Rename", current)}
             >
               <Icon name="edit" />
             </button>
@@ -214,7 +296,7 @@
               class="icon-action"
               title="Duplicate playlist"
               aria-label="Duplicate playlist"
-              onclick={() => create(current)}
+              onclick={() => open("Copy", current)}
             >
               <Icon name="copy" />
             </button>
@@ -230,7 +312,7 @@
               class="icon-action"
               title="Delete playlist"
               aria-label="Delete playlist"
-              onclick={() => remove(current)}
+              onclick={() => open("Delete", current)}
             >
               <Icon name="trash" />
             </button>
@@ -265,12 +347,14 @@
         </div>
       </div>
     </div>
-    <input
-      type="search"
-      placeholder="Filter tracks"
-      aria-label="Filter tracks"
-      bind:value={filter}
-    />
+    <div class="search-field">
+      <Icon name="magnify" /><input
+        type="search"
+        placeholder="Filter tracks"
+        aria-label="Filter tracks"
+        bind:value={filter}
+      />
+    </div>
     {#if !songs.length}<p>Choose Add to playlist on a track, an album or the player.</p>
     {:else}
       <ol>
@@ -469,8 +553,7 @@
     margin: 0 auto 0 0;
     overflow-wrap: anywhere;
   }
-  input[type="search"] {
-    width: 100%;
+  .search-field {
     margin: 1rem 0;
   }
   .art {

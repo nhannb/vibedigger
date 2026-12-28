@@ -517,6 +517,7 @@ export interface TorrentOffer {
 }
 
 export interface TrackHit {
+  cover_url: string | null;
   id: number;
   title: string;
   artist: string;

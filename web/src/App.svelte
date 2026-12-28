@@ -8,7 +8,7 @@
   import Status from "./lib/Status.svelte";
   import { savedTheme, themes, useTheme } from "./lib/theme.ts";
   import { trail, type Crumb } from "./lib/trail.svelte.ts";
-  import AddMusic from "./lib/AddMusic.svelte";
+  import AddMusic from "./pages/AddMusic.svelte";
   import LibraryPage from "./pages/Library.svelte";
   import Album from "./pages/Album.svelte";
   import Playlists from "./pages/Playlists.svelte";
@@ -17,8 +17,6 @@
   import Discover from "./pages/Discover.svelte";
   import Downloads from "./pages/Downloads.svelte";
   import Files from "./pages/Files.svelte";
-  import Import from "./pages/Import.svelte";
-  import Search from "./pages/Search.svelte";
   import Settings from "./pages/Settings.svelte";
 
   import Tidy from "./pages/Tidy.svelte";
@@ -78,7 +76,6 @@
     playlists: "Playlists",
     discover: "Discover",
     search: "Add music",
-    import: "Import",
     downloads: "Downloads",
 
     tidy: "Library care",
@@ -102,20 +99,16 @@
         : [{ text: names[`${route.page}s`], href: `#/${route.page}s` }];
     }
     if (route.page === "library") return [{ text: "Library" }];
-    if (route.page === "import")
-      return [{ text: "Manage" }, { text: "Add music" }, { text: "Import files" }];
+    if (route.page === "import" || route.page === "search")
+      return [
+        { text: "Manage" },
+        { text: "Add music", href: "#/search" },
+        { text: route.page === "search" ? "Find music" : "Import files" },
+      ];
     const group = groups.find((g) => (g.pages as readonly string[]).includes(route.page));
     const name = names[route.page as keyof typeof names];
     return name && group ? [{ text: group.title }, { text: name }] : [];
   });
-
-  let addMusic: ReturnType<typeof AddMusic>;
-
-  async function chooseMusic() {
-    closeMenu();
-    await tick();
-    addMusic.open();
-  }
 
   let main = $state<HTMLElement>();
   let menuOpen = $state(false);
@@ -125,7 +118,7 @@
   async function openMenu() {
     menuOpen = true;
     await tick();
-    rail?.querySelector<HTMLElement>("nav a, nav button")?.focus();
+    rail?.querySelector<HTMLElement>("nav a")?.focus();
   }
 
   function closeMenu() {
@@ -155,27 +148,19 @@
       <nav aria-label={group.title}>
         <p class="kicker">{group.title}</p>
         {#each group.pages as page (page)}
-          {#if page === "search"}
-            <button
-              class="add-music"
-              type="button"
-              aria-haspopup="dialog"
-              aria-current={section === page ? "page" : undefined}
-              onclick={chooseMusic}
-            >
-              <Icon name="search" /> Add music
-            </button>
-          {:else}
-            <a href="#/{page}" aria-current={section === page ? "page" : undefined}>
-              <Icon name={page} />
-              {names[page]}
-              {#if page === "downloads" && library && library.downloading > 0}
-                <span class="count">
-                  {number(library.downloading)}<span class="hidden"> downloading</span>
-                </span>
-              {/if}
-            </a>
-          {/if}
+          <a
+            href="#/{page}"
+            onclick={closeMenu}
+            aria-current={section === page ? "page" : undefined}
+          >
+            <Icon name={page} />
+            {names[page]}
+            {#if page === "downloads" && library && library.downloading > 0}
+              <span class="count">
+                {number(library.downloading)}<span class="hidden"> downloading</span>
+              </span>
+            {/if}
+          </a>
         {/each}
       </nav>
     {/each}
@@ -220,15 +205,15 @@
       >
         <Icon name="menu" />
       </button>
-      <nav class="crumbs" aria-label="Breadcrumbs">
-        <ol>
-          {#each crumbs as crumb, i (i)}
-            <li aria-current={i === crumbs.length - 1 ? "page" : undefined}>
-              {#if crumb.href}<a href={crumb.href}>{crumb.text}</a>{:else}{crumb.text}{/if}
-            </li>
-          {/each}
-        </ol>
-      </nav>
+      {#if crumbs.length}<nav class="crumbs" aria-label="Breadcrumbs">
+          <ol>
+            {#each crumbs as crumb, i (i)}
+              <li aria-current={i === crumbs.length - 1 ? "page" : undefined}>
+                {#if crumb.href}<a href={crumb.href}>{crumb.text}</a>{:else}{crumb.text}{/if}
+              </li>
+            {/each}
+          </ol>
+        </nav>{/if}
       <p class="problems">
         {#if library}
           {#if library.quarantined > 0}
@@ -269,10 +254,8 @@
         <Files problem={route.argument} {version} canDownload={library?.can_download ?? false} />
       {:else if route.page === "discover"}
         <Discover />
-      {:else if route.page === "search"}
-        <Search />
-      {:else if route.page === "import"}
-        <Import />
+      {:else if section === "search"}
+        <AddMusic />
       {:else if route.page === "downloads"}
         <Downloads quarantined={library?.quarantined ?? 0} />
       {:else if route.page === "tidy"}
@@ -283,6 +266,6 @@
         <p>This page does not exist.</p>
       {/if}
     </main>
-    <Player /><PlaylistPicker /><AddMusic bind:this={addMusic} />
+    <Player /><PlaylistPicker />
   </div>
 </div>

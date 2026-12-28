@@ -67,7 +67,7 @@
       if (!list) {
         lists = [...lists, { id, name: title, songs: 0, covers: [] }];
         creating = false;
-        filter = "";
+        filter = title;
       }
       await send("PUT", "playlists/" + id, picker.item);
       dialog.close();
@@ -84,6 +84,7 @@
 </script>
 
 <dialog
+  class="playlist-dialog"
   bind:this={dialog}
   aria-labelledby="picker-heading"
   oncancel={(event) => {
@@ -121,12 +122,12 @@
         />
       </label>
       <footer>
-        <button type="button" disabled={busy} onclick={() => mode(false)}>Back</button>
+        <button type="button" disabled={busy} onclick={() => mode(false)}>Cancel</button>
         <button class="primary" disabled={busy || !name.trim()}>Create and add</button>
       </footer>
     </form>
   {:else}
-    <div class="search">
+    <div class="search-field">
       <Icon name="magnify" /><input
         type="search"
         placeholder="Search playlists"
@@ -165,57 +166,10 @@
 {#if notice}<div class="confirmation" role="status"><Icon name="check" />{notice}</div>{/if}
 
 <style>
-  dialog {
-    background: var(--paper);
-    color: var(--text);
-    border: 1px solid var(--line);
-    width: min(25rem, 92vw);
-    max-height: 85dvh;
-    box-sizing: border-box;
-    padding: 1.15rem;
-    border-radius: 0.85rem;
-    box-shadow: 0 18px 70px #0005;
-  }
-  dialog::backdrop {
-    background: #0009;
-  }
-  header,
-  footer,
-  .search,
   .confirmation {
     display: flex;
     align-items: center;
     gap: 0.6rem;
-  }
-  header {
-    justify-content: space-between;
-    margin-bottom: 1rem;
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.3rem;
-  }
-  input {
-    width: 100%;
-    box-sizing: border-box;
-    margin: 0;
-  }
-  label {
-    display: grid;
-    gap: 0.4rem;
-  }
-  .search {
-    position: relative;
-    color: var(--quiet);
-  }
-  .search :global(svg) {
-    position: absolute;
-    left: 0.8rem;
-    pointer-events: none;
-  }
-  .search input {
-    padding-left: 2.5rem;
-    color: var(--text);
   }
   .choices {
     margin: 0.75rem -0.4rem;
@@ -267,10 +221,6 @@
   .create {
     border-top: 1px solid var(--line);
     padding-top: 0.9rem;
-  }
-  footer {
-    justify-content: flex-end;
-    margin-top: 1rem;
   }
   .confirmation {
     position: fixed;
