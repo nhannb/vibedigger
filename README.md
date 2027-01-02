@@ -111,9 +111,10 @@ as written, so the same name in composed and decomposed Unicode ("é" as one cha
 counts as two values, because a media server may tell them apart too. It lists release IDs found in
 more than one folder, and files that cannot be read, which are left out of both lists.
 
-Reading every file takes a while on a large library. `vibedigger preview --no-tags` leaves this part
-and its three entries out. The other counts then come from the index and the names in the music
-folder. The lines for the artists still read the files of folder-only albums.
+Reading every file takes a while on a large library. `vibedigger preview --no-tags` opens no music
+file. It uses only the index and the names in the music folder. The lines for the artists then have
+no `local` list, and the summary has neither this part nor its three entries. Any other option is
+refused.
 
 ## Learn more
 

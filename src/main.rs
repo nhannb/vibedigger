@@ -26,7 +26,7 @@ const HELP: &str = "\
 Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
-  preview    Report album and song matches and consistency without changing anything\n             (--no-tags leaves out the comparison of every file\'s tags)\n  scan       Compare the music folder with the library once (--verify checks indexed audio)
+  preview    Report album and song matches and consistency without changing anything\n             (--no-tags opens no music file and leaves out what rests on tags)\n  scan       Compare the music folder with the library once (--verify checks indexed audio)
   check      Check the settings, folders, database and outside services
              (--offline leaves out the services)
   version    Print the version
@@ -102,9 +102,17 @@ fn start_logging() {
 }
 
 fn run_preview() -> anyhow::Result<ExitCode> {
+    let mut every_tag = true;
+    for option in std::env::args().skip(2) {
+        if option != "--no-tags" {
+            // Reading every file takes long: a typing mistake must not start it.
+            eprintln!("unknown option for preview: {option}\n\n{HELP}");
+            return Ok(ExitCode::from(2));
+        }
+        every_tag = false;
+    }
     let config = load_config()?;
     let music = config.library.music_dir.canonicalize()?;
-    let every_tag = !std::env::args().skip(2).any(|arg| arg == "--no-tags");
     vibedigger::library::preview::report(
         &config.database_file(),
         &music,

@@ -16,10 +16,11 @@ use super::{
 };
 use crate::rules::{discography::name_key, editions::family_key, songs::song_key};
 
-/// Output is one JSON object per artist, and then one with the summary. With
-/// `every_tag` the summary also compares the tags of every file. The
+/// Output is one JSON object per artist, and then one with the summary. The
 /// callback reads a file's tags, and can also supply them from an offline
-/// inventory. In `music` itself only the names are looked at.
+/// inventory. With `every_tag` the artist lines compare folder-only editions
+/// and the summary compares the tags of every file. Without it the callback is
+/// never called. In `music` itself only the names are looked at.
 pub fn report(
     database: &Path,
     music: &Path,
@@ -82,18 +83,24 @@ pub fn report(
                 }));
             }
         }
-        let local = editions(&tx, artist, &tags)?;
+        // All that it says rests on tags, so without them it is left out.
+        let local = every_tag
+            .then(|| editions(&tx, artist, &tags))
+            .transpose()?;
         let links: i64 = tx.query_row(
             "SELECT count(*) FROM temp.track t JOIN main.track m ON t.id=m.id
              WHERE t.song_id IS NOT m.song_id",
             [],
             |r| r.get(0),
         )?;
-        let report = json!({
+        let mut report = json!({
             "artist_id": artist, "artist": name, "links_changed": links,
             "covered_elsewhere_before": before.len(), "covered_elsewhere_after": after.len(),
-            "changes": impact, "local": local
+            "changes": impact
         });
+        if let Some(local) = local {
+            report["local"] = local.into();
+        }
         writeln!(output, "{report}")?;
     }
     summary::write(&tx, music, every_tag.then_some(&tags), &mut output)?;
