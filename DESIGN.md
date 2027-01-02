@@ -152,9 +152,17 @@ unit with its input and stack the fields on phones.
 - Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
 - Library care places expandable History above the task preview.
+- After an upgrade turns automatic tasks off, Library care says so above the tabs, with a link to
+  Settings, until the user closes the note.
 - Show errors on the page, never only behind a closed section.
 - Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as labeled icons beside Add to playlist. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.
-- One compact player stays fixed at the viewport bottom across pages until playback ends or the listener stops it. Playlist playback shows Next and continues across pages.
+- One compact player stays fixed at the viewport bottom across pages until the listener stops it.
+- Play on an album, a playlist or a track list queues that list from the clicked song, and it plays on
+  across pages. Missing songs are left out. The browser keeps the queue and the position, and after a
+  reload the player is paused.
+- A song that cannot play is skipped with a message that names it. Playback stops where it was when the
+  server cannot be reached or three songs in a row fail. A clip or a file in quarantine
+  plays alone and leaves the queue as it was.

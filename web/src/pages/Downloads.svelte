@@ -1,6 +1,6 @@
 <!-- What is being fetched, what failed its check, and what was replaced. -->
 <script lang="ts">
-  import { player } from "../lib/player.svelte.ts";
+  import { preview } from "../lib/player.svelte.ts";
   import { get, send, type Download, type Page, type PutAside } from "../lib/api.ts";
   import { ago, fileName, megabytes, number } from "../lib/format.ts";
   import { isRunning, progress } from "../lib/progress.ts";
@@ -164,11 +164,11 @@
                 <button
                   type="button"
                   onclick={() =>
-                    (player.current = {
+                    preview({
                       key: "review" + file.id,
                       title: file.title,
                       url: "/api/quarantine/" + file.id + "/audio",
-                      isOwn: true,
+                      own: true,
                     })}
                 >
                   Listen

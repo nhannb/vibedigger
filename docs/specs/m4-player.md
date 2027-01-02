@@ -26,8 +26,10 @@ An album plays from start to end, with covers, a queue and the controls of a pho
   is paused. Unreadable stored data is dropped.
 - **M4-R6** Media Session gives title, artist, album and cover to the lock screen, and handles play, pause,
   previous, next and seek. Without the API the player works as before.
-- **M4-R7** A file that the browser cannot play, or that is gone, is skipped with a message naming it. If
-  every song in the queue fails, playback stops. No conversion on the server and no audio library.
+- **M4-R7** A file that the browser cannot play, or that is gone, is skipped with a message naming it.
+  Playback stops when the server cannot be reached, after three failures in a row, or when every song in
+  the queue fails, and stays at the first song that failed. No conversion on the server and no audio
+  library.
 - **M4-R8** Under 760 px the player is a slim bar that opens a Now playing view. The view closes with
   Escape and returns focus. Controls are at least 44 px high. The bar does not cover page content.
 - **M4-R9** A clip or quarantine preview plays as a single item and does not overwrite the stored queue.

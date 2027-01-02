@@ -1,6 +1,7 @@
 <script lang="ts">
   import { picker } from "../lib/playlists.svelte.ts";
-  import { player } from "../lib/player.svelte.ts";
+  import { forget, play, player, preview, stop, toggle } from "../lib/player.svelte.ts";
+  import { fill } from "../lib/queue.ts";
   import { call, get, send, type AlbumDetail, type Song } from "../lib/api.ts";
   import Cover from "../lib/Cover.svelte";
   import Deleted from "../lib/Deleted.svelte";
@@ -34,12 +35,10 @@
     if (song.file_id === null) return;
     deleted = undefined;
     started = "";
-    if (player.current?.key === keyOf(song)) player.current = undefined;
+    const file = song.file_id;
     try {
-      const { recycled } = await call<{ recycled: number | null }>(
-        "DELETE",
-        `files/${song.file_id}`,
-      );
+      const { recycled } = await call<{ recycled: number | null }>("DELETE", `files/${file}`);
+      forget(file);
       deleted = { title: song.title, recycled };
       error = "";
       await load();
@@ -51,24 +50,49 @@
   /** One row can be one of several files of a song. */
   const keyOf = (song: Song) => song.path ?? song.track_id;
 
-  function play(song: Song) {
-    player.message = "";
-    const key = keyOf(song);
-    if (player.current?.key === key) {
-      player.current = undefined;
-      return;
-    }
+  /** The file that plays for a row. A missing song has none. */
+  function fileOf(song: Song) {
     // The song on another edition is the same, unless that is not sure.
     const other = song.elsewhere?.unsure === false ? song.elsewhere.file_id : null;
-    const file = song.missing ? null : (song.file_id ?? other);
-    const url = file === null ? `/api/tracks/${song.track_id}/clip` : `/api/files/${file}/audio`;
-    player.current = {
-      key,
-      track: file !== null && song.file_id ? song.track_id : undefined,
-      title: song.title,
-      url,
-      isOwn: file !== null,
-    };
+    return song.missing ? null : (song.file_id ?? other);
+  }
+
+  /** The row is in the player: its song in the queue, or its clip. */
+  function chosen(song: Song) {
+    if (player.preview) return player.preview.key === `clip${song.track_id}`;
+    const current = player.queue.songs[player.queue.at];
+    return current?.track === song.track_id && current.file === fileOf(song);
+  }
+  const action = (song: Song) =>
+    !chosen(song) ? "Play" : player.preview ? "Stop" : player.playing ? "Pause" : "Play";
+
+  function chooseSong(song: Song, index: number) {
+    if (chosen(song)) {
+      if (player.preview) stop();
+      else toggle();
+      return;
+    }
+    if (!album) return;
+    if (fileOf(song) === null) {
+      preview({
+        key: `clip${song.track_id}`,
+        title: song.title,
+        url: `/api/tracks/${song.track_id}/clip`,
+        own: false,
+      });
+      return;
+    }
+    const listed = album.songs.map((s) => ({
+      track: s.track_id,
+      title: s.title,
+      artist: s.artist,
+      album: album!.title,
+      albumId: album!.id,
+      artistId: album!.artist_id,
+      file: fileOf(s),
+      elsewhere: s.file_id === null || undefined,
+    }));
+    play(fill(listed, index));
   }
 
   $effect(() => {
@@ -296,7 +320,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each album.songs as song (keyOf(song))}
+        {#each album.songs as song, index (keyOf(song))}
           <tr class={{ absent: isAbsent(song) || song.missing }}>
             <td class="number index">
               {manyDiscs ? `${song.disc}-${song.number ?? "?"}` : song.number}
@@ -306,16 +330,16 @@
                 <button
                   type="button"
                   class="play"
-                  aria-label={player.current?.key === keyOf(song)
-                    ? `Stop ${song.title}`
-                    : `Play ${song.title}`}
-                  onclick={() => play(song)}
+                  aria-label="{action(song)} {song.title}"
+                  onclick={() => chooseSong(song, index)}
                 >
                   <svg viewBox="0 0 10 10" aria-hidden="true">
                     <path
-                      d={player.current?.key === keyOf(song)
+                      d={action(song) === "Stop"
                         ? "M1.5 1.5h7v7h-7z"
-                        : "M2 .5v9L9.5 5z"}
+                        : action(song) === "Pause"
+                          ? "M2 1h2v8H2zM6 1h2v8H6z"
+                          : "M2 .5v9L9.5 5z"}
                     />
                   </svg>
                 </button>
@@ -536,7 +560,8 @@
     color: var(--quiet);
   }
   .play:hover,
-  .play[aria-label^="Stop"] {
+  .play[aria-label^="Stop"],
+  .play[aria-label^="Pause"] {
     color: var(--accent-text);
   }
   .play svg {

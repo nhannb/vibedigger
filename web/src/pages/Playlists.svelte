@@ -2,7 +2,8 @@
   import { tick } from "svelte";
   import { all, picker, type Summary, type Song } from "../lib/playlists.svelte.ts";
   import { call, send } from "../lib/api.ts";
-  import { player, type Playing } from "../lib/player.svelte.ts";
+  import { play as playQueue } from "../lib/player.svelte.ts";
+  import { fill } from "../lib/queue.ts";
   import { route } from "../lib/route.svelte.ts";
   import { ago, count, length } from "../lib/format.ts";
   import Icon from "../lib/Icon.svelte";
@@ -131,27 +132,16 @@
     dragged = undefined;
   }
   function play(start = 0, shuffle = false) {
-    const queue = shown.slice(start).filter((s) => s.file !== null);
-    if (shuffle)
-      for (let i = queue.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [queue[i], queue[j]] = [queue[j], queue[i]];
-      }
-    let index = 0;
-    function next(): Playing | undefined {
-      const s = queue[index++];
-      if (!s) return;
-      return {
-        key: s.path ?? s.id,
-        track: s.id,
-        title: s.title,
-        url: "/api/files/" + s.file + "/audio",
-        isOwn: true,
-        next: index < queue.length ? next : undefined,
-      };
-    }
-    player.message = "";
-    player.current = next();
+    const listed = shown.map((s) => ({
+      track: s.id,
+      title: s.title,
+      artist: s.artist,
+      album: s.album,
+      albumId: s.album_id,
+      artistId: s.artist_id,
+      file: s.file,
+    }));
+    playQueue(fill(listed, start, shuffle));
   }
   function exportList(list: Summary) {
     const paths = songs.flatMap((s) => (s.path && !/[\r\n]/.test(s.path) ? ["./" + s.path] : []));

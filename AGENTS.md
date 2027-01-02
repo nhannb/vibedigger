@@ -1,7 +1,7 @@
 # Working on vibedigger
 
 Before pushing: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. After changing
-`web/`, also `npm --prefix web run check` and `npm --prefix web run build`.
+`web/`, also `npm --prefix web run check`, `npm --prefix web test` and `npm --prefix web run build`.
 
 - `src/rules/` holds pure decisions translated from SoulSync. They do no I/O and must match the
   recorded answers in `tests/golden/`. If a test there fails, fix the Rust. Never edit an answer

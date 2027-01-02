@@ -96,6 +96,33 @@ pub async fn lyrics(State(app): State<App>) -> Result<Json<LyricsCount>, Failure
     Ok(Json(count.await?))
 }
 
+/// Written by the upgrade that turned automatic tasks off.
+const AUTOMATIC_OFF: &str = "notice.automatic_off";
+
+#[derive(Serialize)]
+pub struct Notice {
+    automatic_off: bool,
+}
+
+pub async fn notice(State(app): State<App>) -> Result<Json<Notice>, Failure> {
+    let automatic_off = app.db.read(|c| {
+        let sql = "SELECT EXISTS (SELECT 1 FROM setting WHERE key = ?1)";
+        c.query_row(sql, [AUTOMATIC_OFF], |row| row.get(0))
+    });
+    Ok(Json(Notice {
+        automatic_off: automatic_off.await?,
+    }))
+}
+
+/// The user has read it, and it is not said again.
+pub async fn close_notice(State(app): State<App>) -> Result<StatusCode, Failure> {
+    let close = app
+        .db
+        .write(|tx| tx.execute("DELETE FROM setting WHERE key = ?1", [AUTOMATIC_OFF]));
+    close.await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Serialize)]
 pub struct Made {
     id: i64,

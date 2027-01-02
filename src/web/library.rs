@@ -266,6 +266,7 @@ pub struct TrackHit {
     album: String,
     album_id: i64,
     year: String,
+    artist_id: i64,
 }
 
 pub async fn tracks(
@@ -289,11 +290,11 @@ pub async fn tracks(
           AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)";
     let found = app.db.read(move |c| {
         page(c, &format!("SELECT count(*) {FROM}"),
-            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id,a.cover_url
+            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id,a.cover_url,a.artist_id
                 {FROM} ORDER BY t.title COLLATE NOCASE, t.id"),
             params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim(),query.metadata],
             i64::from(query.page) * PAGE_SIZE,
-            |row| Ok(TrackHit {cover_url:row.get(6)?,id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?}))
+            |row| Ok(TrackHit {cover_url:row.get(6)?,id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?,artist_id:row.get(7)?}))
     }).await?;
     Ok(Json(found))
 }
