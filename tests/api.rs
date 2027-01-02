@@ -557,3 +557,33 @@ async fn playlist_order_survives_renames_and_copies_are_independent() {
     assert_eq!(json(&router, "/api/playlists/2").await["total"], 2);
     assert_eq!(json(&router, base).await["total"], 1);
 }
+
+/// The player links a song to its album and to that album's artist.
+#[tokio::test]
+async fn playlist_songs_and_track_results_carry_album_and_artist_ids() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    // The ids differ from each other, and the song is credited to more than the album's artist.
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO artist (id, name, name_key) VALUES (7, 'The Lanterns', 'the lanterns');
+             INSERT INTO album (id, artist_id, title, title_key, kind)
+                 VALUES (8, 7, 'Harbour Lights', 'harbour lights', 'album');
+             INSERT INTO track (id, album_id, artist_credit, title, number)
+                 VALUES (9, 8, 'The Lanterns & Mira Vale', 'Tideline', 1);
+             INSERT INTO file (track_id, path, size, mtime_ns, format, added_at)
+                 VALUES (9, 'tideline.flac', 1, 1, 'flac', 1);
+             INSERT INTO playlist (id, name) VALUES (1, 'Evening');
+             INSERT INTO playlist_song (playlist_id, track_id, position) VALUES (1, 9, 1);",
+        )
+    })
+    .await
+    .unwrap();
+    for path in ["/api/playlists/1", "/api/tracks?search=tideline"] {
+        let song = &json(&router, path).await["items"][0];
+        assert_eq!(
+            (&song["id"], &song["album_id"], &song["artist_id"]),
+            (&json!(9), &json!(8), &json!(7)),
+            "{path}"
+        );
+    }
+}

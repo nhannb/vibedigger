@@ -19,6 +19,8 @@ export type Song = {
   ms: number | null;
   file: number | null;
   path: string | null;
+  album_id: number;
+  artist_id: number;
 };
 export const picker = $state<{ item?: { track: number } | { album: number }; revision: number }>({
   revision: 0,
