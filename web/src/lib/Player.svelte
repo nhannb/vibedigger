@@ -196,6 +196,12 @@
 
 <svelte:window onpagehide={keep} onkeydown={escape} />
 
+{#snippet announcement()}
+  <p class="hidden" aria-live="polite">
+    {title === undefined ? "" : song ? `${song.title}, ${song.artist}` : `${title}, preview`}
+  </p>
+{/snippet}
+
 {#snippet art(large = false)}
   <div class="art">
     <Cover
@@ -332,9 +338,7 @@
   </div>
 {/snippet}
 
-<p class="hidden" aria-live="polite">
-  {title === undefined ? "" : song ? `${song.title}, ${song.artist}` : `${title}, preview`}
-</p>
+{@render announcement()}
 <audio
   bind:this={audio}
   preload="metadata"
@@ -411,6 +415,8 @@
         <Icon name="close" />
       </button>
     </header>
+    <!-- The page behind a modal view is silent to screen readers. -->
+    {@render announcement()}
     {@render message()}
     {@render art(true)}
     <div class="names">
