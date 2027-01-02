@@ -450,6 +450,20 @@ fn a_name_that_is_not_text_may_be_audio() {
 }
 
 #[test]
+fn a_folder_with_a_song_that_cannot_be_read_is_not_picture_only() {
+    let shelf = Shelf::new();
+    shelf.put("Marlow/Salt Road/cover.jpg");
+    shelf.put("Marlow/Notes/cover.jpg");
+    // A link to a drive that is not there, for example.
+    let link = shelf.dir.path().join("music/Marlow/Salt Road/a.flac");
+    std::os::unix::fs::symlink(shelf.dir.path().join("gone.flac"), link).unwrap();
+    assert_eq!(
+        shelf.summary()["picture_only_folders"],
+        json!({"count": 1, "folders": ["Marlow/Notes"]})
+    );
+}
+
+#[test]
 fn a_database_from_the_oldest_release_is_read_and_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("music")).unwrap();
