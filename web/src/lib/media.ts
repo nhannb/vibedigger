@@ -23,16 +23,23 @@ export const describe = (song: Song | undefined, title = "") =>
       }
     : { title };
 
-export function connect(media: MediaSession | undefined, controls: Controls) {
-  const { play, pause, previous, next, seek, now } = controls;
+export const playbackState = (loaded: boolean, playing: boolean): MediaSessionPlaybackState =>
+  loaded ? (playing ? "playing" : "paused") : "none";
+
+/** Without controls, as when there is nothing to play, every handler is taken away. */
+export function connect(media: MediaSession | undefined, controls: Controls | undefined) {
+  const { play, pause, previous, next, seek, now } = controls ?? {};
   const handlers: [MediaSessionAction, MediaSessionActionHandler | null][] = [
-    ["play", play],
-    ["pause", pause],
+    ["play", play ?? null],
+    ["pause", pause ?? null],
     ["previoustrack", previous ?? null],
     ["nexttrack", next ?? null],
-    ["seekto", ({ seekTime }) => seekTime !== undefined && seek(seekTime)],
-    ["seekforward", ({ seekOffset }) => seek(now() + (seekOffset ?? SKIP))],
-    ["seekbackward", ({ seekOffset }) => seek(Math.max(0, now() - (seekOffset ?? SKIP)))],
+    ["seekto", seek ? ({ seekTime }) => seekTime !== undefined && seek(seekTime) : null],
+    ["seekforward", seek ? ({ seekOffset }) => seek(now!() + (seekOffset ?? SKIP)) : null],
+    [
+      "seekbackward",
+      seek ? ({ seekOffset }) => seek(Math.max(0, now!() - (seekOffset ?? SKIP))) : null,
+    ],
   ];
   for (const [action, handler] of handlers) {
     try {
@@ -44,5 +51,8 @@ export function connect(media: MediaSession | undefined, controls: Controls) {
 }
 
 export function position(media: MediaSession | undefined, now: number, duration: number) {
-  if (duration > 0) media?.setPositionState?.({ duration, position: Math.min(now, duration) });
+  // With no arguments the position of the song before is taken back.
+  if (duration > 0 && Number.isFinite(duration))
+    media?.setPositionState?.({ duration, position: Math.min(now, duration) });
+  else media?.setPositionState?.();
 }

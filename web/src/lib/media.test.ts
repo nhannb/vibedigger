@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connect, describe, position } from "./media.ts";
+import { connect, describe, playbackState, position } from "./media.ts";
 
 const song = {
   track: 1,
@@ -14,7 +14,7 @@ const song = {
 /** What the browser keeps of the calls. */
 function fake(unsupported: string[] = []) {
   const handlers: Record<string, ((details: object) => void) | null> = {};
-  const positions: object[] = [];
+  const positions: (object | undefined)[] = [];
   return {
     handlers,
     positions,
@@ -23,7 +23,7 @@ function fake(unsupported: string[] = []) {
         if (unsupported.includes(action)) throw new TypeError(action);
         handlers[action] = handler;
       },
-      setPositionState: (state: object) => positions.push(state),
+      setPositionState: (state?: object) => positions.push(state),
     } as unknown as MediaSession,
   };
 }
@@ -74,13 +74,32 @@ test("a browser without the API, or without one action, still works (M4-R6)", ()
   assert.ok(handlers.play);
 });
 
-test("the position is given only with a known length", () => {
+test("a position is given only with a known length, and an old one is taken back (M4-R6)", () => {
   const { media, positions } = fake();
   position(media, 3, 0);
   position(media, 30, 20);
   position(media, 3, 20);
+  position(media, 4, Infinity);
   assert.deepEqual(positions, [
+    undefined,
     { duration: 20, position: 20 },
     { duration: 20, position: 3 },
+    undefined,
   ]);
+});
+
+test("with nothing to play the lock screen is told so (M4-R6)", () => {
+  assert.deepEqual(
+    [
+      playbackState(false, false),
+      playbackState(false, true),
+      playbackState(true, true),
+      playbackState(true, false),
+    ],
+    ["none", "none", "playing", "paused"],
+  );
+  const { media, handlers } = fake();
+  connect(media, { play() {}, pause() {}, next() {}, seek() {}, now: () => 0 });
+  connect(media, undefined);
+  assert.deepEqual(new Set(Object.values(handlers)), new Set([null]));
 });
