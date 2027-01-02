@@ -22,8 +22,10 @@ Settings:
 
 - **M5-R1** Four groups: Downloads (quality, verification, limits, torrent options), Library (names, tags,
   lyrics, import wishes), Automation (automatic tasks and "look for better files"), Connections.
-- **M5-R2** Three quality presets, named with the targets of `rules/quality.rs::default_targets`. Each keeps
-  today's size limits (100 MB, lossless 15 and lossy 3 MB per minute).
+- **M5-R2** Three quality presets, named with the targets of `rules/quality.rs::default_targets`. Balanced and
+  Small keep today's size limits (100 MB per file, lossless 15 and lossy 3 MB per minute). Best has its
+  own, because 24-bit 192 kHz stereo is 69 MB per minute uncompressed: 500 MB per file, lossless 50 and
+  lossy 3 MB per minute. Best's card text shows these limits.
   - **Best:** the four `FLAC 24-bit, …` targets, `FLAC 16-bit`, `MP3 320`. Good enough: `FLAC 24-bit,
     44.1 kHz`, so any 24-bit FLAC.
   - **Balanced:** exactly `Preferences::default()` (good enough: `FLAC 16-bit`). Its card describes that.
