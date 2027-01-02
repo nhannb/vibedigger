@@ -39,8 +39,12 @@ Folder and edition:
   elsewhere. Correct tags offers a service's new values for a whole folder at once.
 - **M2-R3** No metadata refresh, rescan or edition change alters a stored folder. Only an accepted Rename
   changes it, for all files of the album at once. Rename builds the folder name from the stored values of
-  M2-R22, so a service's new year alone moves nothing. A Rename plan ticks or unticks a whole folder, and
-  Undo restores the stored folder.
+  M2-R22, so a service's new year alone moves nothing. Where the files have no year, it keeps the year that
+  the folder name already has. A Rename plan ticks or unticks a whole folder, and Undo restores the stored
+  folder.
+  Rename never moves a file into a folder that another album holds, comparing names as a case-insensitive,
+  Unicode-normalising disk would. A new file whose template folder is held gets a number on the folder
+  name. A template without `{album}` in a folder part has no album folders, and is not checked.
 - **M2-R4** If the user moves all files of an album to one other folder, the next scan stores that folder.
 - **M2-R5** Once an album in a family has files, it stays the edition to complete, unless the user switches.
   Order: user lock; then the **listed** member with the most files; an unlisted member only if the family
@@ -166,8 +170,11 @@ Entry 20 is empty (README). Each entry arrives with the PR that needs it. None w
 
 - **021** (PR 1): a hook that applies M2-R16 and M2-R18.
 - **022** (PR 2): table `album_folder` (unique path, the four values of M2-R22, release ID unique where
-  set), `album.folder_id`, `plan_change.kind`, `recycled.kind`. The hook stores the path only where all
-  present files of an album lie in one folder that M2-R1 allows. Split albums get it from Merge.
+  set), `album.folder_id`, `plan_change.kind`, `recycled.kind`, and `plan_change.is_blocked`, `folder_id`,
+  `folder_from` and `folder_to` (to tick a folder as one and to hold back what cannot be made). The hook
+  stores the path only where all present files of an album lie in one folder that M2-R1 allows, and stores
+  none if the template has no folder per album. Split albums get it from Merge. It turns automatic Correct
+  tags off again, and stops the plans made before it as 021 does (M2-R18).
 - **023** (PR 3): table `plan_playlist` for M2-R23, and a hook that turns automatic Merge off again.
 - **024** (PR 4): the same for Correct tags.
 - **025** (PR 5): a hook that turns automatic Merge off again.

@@ -20,6 +20,11 @@ pub fn store_folders(tx: &Transaction<'_>) -> HookResult {
         .optional()?
         .flatten();
     let template = template.unwrap_or_else(|| DEFAULT_TEMPLATE.into());
+    // Without album folders in the template, a folder that holds one album can
+    // be meant for all of an artist's. A later scan stores what is safe.
+    if !has_album_folders(&template) {
+        return Ok(());
+    }
     let albums: Vec<i64> = tx
         .prepare(
             "SELECT DISTINCT album_id FROM file JOIN track ON track.id = track_id
@@ -67,6 +72,14 @@ pub fn store_folders(tx: &Transaction<'_>) -> HookResult {
         )?;
     }
     Ok(())
+}
+
+fn has_album_folders(template: &str) -> bool {
+    let parts: Vec<&str> = template.split('/').collect();
+    parts[..parts.len().saturating_sub(1)]
+        .iter()
+        .take_while(|part| !part.contains("{disc}"))
+        .any(|part| part.contains("{album}"))
 }
 
 /// The album folder that a file lies in. None for the music folder itself.

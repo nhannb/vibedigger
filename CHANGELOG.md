@@ -10,6 +10,9 @@
   artist, year and MusicBrainz release ID of the files that are there, not what the services say by
   then. The upgrade stores the folder of each album whose files are all in one folder of its own, and
   changes no file.
+- A folder that another album has is never shared by chance: a new album that the template would put
+  there gets a number on its folder, and **Rename files** leaves its files unticked.
+- The upgrade turns automatic **Correct tags** off, and drops lists that were not applied yet.
 - An edition that you have files of stays the one to complete, unless you choose another.
 - **Rename files** ticks the files of one album folder together, takes the folder's pictures along
   when all its songs leave, and no longer adds `(2)` to a taken name. Such a file is left unticked.

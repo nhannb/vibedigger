@@ -393,6 +393,9 @@ holds songs of another album. Editions of one album can share a folder.
 - Only **Rename files** moves the folder. It ticks and unticks the folder's files together. Pictures
   move with them when all songs leave. A file whose new name is taken is left unticked. When
   **Rename files** runs on its own, it never moves a folder.
+- Two albums never share a folder by chance. If the name template gives a new album a folder that
+  another album has, the new folder gets a number, such as `(2)`. **Rename files** leaves such files
+  unticked.
 - If you move all files of an album to another folder yourself, the next scan notes the new folder.
 - **Correct tags** changes the values for the whole folder at once. It leaves a file of another album
   in the folder as it is.

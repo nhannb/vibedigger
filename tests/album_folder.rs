@@ -737,7 +737,7 @@ async fn another_albums_file_in_a_stored_folder_is_reported_and_left_alone() {
 
 /// A database of the last release.
 fn at_version_21(file: &Path) -> rusqlite::Connection {
-    let mut c = rusqlite::Connection::open(&file).unwrap();
+    let mut c = rusqlite::Connection::open(file).unwrap();
     macro_rules! released {
         ($($name:literal),*) => {
             vec![$(rusqlite_migration::M::up(
@@ -882,7 +882,7 @@ async fn a_rename_does_not_join_another_albums_folder() {
     for (stored, split) in [
         ("What_", "What?"),
         ("what_", "What?"),
-        ("Caf\u{e9}", "CAFE\u{301}"),
+        ("Caf\u{e9}_", "CAFE\u{301}?"),
     ] {
         let world = World::new().await;
         world.add(another(5, stored, "2005-01-01")).await;
@@ -894,7 +894,7 @@ async fn a_rename_does_not_join_another_albums_folder() {
         world.scan().await;
         for (from, note, chosen) in world.blocked(world.plan(Task::Rename).await).await {
             assert!(!chosen, "{stored}: {from}");
-            assert!(note.contains("Another album"), "{note}");
+            assert!(note.contains("Another album"), "{stored}: {note}");
         }
         world
             .db

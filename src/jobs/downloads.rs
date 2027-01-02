@@ -2173,7 +2173,8 @@ fn bring_in(
         return Err(MoveError::Gone(held.to_owned()));
     }
     // The folder that the album has, and what its files say there.
-    let (sheet, stem) = folder::enter(db, &folders.music, track, sheet, template, true)?;
+    let folder::Entry { sheet, stem, .. } =
+        folder::enter(db, &folders.music, track, sheet, template, true)?;
     let sheet = &sheet;
     // Writing makes a copy, so a file that is shared with a torrent is only
     // changed if it has to be.

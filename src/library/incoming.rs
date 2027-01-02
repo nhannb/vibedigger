@@ -422,6 +422,7 @@ fn make(
     let tracks = tracks(tx, id, found, &needed)?;
     let template = Preferences::load(tx)?.template;
     let mut others: HashMap<i64, HashMap<i64, Elsewhere>> = HashMap::new();
+    let mut holders = None;
     for file in files {
         let Some(&track) = tracks.get(&file.song) else {
             continue;
@@ -447,7 +448,13 @@ fn make(
                 };
                 folder::join(&found.path, &folder::below(&template, &sheet))
             }
-            None => sheet.path(&template),
+            None => {
+                let holders = match &mut holders {
+                    Some(holders) => holders,
+                    None => holders.insert(folder::Holders::load(tx, &template)?),
+                };
+                holders.place(&template, &sheet, folder::family(tx, on)?).0
+            }
         };
         let path = format!("{stem}.{ending}");
         // The file that is replaced makes room for the new one.

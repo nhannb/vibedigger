@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use unicode_normalization::UnicodeNormalization;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::sheet::Sheet;
@@ -98,6 +100,161 @@ pub fn folder_of<'a>(path: &'a str, template: &str) -> Option<&'a str> {
     let (above, name) = folder.rsplit_once('/').unwrap_or(("", folder));
     let folder = if is_disc_folder(name) { above } else { folder };
     (!folder.is_empty()).then_some(folder)
+}
+
+/// A name as a disk sees it that takes either case and either way of writing
+/// an accent for the same.
+pub fn disk_key(path: &str) -> String {
+    let composed: String = path.nfc().collect();
+    caseless::default_case_fold_str(&composed).nfc().collect()
+}
+
+/// Whether the template gives each album a folder of its own.
+pub fn has_album_folders(template: &str) -> bool {
+    split(template).0.contains("{album}")
+}
+
+/// A folder's name with the number that keeps two albums apart.
+fn numbered(folder: &str, number: u32) -> String {
+    if number > 1 {
+        format!("{folder} ({number})")
+    } else {
+        folder.to_owned()
+    }
+}
+
+/// Whether the folder is the name with or without such a number.
+fn is_numbered(folder: &str, name: &str) -> bool {
+    let (folder, name) = (disk_key(folder), disk_key(name));
+    folder.strip_prefix(&name).is_some_and(|rest| {
+        let number = rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')'));
+        rest.is_empty() || number.is_some_and(|n| n.parse::<u32>().is_ok())
+    })
+}
+
+/// The album that holds folders for itself and its other editions, or for
+/// itself alone if it keeps copies.
+pub fn family(c: &Connection, album: i64) -> rusqlite::Result<i64> {
+    c.prepare_cached(
+        "SELECT iif(allow_copies, -id, coalesce(family_id, -id)) FROM album WHERE id = ?1",
+    )?
+    .query_row([album], |row| row.get(0))
+}
+
+/// Who has each album folder that the template could name.
+pub struct Holders {
+    /// None if the template has no album folders, and so nothing to keep
+    /// apart. A folder of several holders has none of them.
+    folders: Option<HashMap<String, Option<i64>>>,
+}
+
+impl Holders {
+    /// Reads every file once. Do it once for all that is asked.
+    pub fn load(c: &Connection, template: &str) -> rusqlite::Result<Self> {
+        let mut holders = Self {
+            folders: has_album_folders(template).then(HashMap::new),
+        };
+        if holders.folders.is_none() {
+            return Ok(holders);
+        }
+        let mut stored = c.prepare(
+            "SELECT path, iif(allow_copies, -album.id, coalesce(family_id, -album.id))
+             FROM album_folder JOIN album ON folder_id = album_folder.id",
+        )?;
+        let mut rows = stored.query([])?;
+        while let Some(row) = rows.next()? {
+            holders.claim(&row.get::<_, String>(0)?, row.get(1)?);
+        }
+        let mut files = c.prepare(
+            "SELECT path, iif(allow_copies, -album.id, coalesce(family_id, -album.id))
+             FROM file JOIN track ON track.id = track_id JOIN album ON album.id = album_id
+             WHERE missing_since IS NULL",
+        )?;
+        let mut rows = files.query([])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            if let Some(folder) = folder_of(&path, template) {
+                holders.claim(folder, row.get(1)?);
+            }
+        }
+        Ok(holders)
+    }
+
+    /// Whether no other holds the folder.
+    pub fn is_free(&self, folder: &str, family: i64) -> bool {
+        let Some(folders) = &self.folders else {
+            return true;
+        };
+        folders
+            .get(&disk_key(folder))
+            .is_none_or(|holder| *holder == Some(family))
+    }
+
+    /// Takes the folder, if no other holds it.
+    pub fn claim(&mut self, folder: &str, family: i64) -> bool {
+        let Some(folders) = &mut self.folders else {
+            return true;
+        };
+        let holder = folders.entry(disk_key(folder)).or_insert(Some(family));
+        if *holder == Some(family) {
+            return true;
+        }
+        *holder = None;
+        false
+    }
+
+    /// Where the first file of an album goes, without an ending: the place
+    /// that the template gives it, with a number on the folder if another album
+    /// has that. Also whether it needed one.
+    pub fn place(&mut self, template: &str, sheet: &Sheet, album: i64) -> (String, bool) {
+        let base = name(template, sheet);
+        if self.folders.is_none() || base.is_empty() {
+            return (sheet.path(template), false);
+        }
+        let mut number = 1;
+        while !self.is_free(&numbered(&base, number), album) {
+            number += 1;
+        }
+        let folder = numbered(&base, number);
+        self.claim(&folder, album);
+        (join(&folder, &below(template, sheet)), number > 1)
+    }
+
+    /// The name that a folder already has, if it has a number because another
+    /// album has the name without.
+    pub fn keeps_number<'a>(&self, current: &'a str, name: &str, family: i64) -> Option<&'a str> {
+        (!self.is_free(name, family) && is_numbered(current, name) && self.is_free(current, family))
+            .then_some(current)
+    }
+}
+
+/// Whether the folder is where the template puts what is not one album's, such
+/// as the artist's folder with "{artist}/{album} - {title}".
+fn is_shared_by_design(
+    c: &Connection,
+    album: i64,
+    template: &str,
+    folder: &str,
+) -> rusqlite::Result<bool> {
+    if has_album_folders(template) {
+        return Ok(false);
+    }
+    let above = split(template).0;
+    if above.is_empty() {
+        return Ok(false);
+    }
+    let track: Option<i64> = c
+        .query_row(
+            "SELECT id FROM track WHERE album_id = ?1 LIMIT 1",
+            [album],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let sheet = match track {
+        Some(track) => Sheet::of_track(c, track)?,
+        None => None,
+    };
+    Ok(sheet.is_some_and(|sheet| disk_key(&sheet.path(&above)) == disk_key(folder)))
 }
 
 /// The folder that the template gives the album, relative to the music folder.
@@ -388,8 +545,18 @@ pub fn reread(db: &Db, music: &Path, id: i64) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Where a file of the track goes, and what its tags say there. The path is
-/// relative to the music folder, without an ending.
+/// Where a file goes.
+pub struct Entry {
+    /// What its tags say there.
+    pub sheet: Sheet,
+    /// Relative to the music folder, without an ending.
+    pub stem: String,
+    /// Another album has the folder that the template gives, so a number was
+    /// added to it.
+    pub is_numbered: bool,
+}
+
+/// Where a file of the track goes, and what its tags say there.
 pub fn enter(
     db: &Db,
     music: &Path,
@@ -397,7 +564,7 @@ pub fn enter(
     sheet: &Sheet,
     template: &str,
     borrows: bool,
-) -> Result<(Sheet, String), DbError> {
+) -> Result<Entry, DbError> {
     let owned = template.to_owned();
     let found = db.read_blocking(move |c| {
         let Some(album) = album_of(c, track)? else {
@@ -411,7 +578,19 @@ pub fn enter(
         Ok(found.map(|found| (album, found)))
     })?;
     let Some((album, found)) = found else {
-        return Ok((sheet.clone(), sheet.path(template)));
+        let (owned, new) = (template.to_owned(), sheet.clone());
+        let (stem, is_numbered) = db.read_blocking(move |c| {
+            let Some(album) = album_of(c, track)? else {
+                return Ok((new.path(&owned), false));
+            };
+            let family = family(c, album)?;
+            Ok(Holders::load(c, &owned)?.place(&owned, &new, family))
+        })?;
+        return Ok(Entry {
+            sheet: sheet.clone(),
+            stem,
+            is_numbered,
+        });
     };
     let sheet = match values(db, music, &found)? {
         Some(values) => sheet.in_folder(&values),
@@ -426,20 +605,22 @@ pub fn enter(
         }
     }
     let stem = join(&found.path, &stem);
-    Ok((sheet, stem))
+    Ok(Entry {
+        sheet,
+        stem,
+        is_numbered: false,
+    })
 }
 
-/// The stored folder that the file lies in, the nearest one.
-pub fn containing(c: &Connection, path: &str) -> rusqlite::Result<Option<i64>> {
-    let mut folder = path;
-    let mut find = c.prepare_cached("SELECT id FROM album_folder WHERE path = ?1")?;
-    while let Some((above, _)) = folder.rsplit_once('/') {
-        if let Some(id) = find.query_row([above], |row| row.get(0)).optional()? {
-            return Ok(Some(id));
-        }
-        folder = above;
-    }
-    Ok(None)
+/// The stored folder that is the album folder of the file. One further up is
+/// not its folder.
+pub fn containing(c: &Connection, path: &str, template: &str) -> rusqlite::Result<Option<i64>> {
+    let Some(folder) = folder_of(path, template) else {
+        return Ok(None);
+    };
+    c.prepare_cached("SELECT id FROM album_folder WHERE path = ?1")?
+        .query_row([folder], |row| row.get(0))
+        .optional()
 }
 
 /// Whether the album belongs in the stored folder.
@@ -481,8 +662,19 @@ pub fn settle(tx: &Transaction<'_>, album: i64, template: &str) -> rusqlite::Res
     let mut folders = paths.iter().map(|path| folder_of(path, template));
     if let Some(folder) = agreed(&mut folders).flatten()
         && is_own(tx, album, folder)?
+        && !is_shared_by_design(tx, album, template, folder)?
     {
         assign(tx, album, folder)?;
+    }
+    Ok(())
+}
+
+/// Gives an album back the folder that it had, if its files are there again.
+pub fn restore(tx: &Transaction<'_>, album: i64, path: &str) -> rusqlite::Result<()> {
+    let (from, to) = range(path);
+    let paths = paths(tx, album)?;
+    if stored(tx, album)?.is_none() && paths.iter().any(|p| *p >= from && *p < to) {
+        assign(tx, album, path)?;
     }
     Ok(())
 }
@@ -505,7 +697,9 @@ fn follow(tx: &Transaction<'_>, album: i64, template: &str) -> rusqlite::Result<
     };
     let (from, to) = range(&path);
     let paths = paths(tx, album)?;
-    if paths.is_empty() || paths.iter().any(|path| *path >= from && *path < to) {
+    // Files in a folder below it have left it too.
+    let is_left = |file: &String| folder_of(file, template) != Some(path.as_str());
+    if paths.is_empty() || !paths.iter().all(is_left) {
         return Ok(());
     }
     let missing: usize = tx
@@ -523,6 +717,10 @@ fn follow(tx: &Transaction<'_>, album: i64, template: &str) -> rusqlite::Result<
         return Ok(());
     };
     if !is_own(tx, album, folder)? {
+        return Ok(());
+    }
+    if is_shared_by_design(tx, album, template, folder)? {
+        tx.execute("UPDATE album SET folder_id = NULL WHERE id = ?1", [album])?;
         return Ok(());
     }
     // The values go with the files.
@@ -609,10 +807,10 @@ pub fn after_scan(db: &Db, music: &Path, read_paths: Vec<String>) -> Result<(), 
     }
     let mut folders = HashSet::new();
     for few in read_paths.chunks(BATCH) {
-        let few = few.to_vec();
+        let (few, template) = (few.to_vec(), template.clone());
         let found = db.read_blocking(move |c| {
             few.iter()
-                .map(|path| containing(c, path))
+                .map(|path| containing(c, path, &template))
                 .collect::<rusqlite::Result<Vec<_>>>()
         })?;
         folders.extend(found.into_iter().flatten());
