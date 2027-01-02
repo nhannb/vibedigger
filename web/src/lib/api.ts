@@ -437,6 +437,9 @@ export type ConnectionId = "slskd" | "prowlarr" | "qbittorrent";
 
 export interface Connections {
   can_change: boolean;
+  /** Set up in the settings file, or not. No key or address comes with it. */
+  plex: boolean;
+  acoustid: boolean;
   services: {
     id: ConnectionId;
     is_changed: boolean;
