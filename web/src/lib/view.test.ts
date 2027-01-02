@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cover, covered, uncover } from "./view.ts";
+import { cover, covered, popped, uncover } from "./view.ts";
 
 /** As much of the browser's history as a view over the page needs. */
 function fake() {
@@ -38,4 +38,20 @@ test("the entry of a view keeps the number of the one it covers (M5-R3)", () => 
   history.pushState({ place: 3 });
   cover(history);
   assert.deepEqual(history.state, { place: 3, covered: true });
+});
+
+test("Back closes the view, and what is open over it (M4-R8)", () => {
+  const history = fake();
+  let closed = 0;
+  cover(history);
+  history.back();
+  popped(history, true, () => closed++);
+  assert.deepEqual([closed, history.entries.length], [1, 1]);
+});
+
+test("Forward does not stay on the entry of a view that is closed (M4-R8)", () => {
+  const history = fake();
+  cover(history);
+  popped(history, false, () => assert.fail("nothing to close"));
+  assert.equal(history.entries.length, 1);
 });
