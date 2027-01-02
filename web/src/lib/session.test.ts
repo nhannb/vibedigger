@@ -4,6 +4,7 @@ import { fill, type Listed } from "./queue.ts";
 import {
   action,
   clear,
+  current,
   ended,
   failed,
   fresh,
@@ -20,6 +21,7 @@ import {
   removeSong,
   resolved,
   sought,
+  source,
   stop,
   toggle,
   toggleShuffle,
@@ -371,4 +373,23 @@ test("Clear empties the queue and leaves a preview playing (M4-R4)", () => {
   clear(session);
   assert.equal(session.queue.songs.length, 0);
   assert.deepEqual([session.preview?.key, session.playing], ["k", true]);
+});
+
+/** The player starts the sound over when what these two give has changed. */
+test("work on the queue does not start a preview over (M4-R9)", () => {
+  const session = many(0);
+  preview(session, { key: "k", title: "Clip", url: "/clip", own: false });
+  const before = [source(session), current(session)];
+  removeSong(session, 0);
+  assert.equal(current(session), before[1]);
+  clear(session);
+  assert.equal(source(session), before[0]);
+  assert.equal(current(session), before[1]);
+});
+
+test("a jump in the queue ends a preview and plays the song (M4-R4)", () => {
+  const session = many(0);
+  preview(session, { key: "k", title: "Clip", url: "/clip", own: false });
+  jumpTo(session, 2);
+  assert.deepEqual([session.preview, session.queue.at, session.playing], [undefined, 2, true]);
 });

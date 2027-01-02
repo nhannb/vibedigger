@@ -22,7 +22,8 @@ An album plays from start to end, with covers, a queue and the controls of a pho
 - **M4-R3** Play on an album, a playlist or a track list fills the queue from that point, in order. Shuffle
   fills it in random order. Missing songs are left out of the queue.
 - **M4-R4** A queue panel lists the songs, marks the playing one, jumps on click, removes and reorders with
-  buttons usable by keyboard, and clears.
+  buttons usable by keyboard, and clears. Escape closes it, except from a text field or a dialog, which
+  keep the key for themselves.
 - **M4-R5** Queue, position in it, time and volume survive a reload, kept in the browser. After a reload it
   is paused. Unreadable stored data is dropped.
 - **M4-R6** Media Session gives title, artist, album and cover to the lock screen, and handles play, pause,
