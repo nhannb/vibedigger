@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Show an album's `folder.jpg`, `cover.png` or `folder.png`, and the cover inside its song files,
+  when it has no online cover.
 - `vibedigger preview` ends with a summary of counts that show whether albums and songs are
   consistent, such as albums in several folders and songs owned twice.
 - The upgrade turns off the automatic library tasks Merge editions, Surplus copies, Correct tags and

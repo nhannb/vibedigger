@@ -13,6 +13,8 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 base64 = "0.22"
 caseless = "0.2.2"
 difflib = "0.4"
+# For a picture that is sent piece by piece.
+futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
 lofty = "0.26"
 regex = "1.13"
@@ -37,6 +39,8 @@ unicode-normalization = "0.1"
 # Without float_roundtrip, recorded numbers can be read one digit off.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 tempfile = "3.27"
+# Lets a test move the clock.
+tokio = { version = "1.55", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"
 
