@@ -21,7 +21,7 @@
     lists.filter((l) => l.name.toLowerCase().includes(filter.trim().toLowerCase())),
   );
   $effect(() => {
-    if (!picker.item) return;
+    if (!picker.item) return dialog.close();
     filter = "";
     error = "";
     lists = [];

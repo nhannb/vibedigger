@@ -16,6 +16,8 @@
 - Play an album, playlist or track list from any song, with a queue to reorder, its own controls and
   covers. The queue and position stay after a reload.
 - Use a Now playing view on a phone, and the lock screen and media keys.
+- Settings has four groups: Downloads, Library, Automation and Connections. A Save bar shows your
+  unsaved changes, leaving with changes asks first, and each automatic task says what it changes.
 
 ## [0.4.2]
 

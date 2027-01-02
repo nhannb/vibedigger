@@ -27,7 +27,7 @@
     draft = text;
     clearTimeout(waiting);
     waiting = setTimeout(() => {
-      history.replaceState(null, "", address(text.trim(), 0));
+      history.replaceState(history.state, "", address(text.trim(), 0));
       follow();
     }, 200);
   }

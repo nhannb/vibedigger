@@ -37,6 +37,8 @@ Settings:
   with changes asks first. Nothing is saved by moving between groups.
 - **M5-R4** Each connection shows its state: not set up, set up, or the problem that `GET /api/connections`
   reports. A saved key shows only as set. AcoustID shows only whether its keys are set.
+  `GET /api/connections` therefore also returns `plex` and `acoustid`, two booleans which only say whether
+  each is set up and never expose a key or an address.
 - **M5-R5** A **Test** button per editable service, and one for Plex, uses a new
   `POST /api/connections/{service}/test`. For an editable service it checks the values in the form, under
   the rule of saving: a saved secret is never sent to a new address. For Plex it makes a read-only request
