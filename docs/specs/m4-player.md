@@ -74,3 +74,6 @@ Revert. Stored browser data is ignored by the old player.
 2. Queue logic and storage (R3, R5, R7, R9).
 3. Player controls and queue panel (R1, R4, R10, R11).
 4. Phone view and Media Session (R6, R8).
+
+Before merge, check the player and queue against
+[mockup-playlist-and-player.png](mockups/mockup-playlist-and-player.png).

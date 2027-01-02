@@ -71,7 +71,8 @@ Names and numbers of files play no part, so a gap in the numbers is not a gap in
   real migration at position 20 would be skipped there without a message.
 - Therefore the first lane A migration PR adds an empty entry at position 20 (`M::up_with_hook("", …)`),
   and new migrations start at **021**. The file number equals the position.
-- Column and table names must be new. The spec authors have not seen the experiment's SQL.
+- Column and table names must be new. The experiment creates the table `recording_choice` and the view
+  `active_recording_choice`, so neither name is free.
 - Only lane A adds migrations. Released migrations are never edited.
 - The numbers in M1 and M2 follow the planned merge order. If PRs merge in another order, renumber before
   merging: a new entry always goes last.
@@ -93,6 +94,6 @@ restoring the copy that M2-R17 makes, and moving files back with Undo **before**
   work 100 MB, with 100,000 songs. ffmpeg is not counted there.
 - Every merge to `main` publishes the `latest` image, so each PR must be safe to release on its own.
 - Every PR has base `main`. PRs are never stacked. A later PR waits until the earlier one is merged.
-- Lane C keeps the Dark, Light and NG+ themes, using the variables in `web/src/app.css`. Mock-ups of the
-  player with playlists and of settings exist outside this repository. M4 and M5 will be checked against
-  them. These specs do not add anything that the plan does not say about them.
+- Lane C keeps the Dark, Light and NG+ themes, using the variables in `web/src/app.css`. M4 and M5 are
+  checked against the mock-ups in [mockups/](mockups/). They show layout and hierarchy in the Dark theme
+  with made-up names. Use the app's own tokens, components and icons (DESIGN.md), not the mock-ups' CSS.

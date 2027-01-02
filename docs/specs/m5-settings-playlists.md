@@ -86,5 +86,6 @@ Revert. Preferences keep the same shape.
 4. Playlist rows and menus (R7–R9).
 5. Guide and design text (R10).
 
-M5 starts after M4, whose queue marks the playing song. Before merge, check PRs 1–4 against the mock-ups
-that are kept outside this repository.
+M5 starts after M4, whose queue marks the playing song. Before merge, check PRs 1–4 against
+[mockup-settings.png](mockups/mockup-settings.png) and
+[mockup-playlist-and-player.png](mockups/mockup-playlist-and-player.png).
