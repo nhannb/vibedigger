@@ -696,8 +696,15 @@ impl Wall {
 
     /// A song file with these pictures inside it.
     async fn embedded(&self, album: i64, path: &str, pictures: &[(PictureType, Vec<u8>)]) {
+        self.paint(path, pictures);
+        self.song(album, path).await;
+    }
+
+    /// Writes a song file with these pictures inside it.
+    fn paint(&self, path: &str, pictures: &[(PictureType, Vec<u8>)]) {
         let file = self.file(path);
         let (name, folder) = (file.file_name().unwrap(), file.parent().unwrap());
+        let _ = fs::remove_file(&file);
         common::noise(folder, name.to_str().unwrap(), &["-t", "1"]);
         let mut audio = lofty::read_from_path(&file).unwrap();
         let kind = audio.primary_tag_type();
@@ -710,7 +717,6 @@ impl Wall {
             tag.push_picture(picture.build());
         }
         audio.save_to_path(&file, WriteOptions::default()).unwrap();
-        self.song(album, path).await;
     }
 
     async fn online(&self, album: i64, url: &'static str) {
@@ -1125,4 +1131,61 @@ async fn with_every_image_service_blocked_local_covers_are_still_served() {
     wall.shows_nothing(3).await;
     wall.shows_nothing(4).await;
     wall.shows_nothing(5).await;
+}
+
+#[tokio::test]
+async fn a_range_that_a_picture_file_does_not_have_is_refused() {
+    let wall = Wall::new(&[]).await;
+    wall.embedded(1, "a/01.mp3", &[(PictureType::CoverFront, jpeg("inside"))])
+        .await;
+    wall.write("a/folder.jpg", &jpeg("folder"));
+    let request = Request::get("/api/albums/1/cover").header("range", "bytes=1000-");
+    let request = request.body(Body::empty()).unwrap();
+    let answer = wall.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_a_folder_of_several_albums_the_picture_inside_the_file_goes_first() {
+    let wall = Wall::new(&[]).await;
+    wall.more_albums().await;
+    for (album, name) in [(1, "one"), (3, "three")] {
+        let path = format!("Shared/{name}.mp3");
+        wall.embedded(album, &path, &[(PictureType::CoverFront, jpeg(name))])
+            .await;
+    }
+    wall.song(4, "Shared/four.mp3").await;
+    wall.write("Shared/folder.jpg", &jpeg("folder"));
+    wall.shows(1, "image/jpeg", &jpeg("one")).await;
+    wall.shows(3, "image/jpeg", &jpeg("three")).await;
+    // The folder's picture is still better than nothing.
+    wall.shows(4, "image/jpeg", &jpeg("folder")).await;
+    // A disc folder of another album in it counts too.
+    wall.embedded(5, "Box/01.mp3", &[(PictureType::CoverFront, jpeg("five"))])
+        .await;
+    wall.write("Box/folder.jpg", &jpeg("box"));
+    wall.shows(5, "image/jpeg", &jpeg("box")).await;
+    wall.song(6, "Box/CD1/01.mp3").await;
+    wall.shows(5, "image/jpeg", &jpeg("five")).await;
+}
+
+#[tokio::test]
+async fn an_album_without_a_picture_is_not_read_again_until_a_file_changes() {
+    let wall = Wall::new(&[]).await;
+    wall.embedded(
+        1,
+        "a/01.mp3",
+        &[(PictureType::CoverFront, large(1024 * 1024))],
+    )
+    .await;
+    wall.embedded(3, "b/01.mp3", &[]).await;
+    wall.shows_nothing(3).await;
+    let mut asking = wall.crowd(1, 4);
+    let held = Wall::answers(&mut asking, 4).await;
+    // Every slot is taken, and this needs none.
+    let again = timeout(Duration::from_secs(10), wall.shows_nothing(3)).await;
+    again.expect("the files were read again");
+    drop(held);
+    wall.paint("b/01.mp3", &[(PictureType::CoverFront, jpeg("new"))]);
+    wall.shows(3, "image/jpeg", &jpeg("new")).await;
 }
