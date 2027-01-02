@@ -43,8 +43,11 @@
 
   $effect(() => {
     const wanted = player.playing;
-    if (!ready || !audio) return;
+    // Not only when `ready`: some browsers load nothing until they are told to play.
+    if (!audio?.getAttribute("src")) return;
     if (!wanted) audio.pause();
+    // An element that failed to load is loaded again, and then plays.
+    else if (audio.error) untrack(() => player.turn++);
     else if (audio.paused) resume();
   });
 
