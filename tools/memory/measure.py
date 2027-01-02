@@ -90,6 +90,12 @@ def make_library(root: Path) -> None:
         "INSERT INTO track (id, album_id, artist_credit, title, number, duration_ms)"
         " VALUES (999999, 1, 'Artist number 1', 'Wanted', 99, 200000)"
     )
+    # Without a key for fingerprint checks, a download waits for the user unless
+    # verification is permissive. No such service is asked here.
+    db.execute(
+        "INSERT INTO setting (key, value) VALUES"
+        " ('preferences', '{\"verification\":\"permissive\"}')"
+    )
     db.commit()
     db.close()
     noise = "anoisesrc=d=200:c=white:r=44100:a=0.3"
