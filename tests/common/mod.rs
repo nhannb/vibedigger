@@ -290,7 +290,7 @@ impl Pictures for Painter {
         Box::pin(async { Outcome::Results(PICTURE.to_vec()) })
     }
 
-    fn is_slow(&self, url: &str) -> bool {
+    fn serves(&self, url: &str) -> bool {
         url.starts_with("https://slow.test/")
     }
 }
