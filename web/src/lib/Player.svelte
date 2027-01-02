@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { get } from "./api.ts";
   import Cover from "./Cover.svelte";
-  import { length } from "./format.ts";
+  import { initials, length } from "./format.ts";
   import Icon from "./Icon.svelte";
   import {
     ended,
@@ -200,7 +200,7 @@
       <div class="what">
         <div class="art">
           <Cover
-            title={song?.album ?? title}
+            title={initials(song?.album ?? title)}
             url={song ? `/api/albums/${song.albumId}/cover` : null}
           />
         </div>
@@ -364,6 +364,10 @@
     flex: none;
     width: 3.5rem;
   }
+  /* Too small for a title: the sleeve holds initials. */
+  .art :global(.blank) {
+    padding: 0.4rem;
+  }
   .names {
     display: grid;
     min-width: 0;
@@ -394,6 +398,9 @@
   .extra {
     justify-content: flex-end;
   }
+  .extra button {
+    white-space: nowrap;
+  }
   .buttons :global(.on) {
     color: var(--accent-text);
   }
@@ -422,7 +429,8 @@
   input[type="range"] {
     min-width: 0;
     padding: 0;
-    accent-color: var(--accent);
+    /* The darker orange on a light ground, or Chrome draws the rest of the track black. */
+    accent-color: var(--accent-text);
     background: transparent;
     border: 0;
   }
