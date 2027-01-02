@@ -19,6 +19,7 @@ import {
   resolved,
   stop,
   toggle,
+  toggleShuffle,
   write,
 } from "./session.ts";
 
@@ -272,4 +273,22 @@ test("reordering keeps the song and its time (M4-R4)", () => {
   session.time = 9;
   moveSong(session, 0, 1);
   assert.deepEqual([session.queue.at, session.time, session.playing], [1, 9, true]);
+});
+
+test("shuffle leaves the song playing, and is kept over a reload (M4-R3, R5)", () => {
+  const session = playing(1);
+  session.time = 9;
+  toggleShuffle(session);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [1, 9, true]);
+  assert.deepEqual(read(write(session)).queue, session.queue);
+  toggleShuffle(session);
+  assert.deepEqual(session.queue, { ...three(), at: 1 });
+});
+
+test("a damaged shuffle order drops the stored queue (M4-R5)", () => {
+  const session = playing(1);
+  toggleShuffle(session);
+  const good = JSON.parse(write(session));
+  for (const order of [null, "1", [1.5], Array(1001).fill(1)])
+    assert.deepEqual(read(JSON.stringify({ ...good, order })), fresh(), String(order));
 });
