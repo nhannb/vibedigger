@@ -1,5 +1,19 @@
 /** What the player does, without the page: the queue, the position, and a preview. */
-import { empty, forward, jump, MAX, type Queue, type Song } from "./queue.ts";
+import type { Found } from "./lookup.ts";
+import {
+  back,
+  drop,
+  empty,
+  forward,
+  jump,
+  MAX,
+  move,
+  remove,
+  shuffled,
+  unshuffled,
+  type Queue,
+  type Song,
+} from "./queue.ts";
 
 /** So many failures in a row stop playback: something more than one file is wrong. */
 const IN_A_ROW = 3;
@@ -76,6 +90,7 @@ export function jumpTo(session: Session, at: number) {
   start(session, jump(session.queue, at));
   session.playing = true;
   forgetFailures(session);
+  session.message = "";
 }
 
 export function toggle(session: Session) {
@@ -142,19 +157,26 @@ export function failed(session: Session, network = false) {
   );
 }
 
+const needs = (session: Session, song: Song | undefined) =>
+  song !== undefined && (song.file === undefined || session.unchecked.includes(song.track));
+
 /** The current song has no file that can be trusted yet. */
-export function needsFile(session: Session) {
-  const song: Song | undefined = session.queue.songs[session.queue.at];
-  return (
-    !session.preview &&
-    song !== undefined &&
-    (song.file === undefined || session.unchecked.includes(song.track))
-  );
+export const needsFile = (session: Session) =>
+  !session.preview && needs(session, session.queue.songs[session.queue.at]);
+
+/**
+ * The song whose file is to be looked up: the current one, or else the next, so that it
+ * starts without a wait, also on a locked phone.
+ */
+export function sought(session: Session) {
+  if (session.preview) return;
+  const { songs, at } = session.queue;
+  return [songs[at], songs[at + 1]].find((song) => needs(session, song));
 }
 
-export function resolved(session: Session, track: number, file: number) {
+export function resolved(session: Session, track: number, found: Found) {
   const song = session.queue.songs.find((s) => s.track === track);
-  if (song) song.file = file;
+  if (song) Object.assign(song, found);
   session.unchecked = session.unchecked.filter((other) => other !== track);
 }
 
@@ -173,33 +195,94 @@ export function action(element: {
 
 /**
  * Writes the session only when what is kept of it has changed here, so that an idle tab
- * leaves what another one wrote.
+ * leaves what another one wrote. What was only looked up goes in `quietly`: by itself it
+ * is not a change.
  */
 export function keeper(stored: Session, save: (text: string) => void) {
   let last = write(stored);
-  return (session: Session) => {
+  const keep = (session: Session) => {
     const text = write(session);
     if (text === last) return;
     save(text);
     last = text;
   };
+  keep.quietly = (session: Session, change: () => void) => {
+    const unchanged = write(session) === last;
+    change();
+    if (unchanged) last = write(session);
+  };
+  return keep;
+}
+
+const song = ({ queue }: Session): Song | undefined => queue.songs[queue.at];
+
+/** Starts the song before, or this one again. */
+export function previous(session: Session) {
+  start(session, back(session.queue, session.time) ?? session.queue);
+  forgetFailures(session);
+  session.message = "";
+}
+
+/** Starts the song after, if there is one. A paused player stays paused, as with Previous. */
+export function next(session: Session) {
+  const queue = forward(session.queue);
+  if (!queue) return;
+  start(session, queue);
+  forgetFailures(session);
+  session.message = "";
+}
+
+/** Takes songs out. If the current one goes, the one after it takes its place. */
+function without(session: Session, queue: Queue) {
+  const current = song(session);
+  session.queue = queue;
+  if (song(session) === current) return;
+  session.time = 0;
+  if (!session.queue.songs.length) session.playing = false;
+}
+
+export function removeSong(session: Session, i: number) {
+  const { at, songs } = session.queue;
+  const last = i === at && at === songs.length - 1;
+  without(session, remove(session.queue, i));
+  if (last) session.playing = false;
+}
+
+/** The songs of a deleted file leave the queue, and it stops if one was playing. */
+export function forget(session: Session, file: number) {
+  const current = song(session);
+  without(session, drop(session.queue, file));
+  if (current?.file === file) session.playing = false;
+}
+
+export function moveSong(session: Session, i: number, by: number) {
+  session.queue = move(session.queue, i, by);
+}
+
+export function toggleShuffle(session: Session) {
+  const { queue } = session;
+  session.queue = queue.order ? unshuffled(queue) : shuffled(queue);
+}
+
+/** Empties the queue. A preview that plays goes on. */
+export function clear(session: Session) {
+  start(session, empty);
+  forgetFailures(session);
+  session.unchecked = [];
+  session.message = "";
+  if (!session.preview) session.playing = false;
 }
 
 /** Ends a preview, or else clears the queue. */
 export function stop(session: Session) {
-  if (session.preview) session.preview = undefined;
-  else {
-    start(session, empty);
-    forgetFailures(session);
-    session.unchecked = [];
-    session.message = "";
-  }
+  if (!session.preview) return clear(session);
+  session.preview = undefined;
   session.playing = false;
 }
 
 /** What the browser keeps. A preview is not part of it. */
 export const write = ({ queue, time, volume }: Session) =>
-  JSON.stringify({ songs: queue.songs, at: queue.at, time, volume });
+  JSON.stringify({ ...queue, time, volume });
 
 const id = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
 const text = (value: unknown) => typeof value === "string";
@@ -219,26 +302,23 @@ function isSong(song: Song) {
 /** The session of stored text, paused. Data that cannot be read is dropped. */
 export function read(stored: string | null): Session {
   try {
-    const { songs, at, time, volume } = JSON.parse(stored!);
+    const { songs, at, order, time, volume } = JSON.parse(stored!);
     const valid =
       Array.isArray(songs) &&
       songs.length <= MAX &&
       songs.every(isSong) &&
       (songs.length ? id(at) && at < songs.length : at === -1) &&
+      (order === undefined || (Array.isArray(order) && order.length <= MAX && order.every(id))) &&
       Number.isFinite(time) &&
       time >= 0 &&
       Number.isFinite(volume) &&
       volume >= 0 &&
       volume <= 1;
-    const unchecked = valid ? songs.filter((s: Song) => s.file !== undefined) : [];
-    if (valid)
-      return {
-        ...fresh(),
-        queue: { songs, at },
-        time,
-        volume,
-        unchecked: unchecked.map((s: Song) => s.track),
-      };
+    const queue = order === undefined ? { songs, at } : { songs, at, order };
+    if (valid) {
+      const unchecked = songs.filter((s: Song) => s.file !== undefined).map((s: Song) => s.track);
+      return { ...fresh(), queue, time, volume, unchecked };
+    }
   } catch {
     // Not JSON, or not an object.
   }

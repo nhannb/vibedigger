@@ -587,3 +587,29 @@ async fn playlist_songs_and_track_results_carry_album_and_artist_ids() {
         );
     }
 }
+
+/// The player starts a track result within the click, and finds a kept song that has moved.
+#[tokio::test]
+async fn track_results_carry_a_file_id_and_can_be_asked_for_by_id() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO track (id, album_id, artist_credit, title, number)
+                 VALUES (9, 3, 'Air', 'Tideline', 1);
+             INSERT INTO file (id, track_id, path, size, mtime_ns, format, added_at, missing_since, read_error)
+                 VALUES (20, 9, 'gone.flac', 1, 1, 'flac', 1, 5, NULL),
+                        (21, 9, 'broken.flac', 1, 1, 'flac', 1, NULL, 'broken'),
+                        (22, 9, 'good.flac', 1, 1, 'flac', 1, NULL, NULL);",
+        )
+    })
+    .await
+    .unwrap();
+    let found = json(&router, "/api/tracks?id=9").await;
+    assert_eq!(found["total"], 1);
+    let song = &found["items"][0];
+    assert_eq!(
+        (&song["id"], &song["file_id"], &song["album_id"]),
+        (&json!(9), &json!(22), &json!(3))
+    );
+    assert_eq!(json(&router, "/api/tracks?id=999").await["total"], 0);
+}

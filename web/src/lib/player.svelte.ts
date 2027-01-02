@@ -1,6 +1,7 @@
 /** The one session of this browser, kept from page to page and over a reload. */
 import { flushSync } from "svelte";
-import { drop, type Queue } from "./queue.ts";
+import type { Found } from "./lookup.ts";
+import type { Queue } from "./queue.ts";
 import * as session from "./session.ts";
 
 const KEY = "player";
@@ -26,6 +27,8 @@ const save = session.keeper(restored, (text) => {
 export const player = $state({ ...restored, turn: 0 });
 
 export const keep = () => save(player);
+export const resolve = (track: number, found: Found) =>
+  save.quietly(player, () => session.resolved(player, track, found));
 
 function change(run: () => void) {
   const { queue, preview } = player;
@@ -45,18 +48,22 @@ export const toggle = () => {
   session.toggle(player);
   flushSync();
 };
+export const previous = () => change(() => session.previous(player));
 
-export const skipTo = (at: number) => change(() => session.jumpTo(player, at));
+export const next = () => change(() => session.next(player));
+export const clear = () => change(() => session.clear(player));
+export const jumpTo = (at: number) => change(() => session.jumpTo(player, at));
 
-export function forget(file: number) {
+/** Removing or moving the current song loads another only if the song changed. */
+function edit(run: () => void) {
   const current = player.queue.songs[player.queue.at];
-  const queue = drop(player.queue, file);
-  if (queue === player.queue) return;
-  player.queue = queue;
-  if (current?.file === file) {
-    player.time = 0;
-    player.playing = false;
-    player.turn++;
-  }
+  run();
+  if (player.queue.songs[player.queue.at] !== current) player.turn++;
   keep();
+  flushSync();
 }
+
+export const removeSong = (i: number) => edit(() => session.removeSong(player, i));
+export const toggleShuffle = () => edit(() => session.toggleShuffle(player));
+export const moveSong = (i: number, by: number) => edit(() => session.moveSong(player, i, by));
+export const forget = (file: number) => edit(() => session.forget(player, file));

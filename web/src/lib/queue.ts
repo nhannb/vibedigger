@@ -20,6 +20,8 @@ export type Queue = {
   songs: Song[];
   /** The place of the current song. -1 in an empty queue. */
   at: number;
+  /** While shuffled: the tracks in the order that they had before. */
+  order?: number[];
 };
 
 export const MAX = 1000;
@@ -47,20 +49,47 @@ export function fill(list: Listed[], start: number, shuffle = false, random = Ma
     songs.push(file === undefined ? song : { ...song, file });
   });
   if (!songs.length) return empty;
-  if (shuffle) {
-    for (let i = songs.length - 1; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1));
-      [songs[i], songs[j]] = [songs[j], songs[i]];
-    }
-    at = 0;
-  }
   if (at < 0) at = songs.length - 1;
+  if (shuffle) {
+    // A shuffled list starts at any of its songs, and off gives the list's own order.
+    const mixed = mix(songs, random).slice(0, MAX);
+    const taken = new Set(mixed);
+    return { songs: mixed, at: 0, order: songs.filter((s) => taken.has(s)).map((s) => s.track) };
+  }
   const from = Math.max(0, Math.min(at, songs.length - MAX));
   return { songs: songs.slice(from, from + MAX), at: at - from };
 }
 
+function mix<T>(list: T[], random: () => number) {
+  const mixed = [...list];
+  for (let i = mixed.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
+  }
+  return mixed;
+}
+
+/** The songs to come in random order. */
+export function shuffled(queue: Queue, random = Math.random): Queue {
+  const { songs, at } = queue;
+  return {
+    songs: [...songs.slice(0, at + 1), ...mix(songs.slice(at + 1), random)],
+    at,
+    order: songs.map((s) => s.track),
+  };
+}
+
+/** The old order again. The current song stays current. */
+export function unshuffled(queue: Queue): Queue {
+  const { songs, at, order } = queue;
+  if (!order) return queue;
+  const place = new Map(order.map((track, i) => [track, i]));
+  const restored = songs.toSorted((a, b) => place.get(a.track)! - place.get(b.track)!);
+  return { songs: restored, at: restored.indexOf(songs[at]) };
+}
+
 export const jump = (queue: Queue, at: number): Queue =>
-  at >= 0 && at < queue.songs.length ? { songs: queue.songs, at } : queue;
+  at >= 0 && at < queue.songs.length ? { ...queue, at } : queue;
 
 /** The queue at the next song, or nothing after the last. */
 export const forward = (queue: Queue): Queue | undefined =>
@@ -73,7 +102,11 @@ export const back = (queue: Queue, time: number): Queue | undefined =>
 export function remove(queue: Queue, i: number): Queue {
   const songs = queue.songs.toSpliced(i, 1);
   if (!songs.length) return empty;
-  return { songs, at: Math.min(i < queue.at ? queue.at - 1 : queue.at, songs.length - 1) };
+  return {
+    ...queue,
+    songs,
+    at: Math.min(i < queue.at ? queue.at - 1 : queue.at, songs.length - 1),
+  };
 }
 
 export function move(queue: Queue, i: number, by: number): Queue {
@@ -81,7 +114,7 @@ export function move(queue: Queue, i: number, by: number): Queue {
   if (to < 0 || to >= queue.songs.length) return queue;
   const songs = queue.songs.toSpliced(i, 1);
   songs.splice(to, 0, queue.songs[i]);
-  return { songs, at: songs.indexOf(queue.songs[queue.at]) };
+  return { ...queue, songs, at: songs.indexOf(queue.songs[queue.at]) };
 }
 
 /** Without the songs of a file that was deleted. */

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  MAX,
   back,
   drop,
   empty,
@@ -8,10 +9,11 @@ import {
   fill,
   forward,
   jump,
-  MAX,
   move,
   remove,
+  shuffled,
   type Listed,
+  unshuffled,
 } from "./queue.ts";
 
 const song = (track: number, file: number | null | undefined = track + 100): Listed => ({
@@ -105,4 +107,33 @@ test("a kept file plays only if the song still has it (M4-R5)", () => {
   const other = { album_id: 9, album: "Low Water", file_id: 20, unsure: false };
   assert.equal(fileFor([{ ...row(5, null), elsewhere: other }], 5, 20), 20);
   assert.equal(fileFor([{ ...row(5, null), elsewhere: { ...other, unsure: true } }], 5), undefined);
+});
+
+const five = [song(1), song(2), song(3), song(4), song(5)];
+
+test("shuffle mixes the songs to come, and off restores the order (M4-R3)", () => {
+  const queue = fill(five, 1);
+  const mixed = shuffled(queue, () => 0);
+  assert.deepEqual([tracks(mixed), mixed.at], [[1, 2, 4, 5, 3], 1]);
+  const restored = unshuffled(mixed);
+  assert.deepEqual(restored, queue);
+  // The playing song stays, at its place in the old order.
+  const later = unshuffled(jump(mixed, 3));
+  assert.deepEqual([tracks(later), later.at], [[1, 2, 3, 4, 5], 4]);
+});
+
+test("a shuffled queue keeps its old order through jumps, moves and removals (M4-R3)", () => {
+  let queue = shuffled(fill(five, 0), () => 0);
+  queue = remove(move(jump(queue, 1), 2, 1), 4);
+  const restored = unshuffled(queue);
+  assert.equal(restored.songs[restored.at].track, queue.songs[queue.at].track);
+  assert.deepEqual(
+    tracks(restored),
+    [1, 2, 3, 4, 5].filter((n) => tracks(queue).includes(n)),
+  );
+});
+
+test("a list that was started shuffled can be put in order (M4-R3)", () => {
+  const queue = unshuffled(fill(three, 0, true, () => 0));
+  assert.deepEqual([tracks(queue), queue.at, queue.order], [[1, 2, 3], 1, undefined]);
 });

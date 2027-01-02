@@ -255,6 +255,8 @@ pub struct TrackQuery {
     artist: String,
     album: String,
     year: String,
+    /// Only this track. 0 means all.
+    id: i64,
 }
 
 #[derive(Serialize)]
@@ -267,34 +269,48 @@ pub struct TrackHit {
     album_id: i64,
     year: String,
     artist_id: i64,
+    /// A file that can be played.
+    file_id: Option<i64>,
+}
+
+/// The tracks that match a query. `by_id` says that one track is asked for.
+fn tracks_from(by_id: bool) -> String {
+    // `?6` is bound either way. An `OR` over both cases would scan every track.
+    let one = if by_id { "t.id = ?6" } else { "?6 = 0" };
+    // Match literal substrings. A second copy of a track must not add a row.
+    format!(
+        "FROM track t JOIN album a ON a.id = t.album_id
+    JOIN artist r ON r.id = a.artist_id
+    WHERE (instr(lower(t.title), lower(?1)) > 0 OR (?5 AND (
+        instr(lower(t.artist_credit), lower(?1)) > 0
+        OR instr(lower(r.name), lower(?1)) > 0
+        OR instr(lower(a.title), lower(?1)) > 0)))
+      AND (instr(lower(t.artist_credit), lower(?2)) > 0 OR instr(lower(r.name), lower(?2)) > 0)
+      AND instr(lower(a.title), lower(?3)) > 0
+      AND (?4 = '' OR (substr(a.release_date,1,4) GLOB '[0-9][0-9][0-9][0-9]' AND
+      CASE WHEN ?4 GLOB '>[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)>substr(?4,2)
+      WHEN ?4 GLOB '<[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)<substr(?4,2)
+      WHEN ?4 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4) BETWEEN substr(?4,1,4) AND substr(?4,6)
+      ELSE substr(a.release_date,1,4)=?4 END))
+      AND {one}
+      AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)"
+    )
 }
 
 pub async fn tracks(
     State(app): State<App>,
     Query(query): Query<TrackQuery>,
 ) -> Result<Json<Page<TrackHit>>, Failure> {
-    // Match literal substrings. A second copy of a track must not add a row.
-    const FROM: &str = "FROM track t JOIN album a ON a.id = t.album_id
-        JOIN artist r ON r.id = a.artist_id
-        WHERE (instr(lower(t.title), lower(?1)) > 0 OR (?5 AND (
-            instr(lower(t.artist_credit), lower(?1)) > 0
-            OR instr(lower(r.name), lower(?1)) > 0
-            OR instr(lower(a.title), lower(?1)) > 0)))
-          AND (instr(lower(t.artist_credit), lower(?2)) > 0 OR instr(lower(r.name), lower(?2)) > 0)
-          AND instr(lower(a.title), lower(?3)) > 0
-          AND (?4 = '' OR (substr(a.release_date,1,4) GLOB '[0-9][0-9][0-9][0-9]' AND
-          CASE WHEN ?4 GLOB '>[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)>substr(?4,2)
-          WHEN ?4 GLOB '<[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)<substr(?4,2)
-          WHEN ?4 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4) BETWEEN substr(?4,1,4) AND substr(?4,6)
-          ELSE substr(a.release_date,1,4)=?4 END))
-          AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)";
+    let from = tracks_from(query.id != 0);
     let found = app.db.read(move |c| {
-        page(c, &format!("SELECT count(*) {FROM}"),
-            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id,a.cover_url,a.artist_id
-                {FROM} ORDER BY t.title COLLATE NOCASE, t.id"),
-            params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim(),query.metadata],
+        page(c, &format!("SELECT count(*) {from}"),
+            &format!("SELECT t.title, t.artist_credit, a.title, a.id, coalesce(substr(a.release_date, 1, 4), ''),t.id,a.cover_url,a.artist_id,
+                (SELECT min(id) FROM file WHERE track_id = t.id AND missing_since IS NULL
+                    AND read_error IS NULL)
+                {from} ORDER BY t.title COLLATE NOCASE, t.id"),
+            params![query.search.trim(),query.artist.trim(),query.album.trim(),query.year.trim(),query.metadata,query.id],
             i64::from(query.page) * PAGE_SIZE,
-            |row| Ok(TrackHit {cover_url:row.get(6)?,id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?,artist_id:row.get(7)?}))
+            |row| Ok(TrackHit {cover_url:row.get(6)?,id:row.get(5)?,title: row.get(0)?, artist: row.get(1)?, album: row.get(2)?,album_id: row.get(3)?,year:row.get(4)?,artist_id:row.get(7)?,file_id:row.get(8)?}))
     }).await?;
     Ok(Json(found))
 }
@@ -448,5 +464,32 @@ pub async fn start_scan(State(app): State<App>, Query(query): Query<ScanQuery>) 
         StatusCode::ACCEPTED
     } else {
         StatusCode::CONFLICT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The player asks for one kept song at a time, which must not read the whole library.
+    #[test]
+    fn one_track_is_found_by_its_key() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("test.db");
+        crate::db::Db::open(&file).unwrap();
+        let c = rusqlite::Connection::open(&file).unwrap();
+        let sql = format!("EXPLAIN QUERY PLAN SELECT count(*) {}", tracks_from(true));
+        let mut statement = c.prepare(&sql).unwrap();
+        let steps: Vec<String> = statement
+            .query_map(params!["", "", "", "", false, 9], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            steps
+                .iter()
+                .any(|step| step.starts_with("SEARCH t USING INTEGER PRIMARY KEY")),
+            "{steps:?}"
+        );
     }
 }
