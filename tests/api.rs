@@ -1375,3 +1375,25 @@ async fn a_long_address_is_kept_too() {
     wall.shows(3, "image/jpeg", &jpeg("long")).await;
     assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_reader_that_waits_for_two_slots_leaves_the_free_one_to_a_fetch() {
+    let wall = Wall::new(&[("https://slow.test/a", Some(jpeg("online")))]).await;
+    wall.online(3, "https://slow.test/a").await;
+    wall.embedded(
+        1,
+        "a/01.mp3",
+        &[(PictureType::CoverFront, large(1024 * 1024))],
+    )
+    .await;
+    // Three pictures wait to be sent, and a fourth file waits to be read.
+    let mut asking = wall.crowd(1, 4);
+    let _held = Wall::answers(&mut asking, 3).await;
+    let fourth = timeout(Duration::from_millis(500), asking.join_next()).await;
+    assert!(fourth.is_err());
+    // Less than the 30 seconds after which a stalled picture is given up.
+    let picture = jpeg("online");
+    let online = wall.shows(3, "image/jpeg", &picture);
+    let online = timeout(Duration::from_secs(10), online).await;
+    online.expect("the fetch waited behind the reader");
+}

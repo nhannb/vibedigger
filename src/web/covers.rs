@@ -6,7 +6,7 @@ use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -563,7 +563,10 @@ fn picture_file(folder: &Path) -> Option<(PathBuf, &'static str)> {
 }
 
 fn front_cover(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    let opened = fs::File::open(file)?;
+    front_cover_in(fs::File::open(file)?)
+}
+
+fn front_cover_in(opened: impl Read + Seek) -> io::Result<Option<Vec<u8>>> {
     // A damaged file must not stop the app.
     let found = catch_unwind(AssertUnwindSafe(|| {
         let options = ParseOptions::new().read_properties(false);
@@ -716,6 +719,58 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// Gives its bytes up to a place, and then cannot be read.
+    struct Breaks(io::Cursor<Vec<u8>>, u64);
+
+    impl Read for Breaks {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let left = self.1.saturating_sub(self.0.position());
+            if left == 0 {
+                return Err(io::Error::other("the disk failed"));
+            }
+            let most = into.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+            self.0.read(&mut into[..most])
+        }
+    }
+
+    impl Seek for Breaks {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    /// An MP3 file with a front cover of 100 000 bytes.
+    fn song_with_a_cover() -> Vec<u8> {
+        let mut frame = b"\x00image/jpeg\x00\x03\x00\xff\xd8\xff".to_vec();
+        frame.resize(100_000, 7);
+        let mut tag = b"APIC".to_vec();
+        tag.extend(u32::try_from(frame.len()).unwrap().to_be_bytes());
+        tag.extend([0, 0]);
+        tag.extend(&frame);
+        let mut file = b"ID3\x03\x00\x00".to_vec();
+        file.extend([21, 14, 7, 0].map(|shift| u8::try_from((tag.len() >> shift) & 0x7f).unwrap()));
+        file.extend(&tag);
+        for _ in 0..4 {
+            file.extend(b"\xff\xfb\x90\x64");
+            file.extend([0; 413]);
+        }
+        file
+    }
+
+    #[test]
+    fn a_read_that_fails_partway_is_an_error_and_not_a_file_without_a_picture() {
+        let song = song_with_a_cover();
+        let whole = front_cover_in(io::Cursor::new(song.clone())).unwrap();
+        assert!(whole.is_some());
+        for place in [0, 5, 1000] {
+            let broken = Breaks(io::Cursor::new(song.clone()), place);
+            assert!(front_cover_in(broken).is_err(), "broke at {place}");
+        }
+        // A file that ends too soon is damaged, and stays so until it changes.
+        let short = io::Cursor::new(song[..1000].to_vec());
+        assert!(front_cover_in(short).unwrap().is_none());
+    }
 
     #[test]
     fn pruning_deletes_the_oldest_first() {
