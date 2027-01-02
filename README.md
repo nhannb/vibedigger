@@ -82,7 +82,7 @@ Run `vibedigger preview > preview.ndjson` with the existing database and music f
 The command opens the index read-only, reads tags for folder-only albums and compares recording
 links in temporary tables. It skips migrations, scans, provider requests and maintenance.
 
-Each line describes one artist. The coverage counts are track positions with a file on another
+Each line but the last describes one artist. The coverage counts are track positions with a file on another
 album, including other editions. A single file may cover several positions. In `changes`,
 `review` means a possible match that album completion skips. `in_completion` checks the individual
 edition before any redirect to the chosen target. No downloads are queued.
@@ -91,6 +91,17 @@ The `local` list compares folder-only editions with potential matches. A shared 
 every available file on both local editions to agree. A related edition may have different tracks.
 Check conflicting IDs, unreadable tags and locked choices before deciding. An empty candidate list
 means there was insufficient evidence in the stored catalogue. The report never merges albums.
+
+The last line holds a `summary`. Each entry has a `count` and a list: audio files, album folders,
+files known as missing, songs with files on two or more albums (and those under two album artists),
+file names ending in " (N)", albums in more than one folder, folders with pictures and no audio, and
+owned albums with no cover address. Disc folders count as one folder: those named like "CD 1" or
+"Disc 2" under the same parent. "Box (CD 1)" and "Box (CD 2)" side by side are two folders, and so
+are "CD1/FLAC" and "CD2/FLAC". A file with no known length is in neither song count. Files are the same song if
+their lengths are at most 3 seconds apart and they share an ISRC, a recording ID, or the title and
+main artist. Files come from the index, so scan first; picture folders come from the music folder.
+Run the same command again after a change to compare the counts, for
+example with `tail -n 1 preview.ndjson | jq '.summary | map_values(.count)'`.
 
 ## Learn more
 
