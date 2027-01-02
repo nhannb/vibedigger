@@ -31,3 +31,11 @@ test("a view that Back closed takes no second entry away (M4-R8)", () => {
   uncover(history);
   assert.equal(history.entries.length, 1);
 });
+
+// The leave guard of the settings tells which way a move went by the number of each entry.
+test("the entry of a view keeps the number of the one it covers (M5-R3)", () => {
+  const history = fake();
+  history.pushState({ place: 3 });
+  cover(history);
+  assert.deepEqual(history.state, { place: 3, covered: true });
+});
