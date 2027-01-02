@@ -195,11 +195,23 @@ fn look_for_pictures(
         // A linked folder could lead back here.
         if kind.is_dir() {
             inside.insert(text.to_owned());
-        } else if entry.path().is_file() {
-            audio |= is_audio(text);
-            pictures |= text.rsplit_once('.').is_some_and(|(_, ending)| {
-                PICTURE_ENDINGS.contains(&ending.to_ascii_lowercase().as_str())
-            });
+        } else {
+            match fs::metadata(entry.path()) {
+                Ok(details) if details.is_file() => {
+                    audio |= is_audio(text);
+                    pictures |= text.rsplit_once('.').is_some_and(|(_, ending)| {
+                        PICTURE_ENDINGS.contains(&ending.to_ascii_lowercase().as_str())
+                    });
+                }
+                Ok(_) => {}
+                // It went away while the folder was read. A link that leads
+                // nowhere is still there, and may lead to audio.
+                Err(error) if error.kind() == io::ErrorKind::NotFound && !kind.is_symlink() => {}
+                Err(error) => {
+                    eprintln!("cannot look at {:?}: {error}", entry.path());
+                    audio = true;
+                }
+            }
         }
     }
     for name in inside {
