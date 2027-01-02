@@ -95,7 +95,9 @@ means there was insufficient evidence in the stored catalogue. The report never 
 The last line holds a `summary`. Each entry has a `count` and a list: audio files, album folders,
 files known as missing, songs with files on two or more albums (and those under two album artists),
 file names ending in " (N)", albums in more than one folder, folders with pictures and no audio, and
-owned albums with no cover address. Disc folders count as one folder. Files are the same song if
+owned albums with no cover address. Disc folders count as one folder: those named like "CD 1" or
+"Disc 2" under the same parent. "Box (CD 1)" and "Box (CD 2)" side by side are two folders, and so
+are "CD1/FLAC" and "CD2/FLAC". A file with no known length is in neither song count. Files are the same song if
 their lengths are at most 3 seconds apart and they share an ISRC, a recording ID, or the title and
 main artist. Files come from the index, so scan first; picture folders come from the music folder.
 Run the same command again after a change to compare the counts, for

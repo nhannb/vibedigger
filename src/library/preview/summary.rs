@@ -163,19 +163,41 @@ fn look_for_pictures(
     let (mut audio, mut pictures) = (false, false);
     let mut inside = BTreeSet::new();
     for entry in entries {
-        let entry = entry?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
+        // As in a scan, one bad entry costs a warning and not the report.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!("cannot read the whole folder {folder:?}: {error}");
+                // The rest may hold audio.
+                audio = true;
+                break;
+            }
         };
-        if name.starts_with('.') || name == "@eaDir" {
+        let name = entry.file_name();
+        if name.as_encoded_bytes().starts_with(b".") || name == "@eaDir" {
             continue;
         }
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            // It went away while the folder was read.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                eprintln!("cannot look at {:?}: {error}", entry.path());
+                audio = true;
+                continue;
+            }
+        };
+        let Some(text) = name.to_str() else {
+            // A scan leaves it out, but it may hold audio.
+            audio |= kind.is_dir() || is_audio(&name.to_string_lossy());
+            continue;
+        };
         // A linked folder could lead back here.
-        if entry.file_type()?.is_dir() {
-            inside.insert(name);
+        if kind.is_dir() {
+            inside.insert(text.to_owned());
         } else if entry.path().is_file() {
-            audio |= is_audio(&name);
-            pictures |= name.rsplit_once('.').is_some_and(|(_, ending)| {
+            audio |= is_audio(text);
+            pictures |= text.rsplit_once('.').is_some_and(|(_, ending)| {
                 PICTURE_ENDINGS.contains(&ending.to_ascii_lowercase().as_str())
             });
         }
@@ -270,7 +292,9 @@ struct Copy {
 fn owned_twice(tx: &Transaction<'_>, out: &mut impl Write) -> anyhow::Result<()> {
     let mut insert = tx.prepare("INSERT INTO temp.same VALUES (?1, ?2, ?3)")?;
     let mut stmt = tx.prepare(
-        "SELECT f.id, coalesce(f.duration_ms, t.duration_ms), t.isrc, t.recording_mbid,
+        // 0 is what the scan stores when a file's header gives no length.
+        "SELECT f.id, coalesce(nullif(f.duration_ms, 0), nullif(t.duration_ms, 0)),
+             t.isrc, t.recording_mbid,
              t.title, t.artist_credit
          FROM main.file f JOIN main.track t ON t.id = f.track_id
          WHERE f.missing_since IS NULL",
@@ -281,7 +305,10 @@ fn owned_twice(tx: &Transaction<'_>, out: &mut impl Write) -> anyhow::Result<()>
         let Some(ms) = row.get::<_, Option<i64>>(1)? else {
             continue;
         };
-        let isrc: Option<String> = row.get(2)?;
+        // Written with hyphens by some taggers and without by others.
+        let isrc = row
+            .get::<_, Option<String>>(2)?
+            .map(|id| id.replace('-', ""));
         let recording: Option<String> = row.get(3)?;
         let title = song_key(row.get_ref(4)?.as_str()?);
         let artist = name_key(&without_guests(row.get_ref(5)?.as_str()?));
