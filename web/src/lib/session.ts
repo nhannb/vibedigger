@@ -1,5 +1,16 @@
 /** What the player does, without the page: the queue, the position, and a preview. */
-import { empty, forward, jump, MAX, type Queue, type Song } from "./queue.ts";
+import {
+  back,
+  drop,
+  empty,
+  forward,
+  jump,
+  MAX,
+  move,
+  remove,
+  type Queue,
+  type Song,
+} from "./queue.ts";
 
 /** So many failures in a row stop playback: something more than one file is wrong. */
 const IN_A_ROW = 3;
@@ -183,6 +194,41 @@ export function keeper(stored: Session, save: (text: string) => void) {
     save(text);
     last = text;
   };
+}
+
+const song = ({ queue }: Session): Song | undefined => queue.songs[queue.at];
+
+/** Starts the song before, or this one again. */
+export function previous(session: Session) {
+  start(session, back(session.queue, session.time) ?? session.queue);
+  forgetFailures(session);
+}
+
+/** Takes songs out. If the current one goes, the one after it takes its place. */
+function without(session: Session, queue: Queue) {
+  const current = song(session);
+  session.queue = queue;
+  if (song(session) === current) return;
+  session.time = 0;
+  if (!session.queue.songs.length) session.playing = false;
+}
+
+export function removeSong(session: Session, i: number) {
+  const { at, songs } = session.queue;
+  const last = i === at && at === songs.length - 1;
+  without(session, remove(session.queue, i));
+  if (last) session.playing = false;
+}
+
+/** The songs of a deleted file leave the queue, and it stops if one was playing. */
+export function forget(session: Session, file: number) {
+  const current = song(session);
+  without(session, drop(session.queue, file));
+  if (current?.file === file) session.playing = false;
+}
+
+export function moveSong(session: Session, i: number, by: number) {
+  session.queue = move(session.queue, i, by);
 }
 
 /** Ends a preview, or else clears the queue. */

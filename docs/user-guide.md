@@ -152,9 +152,11 @@ Open an artist page to see each release and how many of its songs you have. If t
 artist's albums, open **Wrong artist or missing albums?** at the end of the page and select the correct
 artist.
 
-On an album page, the arrow next to a song plays your file. If you do not have the song, it plays a
-preview of about 30 seconds from Deezer, which your browser loads directly from Deezer. Your files are
-sent without conversion. All browsers play MP3, FLAC, and AAC. ALAC plays mainly in Safari.
+On an album page, the arrow next to a song plays your file, and the songs after it follow. The player
+at the bottom has a queue that you can reorder, and it remembers where you were. If you do not have the
+song, the arrow plays a preview of about 30 seconds from Deezer, which your browser loads directly from
+Deezer. Your files are sent without conversion. All browsers play MP3, FLAC, and AAC. ALAC plays mainly
+in Safari.
 
 ## Add music
 
