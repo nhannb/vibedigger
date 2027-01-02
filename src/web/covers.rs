@@ -24,7 +24,7 @@ use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use rusqlite::Connection;
 use serde::Deserialize;
-use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedSemaphorePermit, Semaphore, TryAcquireError};
 use tokio::time::{Instant, sleep_until};
 use tower_http::services::ServeFile;
 
@@ -82,6 +82,8 @@ pub struct Covers {
     /// Reading the pictures inside a file takes the memory for all of them, so
     /// one file is read at a time.
     reading: Arc<Semaphore>,
+    /// Tells the one reader that waits that places were given back.
+    freed: Arc<Notify>,
     /// So that two requests for one cover fetch it once.
     fetching: Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>,
     /// The sets of song files that hold no picture, and until when to believe it.
@@ -95,8 +97,17 @@ pub struct Covers {
 
 /// The places that a picture in memory takes, until it is dropped.
 struct Slot {
-    _body: OwnedSemaphorePermit,
+    body: Option<OwnedSemaphorePermit>,
     _fetch: Option<OwnedSemaphorePermit>,
+    freed: Arc<Notify>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // Free before the waiting reader is told.
+        self.body = None;
+        self.freed.notify_one();
+    }
 }
 
 /// A picture, with its type.
@@ -115,6 +126,7 @@ impl Covers {
             bodies: Arc::new(Semaphore::new(BODIES)),
             fetches: Arc::new(Semaphore::new(FETCHES)),
             reading: Arc::new(Semaphore::new(1)),
+            freed: Arc::default(),
             fetching: Mutex::default(),
             bare: Mutex::default(),
             failed: Mutex::default(),
@@ -127,10 +139,28 @@ impl Covers {
     /// fetching one.
     async fn slot(&self, fetch: Option<OwnedSemaphorePermit>) -> Option<Slot> {
         let body = Arc::clone(&self.bodies).acquire_owned().await.ok()?;
-        Some(Slot {
-            _body: body,
+        Some(self.taken(body, fetch))
+    }
+
+    fn taken(&self, body: OwnedSemaphorePermit, fetch: Option<OwnedSemaphorePermit>) -> Slot {
+        Slot {
+            body: Some(body),
             _fetch: fetch,
-        })
+            freed: Arc::clone(&self.freed),
+        }
+    }
+
+    /// The places for reading a file. Only the holder of `reading` calls this.
+    /// It does not queue for them: a queued request for two would also hold
+    /// back a fetch that needs only the one that is free.
+    async fn reading_places(&self) -> Option<Slot> {
+        loop {
+            match Arc::clone(&self.bodies).try_acquire_many_owned(PER_READING) {
+                Ok(places) => return Some(self.taken(places, None)),
+                Err(TryAcquireError::NoPermits) => self.freed.notified().await,
+                Err(TryAcquireError::Closed) => return None,
+            }
+        }
     }
 
     /// The front cover inside the first of these files that has one.
@@ -144,13 +174,12 @@ impl Covers {
         if is_bare() {
             return None;
         }
-        let places = Arc::clone(&self.bodies).acquire_many_owned(PER_READING);
-        let mut places = places.await.ok()?;
         let one = Arc::clone(&self.reading).acquire_owned().await.ok()?;
         // Another request may have read them while this one waited.
         if is_bare() {
             return None;
         }
+        let mut places = self.reading_places().await?;
         let read = tokio::task::spawn_blocking(move || {
             // Held until the reading ends, also when nobody waits for it.
             let _one = one;
@@ -163,12 +192,15 @@ impl Covers {
             });
             // The picture keeps one place. The tags are gone.
             let found = found.and_then(|bytes| {
+                let body = places.body.as_mut()?.split(1)?;
                 let slot = Slot {
-                    _body: places.split(1)?,
+                    body: Some(body),
                     _fetch: None,
+                    freed: Arc::clone(&places.freed),
                 };
                 Some(Picture::Held(bytes.into(), slot))
             });
+            drop(places);
             (found, all_read)
         });
         let (found, all_read) = read.await.ok()?;
@@ -567,6 +599,13 @@ fn front_cover(file: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn front_cover_in(opened: impl Read + Seek) -> io::Result<Option<Vec<u8>>> {
+    // The tag reader's own errors do not tell a damaged file from a disk or a
+    // share that failed, so the reads are watched.
+    let mut failed = false;
+    let opened = Watched {
+        file: opened,
+        failed: &mut failed,
+    };
     // A damaged file must not stop the app.
     let found = catch_unwind(AssertUnwindSafe(|| {
         let options = ParseOptions::new().read_properties(false);
@@ -591,7 +630,35 @@ fn front_cover_in(opened: impl Read + Seek) -> io::Result<Option<Vec<u8>>> {
         data.shrink_to_fit();
         Some(data)
     }));
-    Ok(found.ok().flatten())
+    match found.ok().flatten() {
+        None if failed => Err(io::Error::other("the file could not be read")),
+        found => Ok(found),
+    }
+}
+
+/// Notes a read that failed.
+struct Watched<'a, R> {
+    file: R,
+    failed: &'a mut bool,
+}
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let read = self.file.read(into);
+        if read
+            .as_ref()
+            .is_err_and(|error| error.kind() != io::ErrorKind::Interrupted)
+        {
+            *self.failed = true;
+        }
+        read
+    }
+}
+
+impl<R: Seek> Seek for Watched<'_, R> {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
 }
 
 /// `None` if it is a file that can no longer be read.
