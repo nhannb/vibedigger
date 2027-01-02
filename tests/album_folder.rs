@@ -735,12 +735,8 @@ async fn another_albums_file_in_a_stored_folder_is_reported_and_left_alone() {
     assert_eq!(world.folder(1).await.as_deref(), Some(HOME));
 }
 
-// The upgrade.
-
-#[tokio::test]
-async fn the_upgrade_stores_only_folders_that_hold_one_album() {
-    let root = tempfile::tempdir().unwrap();
-    let file = root.path().join("vibedigger.db");
+/// A database of the last release.
+fn at_version_21(file: &Path) -> rusqlite::Connection {
     let mut c = rusqlite::Connection::open(&file).unwrap();
     macro_rules! released {
         ($($name:literal),*) => {
@@ -773,6 +769,16 @@ async fn the_upgrade_stores_only_folders_that_hold_one_album() {
     .unwrap();
     // Nothing but data changed since then, so this is the last release.
     c.pragma_update(None, "user_version", 21).unwrap();
+    c
+}
+
+// The upgrade.
+
+#[tokio::test]
+async fn the_upgrade_stores_only_folders_that_hold_one_album() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("vibedigger.db");
+    let c = at_version_21(&file);
     c.execute_batch(LIBRARY).unwrap();
     c.execute_batch(
         "INSERT INTO album (id, artist_id, title, title_key, kind) VALUES
@@ -817,4 +823,294 @@ async fn editions_in_one_folder_share_it() {
     assert_eq!(world.folder(2).await.as_deref(), Some("H"));
     let rows: i64 = world.ask("SELECT count(*) FROM album_folder").await;
     assert_eq!(rows, 1);
+}
+
+// One folder never holds two albums.
+
+/// Adds an album of Nadia Quill's with songs 1 and 2, on its own.
+fn another(id: i64, title: &str, date: &str) -> String {
+    let (one, two) = (id * 10 + 1, id * 10 + 2);
+    format!(
+        "INSERT INTO album (id, artist_id, title, title_key, kind, release_date, track_count,
+                            source, source_id, songs_checked_at)
+         VALUES ({id}, 1, '{title}', 'key {id}', 'album', '{date}', 2, 'x', '{id}', 1);
+         INSERT INTO track (id, album_id, artist_credit, title, number, duration_ms) VALUES
+             ({one}, {id}, 'Nadia Quill', 'Lone', 1, 10000),
+             ({two}, {id}, 'Nadia Quill', 'Wolf', 2, 10000);"
+    )
+}
+
+impl World {
+    async fn add(&self, sql: String) {
+        self.db
+            .write(move |tx| tx.execute_batch(&sql))
+            .await
+            .unwrap();
+    }
+
+    async fn blocked(&self, plan: i64) -> Vec<(String, String, bool)> {
+        self.changes(plan)
+            .await
+            .into_iter()
+            .map(|(from, _, chosen, note)| (from, note, chosen))
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_does_not_join_another_albums_folder() {
+    let world = World::new().await.with_two_songs().await;
+    // A single with the name and year of the album, so the template gives both
+    // the same folder.
+    world.add(another(4, "Harbour Lights", "1998-06-01")).await;
+    let path = world.download(41).await;
+    assert_eq!(path, format!("{HOME} (2)/1-01 Lone.mp3"));
+    assert_eq!(world.folder(4).await, Some(format!("{HOME} (2)")));
+    // The number is the folder's name from now on.
+    assert!(
+        world
+            .changes(world.plan(Task::Rename).await)
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_rename_does_not_join_another_albums_folder() {
+    // What the disk would take for one name: "?" becomes "_", letters of
+    // either case, and the two ways to write an accent.
+    for (stored, split) in [
+        ("What_", "What?"),
+        ("what_", "What?"),
+        ("Caf\u{e9}", "CAFE\u{301}"),
+    ] {
+        let world = World::new().await;
+        world.add(another(5, stored, "2005-01-01")).await;
+        world.add(another(6, split, "2005-01-01")).await;
+        let home = format!("Nadia Quill/2005 - {stored}");
+        world.put(&format!("{home}/1-01 Lone.mp3"), 51).await;
+        world.put("x/a.mp3", 61).await;
+        world.put("y/b.mp3", 62).await;
+        world.scan().await;
+        for (from, note, chosen) in world.blocked(world.plan(Task::Rename).await).await {
+            assert!(!chosen, "{stored}: {from}");
+            assert!(note.contains("Another album"), "{note}");
+        }
+        world
+            .db
+            .write(|tx| {
+                let mut preferences = Preferences::load(tx)?;
+                preferences.automatic.rename = true;
+                preferences.save(tx)
+            })
+            .await
+            .unwrap();
+        let before = world.files();
+        app(&world.db, world.root.path(), no_providers())
+            .tidy
+            .run_automatic()
+            .await
+            .unwrap();
+        assert_eq!(world.files(), before, "{stored}");
+    }
+}
+
+#[tokio::test]
+async fn a_folder_taken_after_the_list_was_made_is_not_joined() {
+    let world = World::new().await;
+    world.add(another(5, "What_", "2005-01-01")).await;
+    world.add(another(6, "What?", "2005-01-01")).await;
+    world.put("x/a.mp3", 61).await;
+    world.put("y/b.mp3", 62).await;
+    world.scan().await;
+    let plan = world.plan(Task::Rename).await;
+    world.put("Nadia Quill/2005 - What_/other.mp3", 51).await;
+    world.scan().await;
+    world.apply(plan).await;
+    assert!(world.music("x/a.mp3").is_file() && world.music("y/b.mp3").is_file());
+}
+
+#[tokio::test]
+async fn a_template_without_album_folders_works_as_before() {
+    let world = World::new().await.with_two_songs().await;
+    world
+        .put("Nadia Quill/2001 - Night Ferry/1-01 Wake.mp3", 31)
+        .await;
+    world.scan().await;
+    world
+        .set_template("{artist}/{album} - {track} {title}")
+        .await;
+    let plan = world.plan(Task::Rename).await;
+    for (from, _, chosen, note) in world.changes(plan).await {
+        assert!(chosen, "{from}: {note}");
+    }
+    world.apply(plan).await;
+    let all = [
+        "Nadia Quill/Harbour Lights - 01 Pier.mp3",
+        "Nadia Quill/Harbour Lights - 02 Buoy.mp3",
+        "Nadia Quill/Night Ferry - 01 Wake.mp3",
+    ];
+    assert_eq!(world.files(), all);
+    // The artist's folder is not an album's, and nothing is foreign there.
+    world.scan().await;
+    assert_eq!((world.folder(1).await, world.folder(3).await), (None, None));
+    assert!(
+        world
+            .changes(world.plan(Task::Retag).await)
+            .await
+            .is_empty()
+    );
+    assert!(
+        world
+            .changes(world.plan(Task::Rename).await)
+            .await
+            .is_empty()
+    );
+    // Undo gives the albums their folders again.
+    assert_eq!(world.undo(plan).await, 0);
+    assert_eq!(world.folder(1).await.as_deref(), Some(HOME));
+}
+
+#[tokio::test]
+async fn an_album_below_an_artists_stored_folder_is_not_foreign() {
+    let world = World::new().await;
+    world.put("Nadia Quill/loose.mp3", 11).await;
+    world.scan().await;
+    assert_eq!(world.folder(1).await.as_deref(), Some("Nadia Quill"));
+    world.put("Nadia Quill/Ferry/a.mp3", 31).await;
+    world.put("Nadia Quill/Ferry/more/b.mp3", 32).await;
+    world.scan().await;
+    for (from, _, _, note) in world.changes(world.plan(Task::Retag).await).await {
+        assert!(!note.contains("another album"), "{from}");
+    }
+}
+
+#[tokio::test]
+async fn a_move_into_a_subfolder_is_stored() {
+    let world = World::new().await;
+    world.put("Nadia Quill/a.mp3", 11).await;
+    world.scan().await;
+    fs::create_dir_all(world.music("Nadia Quill/Harbour")).unwrap();
+    fs::rename(
+        world.music("Nadia Quill/a.mp3"),
+        world.music("Nadia Quill/Harbour/a.mp3"),
+    )
+    .unwrap();
+    world.scan().await;
+    assert_eq!(
+        world.folder(1).await.as_deref(),
+        Some("Nadia Quill/Harbour")
+    );
+}
+
+#[tokio::test]
+async fn an_undo_that_fails_leaves_the_folder_where_the_files_are() {
+    let world = World::new().await;
+    world.put("Nadia Quill/a.mp3", 11).await;
+    world.put("Nadia Quill/b.mp3", 12).await;
+    world.scan().await;
+    let plan = world.plan(Task::Rename).await;
+    world.apply(plan).await;
+    assert_eq!(world.folder(1).await.as_deref(), Some(HOME));
+    // Something else has both old names now.
+    for name in ["Nadia Quill/a.mp3", "Nadia Quill/b.mp3"] {
+        fs::write(world.music(name), "in the way").unwrap();
+    }
+    assert_eq!(world.undo(plan).await, 2);
+    assert_eq!(world.folder(1).await.as_deref(), Some(HOME));
+}
+
+#[tokio::test]
+async fn a_rename_that_a_crash_cut_short_still_takes_the_folder_along() {
+    let world = World::new().await;
+    world.put(PIER, 11).await;
+    world.scan().await;
+    world.set_template("{artist}/{album}/{track} {title}").await;
+    let plan = world.plan(Task::Rename).await;
+    world.apply(plan).await;
+    // As if it stopped between the move and the end.
+    world
+        .run(
+            "UPDATE plan SET state = 'applying';
+             UPDATE plan_change SET state = 'planned';
+             UPDATE album_folder SET path = 'Nadia Quill/1998 - Harbour Lights';",
+        )
+        .await;
+    world.db.write(tidy::recover).await.unwrap();
+    assert_eq!(
+        world.folder(1).await.as_deref(),
+        Some("Nadia Quill/Harbour Lights")
+    );
+}
+
+#[tokio::test]
+async fn a_folder_with_a_song_that_cannot_be_read_is_left_unticked() {
+    let world = World::new().await.with_two_songs().await;
+    fs::write(world.music(&format!("{HOME}/broken.mp3")), "not music").unwrap();
+    world.scan().await;
+    world.set_template("{artist}/{album}/{track} {title}").await;
+    let listed = world.blocked(world.plan(Task::Rename).await).await;
+    assert_eq!(listed.len(), 2);
+    for (from, note, chosen) in listed {
+        assert!(!chosen, "{from}");
+        assert!(note.contains("cannot be read"), "{note}");
+    }
+}
+
+#[tokio::test]
+async fn files_without_a_year_keep_the_year_of_their_folder() {
+    let world = World::new().await.with_two_songs().await;
+    for path in [PIER, BUOY] {
+        let mut tagged = lofty::read_from_path(world.music(path)).unwrap();
+        let tag = tagged.primary_tag_mut().unwrap();
+        for key in [ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::Year] {
+            tag.remove_key(key);
+        }
+        tag.save_to_path(world.music(path), WriteOptions::default())
+            .unwrap();
+    }
+    world.scan().await;
+    assert!(
+        world
+            .changes(world.plan(Task::Rename).await)
+            .await
+            .is_empty()
+    );
+    world
+        .set_template("{artist}/{album} ({year})/{track} {title}")
+        .await;
+    let listed = world.changes(world.plan(Task::Rename).await).await;
+    assert_eq!(listed[0].1, "Nadia Quill/Harbour Lights (1998)/01 Pier.mp3");
+}
+
+#[tokio::test]
+async fn the_upgrade_stops_plans_made_before_it_and_automatic_correct_tags() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("vibedigger.db");
+    let c = at_version_21(&file);
+    c.execute_batch(LIBRARY).unwrap();
+    c.execute_batch(
+        r#"INSERT INTO setting (key, value)
+           VALUES ('preferences', '{"automatic":{"retag":true,"lyrics":true}}');
+           INSERT INTO plan (id, task, state, created_at) VALUES (1, 'rename', 'ready', 0);
+           INSERT INTO plan_change (plan_id, file_id, path, size, mtime_ns, is_chosen)
+           VALUES (1, 1, 'a.flac', 1, 1, 1);"#,
+    )
+    .unwrap();
+    drop(c);
+    let db = Db::open(&file).unwrap();
+    let left: (i64, bool, bool, i64) = db
+        .read(|c| {
+            c.query_row(
+                "SELECT (SELECT count(*) FROM plan) + (SELECT count(*) FROM plan_change),
+                     value ->> '$.automatic.retag', value ->> '$.automatic.lyrics',
+                     (SELECT count(*) FROM setting WHERE key = 'notice.automatic_off')
+                 FROM setting WHERE key = 'preferences'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, (0, false, true, 1));
 }
