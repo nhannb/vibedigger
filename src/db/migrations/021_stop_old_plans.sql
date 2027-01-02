@@ -31,9 +31,10 @@ FROM plan WHERE state IN ('making', 'ready', 'applying');
 UPDATE plan_change SET state = 'done'
 WHERE state = 'planned'
   AND plan_id IN (SELECT id FROM stopped WHERE has_moved)
-  AND EXISTS (SELECT 1 FROM file_op
-              WHERE batch = plan_change.plan_id AND file_op.file_id = plan_change.file_id
-                  AND file_op.state = 'done');
+  -- The moves are read once. Looking through them for each change would take
+  -- minutes with a large plan.
+  AND (plan_id, file_id) IN (SELECT batch, file_id FROM file_op
+                             WHERE batch IN (SELECT id FROM stopped) AND state = 'done');
 UPDATE plan_change SET state = 'skipped', error = 'The upgrade stopped this plan'
 WHERE state = 'planned' AND plan_id IN (SELECT id FROM stopped WHERE has_moved);
 -- The 30 days for Undo start now.

@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::db::{Db, DbError};
+use crate::db::{Db, DbError, copy_database};
 
 const LOOK: Duration = Duration::from_secs(60 * 60);
 const KEEP: usize = 7;
@@ -34,15 +34,11 @@ pub async fn back_up(db: &Db, folder: &Path) -> Result<(), DbError> {
     if copy.exists() {
         return Ok(());
     }
-    // A crash leaves this one behind, which SQLite would not write to again.
     let unfinished = folder.join("unfinished");
-    match fs::remove_file(&unfinished) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
-    let to = unfinished.to_string_lossy().into_owned();
-    db.read(move |c| c.execute("VACUUM INTO ?1", [to])).await?;
-    fs::rename(&unfinished, &copy)?;
+    let to = copy.clone();
+    db.read(move |c| Ok(copy_database(c, &unfinished, &to)))
+        .await?
+        .map_err(DbError::Backup)?;
     remove_old(folder)?;
     tracing::info!(file = %copy.display(), "backed up the database");
     Ok(())

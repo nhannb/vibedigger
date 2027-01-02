@@ -1,8 +1,9 @@
 //! One SQLite file and a small pool of connections.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -64,8 +65,15 @@ pub enum DbError {
     Sqlite(#[from] rusqlite::Error),
     #[error("cannot copy the database before updating it, so it is unchanged: {0}")]
     Copy(Box<dyn std::error::Error + Send + Sync>),
+    #[error(
+        "the database has a row that refers to a row that does not exist, so the database was \
+         not changed. `PRAGMA foreign_key_check` lists such rows. {0}"
+    )]
+    Orphan(rusqlite_migration::Error),
     #[error("cannot update the database layout: {0}")]
     Migration(#[from] rusqlite_migration::Error),
+    #[error("cannot copy the database: {0}")]
+    Backup(Box<dyn std::error::Error + Send + Sync>),
     #[error("a database task stopped early")]
     Stopped,
 }
@@ -187,10 +195,16 @@ fn upgrade(connection: &mut Connection, file: &Path) -> Result<(), DbError> {
     )?;
     if from < latest && has_tables {
         let copy = folder.join(format!("before-schema-{from}-to-{latest}.db"));
-        copy_database(connection, &copy).map_err(DbError::Copy)?;
+        let unfinished = with_ending(&copy, ".unfinished");
+        copy_database(connection, &unfinished, &copy).map_err(DbError::Copy)?;
         tracing::info!(file = %copy.display(), "copied the database before updating it");
     }
-    migrations().to_latest(connection)?;
+    migrations()
+        .to_latest(connection)
+        .map_err(|error| match error {
+            rusqlite_migration::Error::ForeignKeyCheck(_) => DbError::Orphan(error),
+            error => DbError::Migration(error),
+        })?;
     Ok(())
 }
 
@@ -210,27 +224,58 @@ fn with_ending(path: &Path, ending: &str) -> PathBuf {
     name.into()
 }
 
-/// Writes under another name first, so that a copy with this name is complete
-/// and on the disk.
-fn copy_database(
+/// Copies the database. The copy is written under the name `unfinished` first,
+/// so that one with the name `copy` is complete and on the disk. It is readable
+/// by those who can read the database, and nothing is left if it fails.
+pub(crate) fn copy_database(
     connection: &Connection,
+    unfinished: &Path,
     copy: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let folder = copy.parent().ok_or("the copy has no folder")?;
     fs::create_dir_all(folder)?;
-    // A crash leaves this one behind, which SQLite would not write to again.
-    let unfinished = with_ending(copy, ".unfinished");
-    match fs::remove_file(&unfinished) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
+    // A crash leaves these behind.
+    remove_unfinished(unfinished)?;
+    let copied = write_copy(connection, unfinished).and_then(|()| {
+        fs::rename(unfinished, copy)?;
+        File::open(folder)?.sync_all()?;
+        Ok(())
+    });
+    if copied.is_err() {
+        // The first error says more than a second one would.
+        let _ = remove_unfinished(unfinished);
     }
+    copied
+}
+
+fn write_copy(
+    connection: &Connection,
+    unfinished: &Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let database = connection.path().ok_or("the database has no file")?;
+    let permissions = fs::metadata(database)?.permissions();
+    // SQLite writes into an empty file, so it is never more open than this.
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(permissions.mode())
+        .open(unfinished)?;
+    file.set_permissions(permissions)?;
     let to = unfinished
         .to_str()
         .ok_or("the folder's name is not valid text")?;
     connection.execute("VACUUM INTO ?1", [to])?;
-    File::open(&unfinished)?.sync_all()?;
-    fs::rename(&unfinished, copy)?;
-    File::open(folder)?.sync_all()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn remove_unfinished(unfinished: &Path) -> io::Result<()> {
+    for path in [unfinished.into(), with_ending(unfinished, "-journal")] {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
     Ok(())
 }
 
