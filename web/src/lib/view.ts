@@ -4,7 +4,9 @@ type Entries = Pick<History, "state" | "pushState" | "back">;
 export const covered = (history: Pick<History, "state">) =>
   (history.state as { covered?: boolean } | null)?.covered === true;
 
-export const cover = (history: Entries) => history.pushState({ covered: true }, "");
+/** What else the entry holds stays: the settings number their entries (see `leave.ts`). */
+export const cover = (history: Entries) =>
+  history.pushState({ ...(history.state as object | null), covered: true }, "");
 
 /** Takes the entry away, unless Back or a link has done that. */
 export function uncover(history: Entries) {
