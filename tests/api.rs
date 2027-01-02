@@ -3,14 +3,23 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use axum::response::Response;
+use lofty::config::WriteOptions;
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::tag::{Tag, TagExt};
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use vibedigger::contracts::{Answer, Outcome, Pictures, Provider, ProviderError};
 use vibedigger::db::Db;
 use vibedigger::jobs::ScanJob;
 use vibedigger::web::router;
@@ -502,10 +511,10 @@ async fn the_fullest_edition_wins_and_keeps_the_other_edition_accessible() {
     assert_eq!(album["cover_url"], "other.jpg");
     let dir = folder.path().join("music/air");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("cover.jpg"), "sample").unwrap();
+    fs::write(dir.join("cover.jpg"), "GIF89a sample").unwrap();
     assert_eq!(
         get(&router, "/api/albums/3/cover").await,
-        (StatusCode::OK, "sample".into())
+        (StatusCode::OK, "GIF89a sample".into())
     );
     assert_eq!(
         get(&router, "/api/albums/2/cover").await.0,
@@ -556,4 +565,367 @@ async fn playlist_order_survives_renames_and_copies_are_independent() {
     write(&router, "DELETE", one, Value::Null).await;
     assert_eq!(json(&router, "/api/playlists/2").await["total"], 2);
     assert_eq!(json(&router, base).await["total"], 1);
+}
+
+/// Online pictures by address: `None` is a service that fails.
+#[derive(Default)]
+struct Gallery {
+    pictures: HashMap<&'static str, Option<Vec<u8>>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Provider for Gallery {
+    fn id(&self) -> &'static str {
+        "gallery"
+    }
+
+    fn name(&self) -> &'static str {
+        "gallery"
+    }
+}
+
+impl Pictures for Gallery {
+    fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>> {
+        self.asked.lock().unwrap().push(url.to_owned());
+        let answer = match self.pictures.get(url) {
+            Some(Some(bytes)) => Outcome::Results(bytes.clone()),
+            Some(None) => Outcome::AccessError(ProviderError::RateLimited),
+            None => Outcome::Empty,
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn is_slow(&self, url: &str) -> bool {
+        url.starts_with("https://slow.test/")
+    }
+}
+
+fn jpeg(label: &str) -> Vec<u8> {
+    [b"\xff\xd8\xff ", label.as_bytes()].concat()
+}
+
+fn png(label: &str) -> Vec<u8> {
+    [b"\x89PNG\r\n\x1a\n ", label.as_bytes()].concat()
+}
+
+/// Two editions of one album, and an album of another family.
+const EDITIONS: &str = "
+    INSERT INTO artist (id, name, name_key) VALUES (1, 'Tin Harbour Ensemble', 'tin harbour ensemble');
+    INSERT INTO album (id, artist_id, title, title_key, kind) VALUES
+        (1, 1, 'Night Ferry', 'night ferry', 'album'),
+        (2, 1, 'Night Ferry Deluxe', 'night ferry deluxe', 'album'),
+        (3, 1, 'Salt Maps', 'salt maps', 'album');
+    UPDATE album SET family_id = 1 WHERE id IN (1, 2);
+";
+
+struct Wall {
+    folder: tempfile::TempDir,
+    db: Db,
+    router: Router,
+    gallery: Arc<Gallery>,
+}
+
+impl Wall {
+    async fn new(pictures: &[(&'static str, Option<Vec<u8>>)]) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let db = Db::open(&folder.path().join("test.db")).unwrap();
+        db.write(|tx| tx.execute_batch(EDITIONS)).await.unwrap();
+        let gallery = Arc::new(Gallery {
+            pictures: pictures.iter().cloned().collect(),
+            asked: Mutex::default(),
+        });
+        let mut providers = common::no_providers();
+        providers.pictures = gallery.clone();
+        let router = router(common::app(&db, folder.path(), providers));
+        fs::create_dir(folder.path().join("music")).unwrap();
+        Self {
+            folder,
+            db,
+            router,
+            gallery,
+        }
+    }
+
+    fn file(&self, path: &str) -> PathBuf {
+        let file = self.folder.path().join("music").join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        file
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) {
+        fs::write(self.file(path), bytes).unwrap();
+    }
+
+    /// A song of the album, with a file that the caller writes, if at all.
+    async fn song(&self, album: i64, path: &str) {
+        let path = path.to_owned();
+        self.db
+            .write(move |tx| {
+                tx.execute(
+                    "INSERT INTO track (album_id, artist_credit, title, number)
+                     VALUES (?1, 'Tin Harbour Ensemble', 'Song', (SELECT count(*) + 1 FROM track))",
+                    [album],
+                )?;
+                tx.execute(
+                    "INSERT INTO file (track_id, path, size, mtime_ns, added_at)
+                     VALUES (last_insert_rowid(), ?1, 1, 1, 1)",
+                    [path],
+                )
+            })
+            .await
+            .unwrap();
+    }
+
+    /// A song file with these pictures inside it.
+    async fn embedded(&self, album: i64, path: &str, pictures: &[(PictureType, Vec<u8>)]) {
+        let file = self.file(path);
+        let (name, folder) = (file.file_name().unwrap(), file.parent().unwrap());
+        common::noise(folder, name.to_str().unwrap(), &["-t", "1"]);
+        let mut audio = lofty::read_from_path(&file).unwrap();
+        let kind = audio.primary_tag_type();
+        audio.insert_tag(Tag::new(kind));
+        let tag = audio.primary_tag_mut().unwrap();
+        for (kind, bytes) in pictures {
+            let picture = Picture::unchecked(bytes.clone())
+                .pic_type(*kind)
+                .mime_type(MimeType::Jpeg);
+            tag.push_picture(picture.build());
+        }
+        audio.save_to_path(&file, WriteOptions::default()).unwrap();
+        self.song(album, path).await;
+    }
+
+    async fn online(&self, album: i64, url: &'static str) {
+        let sql = "UPDATE album SET cover_url = ?2 WHERE id = ?1";
+        self.db
+            .write(move |tx| tx.execute(sql, rusqlite::params![album, url]))
+            .await
+            .unwrap();
+    }
+
+    async fn cover(&self, album: i64) -> Response {
+        let request = Request::get(format!("/api/albums/{album}/cover"));
+        let request = request.body(Body::empty()).unwrap();
+        self.router.clone().oneshot(request).await.unwrap()
+    }
+
+    /// The type and the bytes of the album's cover.
+    async fn shows(&self, album: i64, kind: &str, bytes: &[u8]) {
+        let answer = self.cover(album).await;
+        assert_eq!(answer.status(), StatusCode::OK, "album {album}");
+        assert_eq!(answer.headers()["content-type"], kind);
+        assert_eq!(answer.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(answer.headers()["cache-control"], "private, max-age=3600");
+        let body = to_bytes(answer.into_body(), 20_000_000).await.unwrap();
+        assert_eq!(&body[..], bytes, "album {album}");
+    }
+
+    async fn shows_nothing(&self, album: i64) {
+        let answer = self.cover(album).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "album {album}");
+    }
+}
+
+#[tokio::test]
+async fn a_local_picture_beats_a_broken_online_address() {
+    let wall = Wall::new(&[("https://slow.test/broken", None)]).await;
+    wall.online(1, "https://slow.test/broken").await;
+    wall.song(1, "Tin Harbour Ensemble/Night Ferry/01.mp3")
+        .await;
+    wall.write(
+        "Tin Harbour Ensemble/Night Ferry/folder.jpg",
+        &jpeg("local"),
+    );
+    wall.shows(1, "image/jpeg", &jpeg("local")).await;
+    assert!(wall.gallery.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn picture_files_are_tried_by_name_in_any_case() {
+    let wall = Wall::new(&[]).await;
+    wall.song(1, "Tin Harbour Ensemble/Night Ferry/01.mp3")
+        .await;
+    let names = ["Cover.JPG", "cover.png", "FOLDER.jpg", "folder.PNG"];
+    for name in names {
+        wall.write(
+            &format!("Tin Harbour Ensemble/Night Ferry/{name}"),
+            &png(name),
+        );
+    }
+    for name in names {
+        wall.shows(1, "image/png", &png(name)).await;
+        fs::remove_file(wall.file(&format!("Tin Harbour Ensemble/Night Ferry/{name}"))).unwrap();
+    }
+    wall.shows_nothing(1).await;
+}
+
+#[tokio::test]
+async fn the_content_decides_the_type_of_a_picture_file() {
+    let wall = Wall::new(&[]).await;
+    wall.song(1, "Tin Harbour Ensemble/Night Ferry/01.mp3")
+        .await;
+    wall.write(
+        "Tin Harbour Ensemble/Night Ferry/cover.jpg",
+        b"<svg>not one of ours</svg>",
+    );
+    wall.shows_nothing(1).await;
+    wall.write(
+        "Tin Harbour Ensemble/Night Ferry/folder.png",
+        &jpeg("named png"),
+    );
+    wall.shows(1, "image/jpeg", &jpeg("named png")).await;
+}
+
+#[tokio::test]
+async fn a_disc_folder_also_looks_in_its_parent() {
+    let wall = Wall::new(&[]).await;
+    wall.song(1, "Tin Harbour Ensemble/Night Ferry/CD1/01.mp3")
+        .await;
+    wall.song(1, "Tin Harbour Ensemble/Night Ferry/CD2/01.mp3")
+        .await;
+    wall.write(
+        "Tin Harbour Ensemble/Night Ferry/cover.jpg",
+        &jpeg("parent"),
+    );
+    wall.shows(1, "image/jpeg", &jpeg("parent")).await;
+    wall.write(
+        "Tin Harbour Ensemble/Night Ferry/CD2/cover.jpg",
+        &jpeg("disc"),
+    );
+    wall.shows(1, "image/jpeg", &jpeg("disc")).await;
+    // Only a disc folder does.
+    wall.song(3, "Tin Harbour Ensemble/Salt Maps/Live/01.mp3")
+        .await;
+    wall.write(
+        "Tin Harbour Ensemble/Salt Maps/cover.jpg",
+        &jpeg("not for it"),
+    );
+    wall.shows_nothing(3).await;
+}
+
+#[tokio::test]
+async fn the_root_of_the_music_folder_gives_no_picture() {
+    let wall = Wall::new(&[]).await;
+    wall.song(1, "01.mp3").await;
+    wall.song(3, "CD1/01.mp3").await;
+    wall.write("cover.jpg", &jpeg("root"));
+    wall.shows_nothing(1).await;
+    wall.shows_nothing(3).await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_leaves_the_music_folder_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    let wall = Wall::new(&[]).await;
+    let outside = wall.folder.path().join("private.jpg");
+    fs::write(&outside, jpeg("private")).unwrap();
+    wall.song(1, "Tin Harbour Ensemble/Night Ferry/01.mp3")
+        .await;
+    symlink(
+        &outside,
+        wall.file("Tin Harbour Ensemble/Night Ferry/cover.jpg"),
+    )
+    .unwrap();
+    wall.shows_nothing(1).await;
+    // Nor a song file that is such a link.
+    wall.embedded(
+        2,
+        "other/01.mp3",
+        &[(PictureType::CoverFront, jpeg("private"))],
+    )
+    .await;
+    let song = wall.folder.path().join("private.mp3");
+    fs::rename(wall.file("other/01.mp3"), &song).unwrap();
+    symlink(&song, wall.file("other/01.mp3")).unwrap();
+    wall.shows_nothing(2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_front_cover_inside_a_file_is_used() {
+    let wall = Wall::new(&[("https://slow.test/a", Some(jpeg("online")))]).await;
+    wall.online(1, "https://slow.test/a").await;
+    let back = (PictureType::CoverBack, jpeg("back"));
+    wall.embedded(
+        1,
+        "Tin Harbour Ensemble/Night Ferry/01.mp3",
+        &[back.clone()],
+    )
+    .await;
+    let front = (PictureType::CoverFront, jpeg("front"));
+    wall.embedded(1, "Tin Harbour Ensemble/Night Ferry/02.mp3", &[back, front])
+        .await;
+    wall.shows(1, "image/jpeg", &jpeg("front")).await;
+    assert!(wall.gallery.asked.lock().unwrap().is_empty());
+    // A picture file comes first.
+    wall.write(
+        "Tin Harbour Ensemble/Night Ferry/folder.jpg",
+        &jpeg("folder"),
+    );
+    wall.shows(1, "image/jpeg", &jpeg("folder")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_kind_of_file_can_hold_the_cover() {
+    let wall = Wall::new(&[]).await;
+    for (album, name) in [(1, "a/01.flac"), (2, "b/01.m4a"), (3, "c/01.ogg")] {
+        // MP4 does not say which side of the sleeve a picture shows.
+        let front = (PictureType::CoverFront, jpeg(name));
+        wall.embedded(album, name, &[front]).await;
+        wall.shows(album, "image/jpeg", &jpeg(name)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_inside_a_file_over_5_mb_is_skipped() {
+    let wall = Wall::new(&[]).await;
+    let mut large = jpeg("large");
+    large.resize(5 * 1024 * 1024 + 1, 0);
+    wall.embedded(1, "a/01.mp3", &[(PictureType::CoverFront, large)])
+        .await;
+    wall.shows_nothing(1).await;
+    wall.embedded(1, "a/02.mp3", &[(PictureType::CoverFront, jpeg("small"))])
+        .await;
+    wall.shows(1, "image/jpeg", &jpeg("small")).await;
+}
+
+#[tokio::test]
+async fn online_covers_come_from_the_album_and_then_its_other_editions() {
+    let wall = Wall::new(&[
+        ("https://slow.test/own", Some(jpeg("own"))),
+        ("https://slow.test/sister", Some(png("sister"))),
+        ("https://slow.test/other", Some(jpeg("other family"))),
+    ])
+    .await;
+    wall.online(2, "https://slow.test/sister").await;
+    wall.online(3, "https://slow.test/other").await;
+    // Served from here, without a redirect.
+    wall.shows(1, "image/png", &png("sister")).await;
+    wall.online(1, "https://slow.test/own").await;
+    wall.shows(1, "image/jpeg", &jpeg("own")).await;
+}
+
+#[tokio::test]
+async fn a_source_that_fails_is_skipped_and_never_a_bad_gateway() {
+    let wall = Wall::new(&[
+        ("https://slow.test/down", None),
+        ("https://slow.test/page", Some(b"<html>".to_vec())),
+        ("https://slow.test/sister", Some(jpeg("sister"))),
+    ])
+    .await;
+    wall.online(1, "https://slow.test/down").await;
+    wall.shows_nothing(1).await;
+    wall.online(2, "https://slow.test/sister").await;
+    wall.shows(1, "image/jpeg", &jpeg("sister")).await;
+    wall.online(3, "https://slow.test/page").await;
+    wall.shows_nothing(3).await;
+    wall.shows_nothing(99).await;
+}
+
+#[tokio::test]
+async fn an_address_that_no_provider_names_is_not_asked() {
+    let wall = Wall::new(&[]).await;
+    wall.online(1, "http://127.0.0.1/a.jpg").await;
+    wall.shows_nothing(1).await;
+    assert!(wall.gallery.asked.lock().unwrap().is_empty());
 }
