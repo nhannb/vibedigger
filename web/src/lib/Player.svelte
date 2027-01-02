@@ -23,7 +23,7 @@
   import { picker } from "./playlists.svelte.ts";
   import { lookUp } from "./lookup.ts";
   import { action, needsFile, played, sought } from "./session.ts";
-  import { cover, covered, uncover } from "./view.ts";
+  import { cover, popped, uncover } from "./view.ts";
 
   const song = $derived(player.preview ? undefined : player.queue.songs[player.queue.at]);
   const title = $derived(player.preview?.title ?? song?.title);
@@ -250,7 +250,12 @@
 <svelte:window
   onpagehide={keep}
   onkeydown={escape}
-  onpopstate={() => covered(history) || view?.close()}
+  onpopstate={() =>
+    popped(history, view?.open ?? false, () => {
+      // The playlist picker is over the view, so it goes too.
+      picker.item = undefined;
+      view?.close();
+    })}
 />
 
 {#snippet announcement()}
