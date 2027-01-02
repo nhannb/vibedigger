@@ -161,5 +161,6 @@ unit with its input and stack the fields on phones.
 - Play on an album, a playlist or a track list queues that list from the clicked song, and it plays on
   across pages. Missing songs are left out. The browser keeps the queue and the position, and after a
   reload the player is paused.
-- A song that cannot play is skipped with a message that names it. A clip or a file in quarantine
+- A song that cannot play is skipped with a message that names it. Playback stops where it was when the
+  server cannot be reached or three songs in a row fail. A clip or a file in quarantine
   plays alone and leaves the queue as it was.

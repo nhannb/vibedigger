@@ -1,5 +1,8 @@
 /** What the player does, without the page: the queue, the position, and a preview. */
-import { empty, forward, MAX, type Queue, type Song } from "./queue.ts";
+import { empty, forward, jump, MAX, type Queue, type Song } from "./queue.ts";
+
+/** So many failures in a row stop playback: something more than one file is wrong. */
+const IN_A_ROW = 3;
 
 /** A clip or a file in quarantine. It plays alone and is not kept. */
 export type Preview = { key: string; title: string; url: string; own: boolean };
@@ -11,8 +14,12 @@ export type Session = {
   volume: number;
   playing: boolean;
   preview?: Preview;
-  /** The songs of this queue that could not be played. */
+  /** The songs that could not be played since one last did. */
   failed: number[];
+  /** Where the first of them was, to stay there if playback stops. */
+  from?: { track: number; time: number };
+  /** Songs whose stored file may no longer be theirs. */
+  unchecked: number[];
   message: string;
 };
 
@@ -23,8 +30,15 @@ export const fresh = (): Session => ({
   playing: false,
   preview: undefined,
   failed: [],
+  from: undefined,
+  unchecked: [],
   message: "",
 });
+
+function forgetFailures(session: Session) {
+  session.failed = [];
+  session.from = undefined;
+}
 
 function start(session: Session, queue: Queue) {
   session.queue = queue;
@@ -36,7 +50,8 @@ export function play(session: Session, queue: Queue) {
   start(session, queue);
   session.preview = undefined;
   session.playing = queue.songs.length > 0;
-  session.failed = [];
+  forgetFailures(session);
+  session.unchecked = [];
   session.message = "";
 }
 
@@ -57,8 +72,39 @@ export function ended(session: Session) {
   session.playing = next !== undefined;
 }
 
-/** The browser cannot play the current file, or it is gone. */
-export function failed(session: Session) {
+export function jumpTo(session: Session, at: number) {
+  start(session, jump(session.queue, at));
+  session.playing = true;
+  forgetFailures(session);
+}
+
+export function toggle(session: Session) {
+  session.playing = !session.playing;
+  if (!session.playing) return;
+  forgetFailures(session);
+  session.message = "";
+}
+
+/** A song is heard, so what failed before it was not more than that. */
+export const played = (session: Session) => forgetFailures(session);
+
+/** Stops at the first song of the row of failures. */
+function halt(session: Session, message: string) {
+  const { from, queue } = session;
+  if (from) {
+    const at = queue.songs.findIndex((song) => song.track === from.track);
+    if (at >= 0) session.queue = jump(queue, at);
+    session.time = from.time;
+  }
+  session.playing = false;
+  session.message = message;
+}
+
+/**
+ * The browser cannot play the current file, or it is gone. With `network` the server could
+ * not be reached, which says nothing about the file.
+ */
+export function failed(session: Session, network = false) {
   const single = session.preview;
   if (single) {
     session.message = single.own
@@ -70,19 +116,73 @@ export function failed(session: Session) {
   }
   const song: Song | undefined = session.queue.songs[session.queue.at];
   if (!song) return;
-  session.message = `Could not play “${song.title}”.`;
-  // Paused, as after a reload: the place in the queue stays.
-  if (!session.playing) return;
+  const unreachable = "Could not reach the server, so playback stopped.";
+  const alone = `Could not play “${song.title}”.`;
+  // Paused, as after a reload or a stop: the place stays, and so does what was said.
+  if (!session.playing) {
+    if (!session.failed.length) session.message = network ? unreachable : alone;
+    return;
+  }
+  if (network) return halt(session, unreachable);
+  if (!session.failed.length) session.from = { track: song.track, time: session.time };
   if (!session.failed.includes(song.track)) session.failed.push(song.track);
   const next = forward(session.queue);
-  if (next) {
+  if (next && session.failed.length < IN_A_ROW) {
     session.message = `Could not play “${song.title}”, so it was skipped.`;
     return start(session, next);
   }
-  session.playing = false;
-  session.time = 0;
-  if (session.queue.songs.every(({ track }) => session.failed.includes(track)))
-    session.message = "This browser cannot play any song in the queue.";
+  const all = session.queue.songs.every(({ track }) => session.failed.includes(track));
+  halt(
+    session,
+    all
+      ? "This browser cannot play any song in the queue."
+      : session.failed.length >= IN_A_ROW
+        ? "Three songs in a row could not be played, so playback stopped."
+        : alone,
+  );
+}
+
+/** The current song has no file that can be trusted yet. */
+export function needsFile(session: Session) {
+  const song: Song | undefined = session.queue.songs[session.queue.at];
+  return (
+    !session.preview &&
+    song !== undefined &&
+    (song.file === undefined || session.unchecked.includes(song.track))
+  );
+}
+
+export function resolved(session: Session, track: number, file: number) {
+  const song = session.queue.songs.find((s) => s.track === track);
+  if (song) song.file = file;
+  session.unchecked = session.unchecked.filter((other) => other !== track);
+}
+
+/** What to do with the element so that it does what is wanted. */
+export function action(element: {
+  hasSrc: boolean;
+  wanted: boolean;
+  errored: boolean;
+  paused: boolean;
+}): "none" | "pause" | "reload" | "play" {
+  const { hasSrc, wanted, errored, paused } = element;
+  if (!wanted) return hasSrc && !paused ? "pause" : "none";
+  if (!hasSrc || errored) return "reload";
+  return paused ? "play" : "none";
+}
+
+/**
+ * Writes the session only when what is kept of it has changed here, so that an idle tab
+ * leaves what another one wrote.
+ */
+export function keeper(stored: Session, save: (text: string) => void) {
+  let last = write(stored);
+  return (session: Session) => {
+    const text = write(session);
+    if (text === last) return;
+    save(text);
+    last = text;
+  };
 }
 
 /** Ends a preview, or else clears the queue. */
@@ -90,7 +190,8 @@ export function stop(session: Session) {
   if (session.preview) session.preview = undefined;
   else {
     start(session, empty);
-    session.failed = [];
+    forgetFailures(session);
+    session.unchecked = [];
     session.message = "";
   }
   session.playing = false;
@@ -129,7 +230,15 @@ export function read(stored: string | null): Session {
       Number.isFinite(volume) &&
       volume >= 0 &&
       volume <= 1;
-    if (valid) return { ...fresh(), queue: { songs, at }, time, volume };
+    const unchecked = valid ? songs.filter((s: Song) => s.file !== undefined) : [];
+    if (valid)
+      return {
+        ...fresh(),
+        queue: { songs, at },
+        time,
+        volume,
+        unchecked: unchecked.map((s: Song) => s.track),
+      };
   } catch {
     // Not JSON, or not an object.
   }

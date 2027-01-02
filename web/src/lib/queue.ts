@@ -1,4 +1,5 @@
 /** The songs to play, in order. Nothing here changes a queue that it is given. */
+import type { Song as Row } from "./api.ts";
 
 /** What is kept of a song: ids and short texts. */
 export type Song = {
@@ -88,4 +89,21 @@ export function drop(queue: Queue, file: number): Queue {
   for (let i = queue.songs.length - 1; i >= 0; i--)
     if (queue.songs[i].file === file) queue = remove(queue, i);
   return queue;
+}
+
+/**
+ * The file of a song, from the rows of its album. `stored` is kept only while the song still
+ * has it, as a file id can later be another file's.
+ */
+export function fileFor(
+  rows: Pick<Row, "track_id" | "file_id" | "missing" | "elsewhere">[],
+  track: number,
+  stored?: number,
+) {
+  const files = rows.flatMap((row) => {
+    if (row.track_id !== track || row.missing) return [];
+    const other = row.elsewhere?.unsure === false ? row.elsewhere.file_id : null;
+    return row.file_id ?? other ?? [];
+  });
+  return stored !== undefined && files.includes(stored) ? stored : files[0];
 }

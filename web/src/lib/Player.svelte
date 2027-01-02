@@ -4,17 +4,21 @@
   import Icon from "./Icon.svelte";
   import { ended, failed, keep, player, skipTo, stop } from "./player.svelte.ts";
   import { picker } from "./playlists.svelte.ts";
+  import { fileFor } from "./queue.ts";
+  import { action, needsFile, played, resolved } from "./session.ts";
 
   const song = $derived(player.preview ? undefined : player.queue.songs[player.queue.at]);
   const title = $derived(player.preview?.title ?? song?.title);
   const url = $derived(
-    player.preview?.url ?? (song?.file === undefined ? undefined : `/api/files/${song.file}/audio`),
+    player.preview?.url ??
+      (!song || needsFile(player) ? undefined : `/api/files/${song.file}/audio`),
   );
 
   let audio = $state<HTMLAudioElement>();
   /** The element knows the song, so its time and state mean something. */
   let ready = false;
   let kept = 0;
+  let settle: ReturnType<typeof setTimeout>;
 
   function resume() {
     audio?.play().catch((reason: Error) => {
@@ -43,29 +47,36 @@
 
   $effect(() => {
     const wanted = player.playing;
+    if (!audio) return;
     // Not only when `ready`: some browsers load nothing until they are told to play.
-    if (!audio?.getAttribute("src")) return;
-    if (!wanted) audio.pause();
-    // An element that failed to load is loaded again, and then plays.
-    else if (audio.error) untrack(() => player.turn++);
-    else if (audio.paused) resume();
+    const next = action({
+      hasSrc: audio.hasAttribute("src"),
+      wanted,
+      errored: audio.error !== null,
+      paused: audio.paused,
+    });
+    if (next === "pause") audio.pause();
+    else if (next === "play") resume();
+    // A file that failed, or whose look-up did, is tried again.
+    else if (next === "reload") untrack(() => player.turn++);
   });
 
-  // A song from a track list has no file yet. Its album knows it.
+  // A song from a track list has no file yet, and a restored one may have lost its file.
   $effect(() => {
     const wanted = song;
-    if (!wanted || wanted.file !== undefined) return;
+    void player.turn;
+    if (!wanted || !needsFile(player)) return;
     let current = true;
     get<AlbumDetail>(`albums/${wanted.albumId}`)
       .then((album) => {
         if (!current) return;
-        const found = album.songs.find(
-          (s) => s.track_id === wanted.track && s.file_id !== null && !s.missing,
-        );
-        if (found) wanted.file = found.file_id!;
-        else failed();
+        const file = fileFor(album.songs, wanted.track, wanted.file);
+        if (file === undefined) return failed();
+        resolved(player, wanted.track, file);
+        keep();
       })
-      .catch(() => current && failed());
+      // `fetch` throws a TypeError when the server cannot be reached.
+      .catch((reason) => current && failed(reason instanceof TypeError));
     return () => {
       current = false;
     };
@@ -78,6 +89,8 @@
 
   function progress() {
     if (!ready || !audio || player.preview) return;
+    // A seek to the stored time is no change, and an idle tab must not make one.
+    if (Math.abs(audio.currentTime - player.time) < 0.5) return;
     player.time = audio.currentTime;
     if (Math.abs(player.time - kept) >= 5) {
       kept = player.time;
@@ -115,10 +128,14 @@
     }}
     onvolumechange={() => {
       player.volume = audio!.volume;
-      keep();
+      // A slider gives a step at a time, and the queue can be long.
+      clearTimeout(settle);
+      settle = setTimeout(keep, 500);
     }}
+    onplaying={() => played(player)}
     onended={ended}
-    onerror={() => audio?.getAttribute("src") && failed()}
+    onerror={() =>
+      audio?.getAttribute("src") && failed(audio.error?.code === MediaError.MEDIA_ERR_NETWORK)}
   ></audio>
   {#if song && player.queue.at + 1 < player.queue.songs.length}<button
       class="icon-action"
