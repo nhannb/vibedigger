@@ -126,6 +126,13 @@ changed at the Cover Art Archive, delete the folder and clear your browser's cac
 vibedigger copies its database to the `backups` folder in the data folder once a day and keeps the last
 seven copies. These copies do not include your music.
 
+Before a new release changes the database, vibedigger also copies it to
+`backups/before-schema-<from>-to-<to>.db`. These copies are not removed. If the copy fails, for
+example because the disk is full, vibedigger does not start and the database stays as it was.
+
+To go back to the older release, first use **Undo** in **Library care** for the files that the new
+release moved. Then restore the copy as below and start the older release.
+
 To restore a copy:
 
 1. Stop vibedigger.
@@ -384,6 +391,9 @@ list for 30 days.
 
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
+
+An upgrade can turn automatic tasks off, when it changes what they would do. **Library care** then
+says so until you close the note. A list made before such an upgrade cannot be applied any more.
 
 To find damaged files, use **Manage → Library care → Damaged files → Check all files**. vibedigger decodes each file and
 lists the files that are damaged or incomplete, with the reason. It changes nothing. A file stays on the

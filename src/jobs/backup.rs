@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::db::{Db, DbError};
+use crate::db::{Db, DbError, copy_database};
 
 const LOOK: Duration = Duration::from_secs(60 * 60);
 const KEEP: usize = 7;
@@ -34,15 +34,11 @@ pub async fn back_up(db: &Db, folder: &Path) -> Result<(), DbError> {
     if copy.exists() {
         return Ok(());
     }
-    // A crash leaves this one behind, which SQLite would not write to again.
     let unfinished = folder.join("unfinished");
-    match fs::remove_file(&unfinished) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
-    let to = unfinished.to_string_lossy().into_owned();
-    db.read(move |c| c.execute("VACUUM INTO ?1", [to])).await?;
-    fs::rename(&unfinished, &copy)?;
+    let to = copy.clone();
+    db.read(move |c| Ok(copy_database(c, &unfinished, &to)))
+        .await?
+        .map_err(DbError::Backup)?;
     remove_old(folder)?;
     tracing::info!(file = %copy.display(), "backed up the database");
     Ok(())
@@ -101,5 +97,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(value, "b");
+    }
+
+    #[test]
+    fn copies_made_before_an_upgrade_are_never_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let kept = root.path().join("before-schema-19-to-21.db");
+        fs::write(&kept, "").unwrap();
+        for day in 1..=KEEP + 2 {
+            fs::write(
+                root.path().join(format!("{START}2020-01-{day:02}{ENDING}")),
+                "",
+            )
+            .unwrap();
+        }
+        remove_old(root.path()).unwrap();
+        assert!(kept.exists());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), KEEP + 1);
+    }
+
+    #[tokio::test]
+    async fn the_days_copy_is_as_private_as_the_database() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("test.db");
+        let db = Db::open(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let folder = root.path().join("backups");
+        back_up(&db, &folder).await.unwrap();
+        let copy = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
 }

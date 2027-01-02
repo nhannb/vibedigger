@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- The upgrade turns off the automatic library tasks Merge editions, Surplus copies, Correct tags and
+  Rename files, so that nothing changes your files by itself. Library care says so once. Lyrics stays
+  as you set it. Turn the others on again in Settings.
+- Lists that a library task made before the upgrade can no longer be applied. Runs that moved files
+  stay in History, and can be undone.
+- Before an upgrade changes the database, vibedigger copies it to the `backups` folder. If the copy
+  fails, the upgrade does not start.
+
 ## [0.4.2]
 
 - Browse artists, albums and tracks from one Library search, with aligned artwork,
