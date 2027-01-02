@@ -381,6 +381,74 @@ fn a_shared_isrc_with_different_lengths_is_not_one_song() {
     assert_eq!(shelf.summary()["songs_owned_twice"]["count"], 0);
 }
 
+/// The scan stores 0 for a file whose header gives no length.
+#[test]
+fn files_of_unknown_length_are_not_one_song() {
+    let shelf = Shelf::new();
+    shelf.album(1, 1, "Harbour Lights", None);
+    shelf.album(2, 1, "Salt Road", None);
+    for (id, album) in [(1, 1), (2, 2), (3, 1), (4, 2)] {
+        let title = if id < 3 { "Intro" } else { "Outro" };
+        shelf.track(id, album, "The Paper Lanterns", title);
+    }
+    shelf.id(3, "isrc", "ZZAAA0000003");
+    shelf.id(4, "isrc", "ZZAAA0000003");
+    shelf.file("1/intro.flac", Some(1), 0);
+    shelf.file("2/intro.flac", Some(2), 0);
+    shelf.file("1/outro.flac", Some(3), 0);
+    shelf.file("2/outro.flac", Some(4), 0);
+    // A length of 0 on the track says no more than one on the file.
+    shelf
+        .db
+        .execute("UPDATE track SET duration_ms=0", [])
+        .unwrap();
+    assert_eq!(shelf.summary()["songs_owned_twice"]["count"], 0);
+}
+
+#[test]
+fn an_isrc_is_the_same_with_and_without_hyphens() {
+    let shelf = Shelf::new();
+    shelf.album(1, 1, "Harbour Lights", None);
+    shelf.album(2, 1, "Salt Road", None);
+    shelf.track(1, 1, "The Paper Lanterns", "Tide");
+    shelf.track(2, 2, "The Paper Lanterns", "Ebb");
+    shelf.id(1, "isrc", "ZZ-AAA-00-00004");
+    shelf.id(2, "isrc", "ZZAAA0000004");
+    shelf.file("1/tide.flac", Some(1), 200);
+    shelf.file("2/ebb.flac", Some(2), 200);
+    assert_eq!(
+        songs(&shelf.summary()["songs_owned_twice"]),
+        [["1/tide.flac", "2/ebb.flac"]]
+    );
+}
+
+// Only Linux lets a test make such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_text_may_be_audio() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let shelf = Shelf::new();
+    shelf.put("Marlow/Salt Road/cover.jpg");
+    shelf.put("Marlow/Tides/cover.jpg");
+    shelf.put("Marlow/Notes/cover.jpg");
+    let music = shelf.dir.path().join("music/Marlow");
+    let name = OsStr::from_bytes(b"01 \xff.flac");
+    fs::write(music.join("Salt Road").join(name), b"x").unwrap();
+    // A folder that cannot be named may hold audio as well.
+    fs::create_dir(music.join("Tides").join(OsStr::from_bytes(b"\xff"))).unwrap();
+    fs::write(
+        music.join("Notes").join(OsStr::from_bytes(b"\xff.txt")),
+        b"x",
+    )
+    .unwrap();
+    assert_eq!(
+        shelf.summary()["picture_only_folders"],
+        json!({"count": 1, "folders": ["Marlow/Notes"]})
+    );
+}
+
 #[test]
 fn a_database_from_the_oldest_release_is_read_and_left_alone() {
     let dir = tempfile::tempdir().unwrap();
