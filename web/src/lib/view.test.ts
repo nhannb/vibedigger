@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { cover, covered, uncover } from "./view.ts";
+
+/** As much of the browser's history as a view over the page needs. */
+function fake() {
+  const entries: unknown[] = [null];
+  return {
+    entries,
+    get state() {
+      return entries.at(-1);
+    },
+    pushState: (state: unknown) => void entries.push(state),
+    back: () => void entries.pop(),
+  };
+}
+
+test("a view over the page is an entry of its own, so that Back closes it (M4-R8)", () => {
+  const history = fake();
+  cover(history);
+  assert.deepEqual([history.entries.length, covered(history)], [2, true]);
+  // Closed by its button or Escape: the entry goes too.
+  uncover(history);
+  assert.deepEqual([history.entries.length, covered(history)], [1, false]);
+});
+
+test("a view that Back closed takes no second entry away (M4-R8)", () => {
+  const history = fake();
+  cover(history);
+  history.back();
+  uncover(history);
+  assert.equal(history.entries.length, 1);
+});

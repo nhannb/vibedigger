@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Show an album's `folder.jpg`, `cover.png` or `folder.png`, and the cover inside its song files,
+  when it has no online cover.
 - `vibedigger preview` ends with a summary of counts that show whether albums and songs are
   consistent, such as albums in several folders and songs owned twice.
 - Each album keeps its folder. New downloads and imports go into it, with the album title, album
@@ -19,6 +21,9 @@
   stay in History, and can be undone.
 - Before an upgrade changes the database, vibedigger copies it to the `backups` folder. If the copy
   fails, the upgrade does not start.
+- Play an album, playlist or track list from any song, with a queue to reorder, its own controls and
+  covers. The queue and position stay after a reload.
+- Use a Now playing view on a phone, and the lock screen and media keys.
 
 ## [0.4.2]
 
