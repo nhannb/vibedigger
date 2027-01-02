@@ -5,6 +5,21 @@ use reqwest::Client;
 use super::http;
 use crate::contracts::{Answer, Outcome, Pictures, Provider};
 
+/// Where the providers keep their pictures. A name with a leading dot stands
+/// for every host under it.
+const HOSTS: [&str; 5] = [
+    // MusicBrainz
+    "coverartarchive.org",
+    // Deezer
+    ".dzcdn.net",
+    // iTunes
+    ".mzstatic.com",
+    // Discogs
+    "i.discogs.com",
+    // TheAudioDB
+    ".theaudiodb.com",
+];
+
 pub struct WebPictures(Client);
 
 impl WebPictures {
@@ -28,15 +43,31 @@ impl Pictures for WebPictures {
         Box::pin(async move { http::download(&self.0, url).await.into() })
     }
 
-    /// Only the Cover Art Archive: each of its pictures is a redirect or two to
-    /// the Internet Archive, and the browser asks for them again every visit.
-    fn is_slow(&self, url: &str) -> bool {
-        let id = url
-            .strip_prefix("https://coverartarchive.org/release-group/")
-            .and_then(|rest| rest.strip_suffix("/front-250"));
-        id.is_some_and(|id| {
-            id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    fn serves(&self, url: &str) -> bool {
+        let host = url.strip_prefix("https://").and_then(|rest| {
+            let host = rest.split('/').next()?;
+            // A host name and nothing else: no login, port or other trick.
+            let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'.' || b == b'-';
+            host.bytes().all(plain).then_some(host)
+        });
+        host.is_some_and(|host| {
+            HOSTS.iter().any(|known| match known.strip_prefix('.') {
+                Some(_) => host.ends_with(known),
+                None => host == *known,
+            })
         })
+    }
+
+    /// Deezer and iTunes put the size into the address. The Cover Art Archive's
+    /// address is of its small picture already, and Discogs has no other.
+    fn small(&self, url: &str) -> String {
+        if url.contains(".dzcdn.net/") {
+            url.replace("/500x500-", "/250x250-")
+        } else if url.contains(".mzstatic.com/") {
+            url.replace("/600x600bb.", "/250x250bb.")
+        } else {
+            url.to_owned()
+        }
     }
 }
 

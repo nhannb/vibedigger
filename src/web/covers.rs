@@ -1,5 +1,5 @@
 //! Album covers: the pictures beside and inside the music files, and the ones
-//! online. A copy of each picture from a slow host is kept, so that it is
+//! online. A copy of each picture from a service is kept, so that it is
 //! fetched once and not again on every visit.
 
 use std::borrow::Borrow;
@@ -39,6 +39,12 @@ const LARGEST_KEPT: usize = 1024 * 1024;
 /// A file takes a block of the disk, even an empty one.
 const BLOCK: u64 = 4096;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// A request that failed is not repeated for this long.
+const AFTER_A_FAILURE: Duration = Duration::from_secs(5 * 60);
+/// A service that cannot be reached is left alone for this long.
+const LEFT_ALONE: Duration = Duration::from_secs(60);
+/// A file name must be shorter than 256 bytes.
+const LONGEST_NAME: usize = 200;
 /// So many pictures are held in memory at once, from any source. One that is
 /// on the disk is sent piece by piece and counts for nothing.
 const BODIES: usize = 4;
@@ -80,6 +86,10 @@ pub struct Covers {
     fetching: Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>,
     /// The sets of song files that hold no picture, and until when to believe it.
     bare: Mutex<HashMap<u64, Instant>>,
+    /// The addresses whose request failed, and until when not to repeat it.
+    failed: Mutex<HashMap<PathBuf, Instant>>,
+    /// The same for the hosts that could not be reached.
+    down: Mutex<HashMap<String, Instant>>,
     stored: AtomicUsize,
 }
 
@@ -107,6 +117,8 @@ impl Covers {
             reading: Arc::new(Semaphore::new(1)),
             fetching: Mutex::default(),
             bare: Mutex::default(),
+            failed: Mutex::default(),
+            down: Mutex::default(),
             stored: AtomicUsize::new(0),
         })
     }
@@ -183,7 +195,7 @@ impl Covers {
             Some((kept, true)) => return Ok(kept),
             old => old.map(|(kept, _)| kept),
         };
-        let (bytes, slot) = match self.fetch(url).await {
+        let (bytes, slot) = match self.fetch(url, &file).await {
             Ok(Some(fetched)) => fetched,
             Ok(None) => (Bytes::new(), None),
             // An old copy is better than none.
@@ -197,23 +209,43 @@ impl Covers {
         })
     }
 
-    /// Asks the service, once there is a place for its answer.
-    async fn fetch(&self, url: &str) -> Result<Option<(Bytes, Option<Slot>)>, ProviderError> {
+    /// Asks the service, once there is a place for its answer, unless that
+    /// failed a short while ago. `file` stands for the address.
+    async fn fetch(
+        &self,
+        url: &str,
+        file: &Path,
+    ) -> Result<Option<(Bytes, Option<Slot>)>, ProviderError> {
+        let host = host(url);
+        let left_alone = || {
+            let just_failed =
+                is_waiting(&locked(&self.down), host) || is_waiting(&locked(&self.failed), file);
+            let error = || ProviderError::Unreachable("failed a short while ago".into());
+            if just_failed { Err(error()) } else { Ok(()) }
+        };
+        left_alone()?;
         let closed = || ProviderError::Unreachable("shutting down".into());
         let fetch = Arc::clone(&self.fetches).acquire_owned().await;
         let slot = self.slot(Some(fetch.map_err(|_| closed())?)).await;
         let slot = slot.ok_or_else(closed)?;
-        match self.pictures.picture(url).await {
-            Outcome::Results(bytes) if bytes.len() > LARGEST_FETCHED => Err(
-                ProviderError::BadResponse("the picture is too large".into()),
-            ),
-            Outcome::Results(bytes) if kind(&bytes).is_some() => {
-                Ok(Some((bytes.into(), Some(slot))))
+        // The service may have failed while this request waited.
+        left_alone()?;
+        let error = match self.pictures.picture(url).await {
+            Outcome::Results(bytes) if bytes.len() > LARGEST_FETCHED => {
+                ProviderError::BadResponse("the picture is too large".into())
             }
-            Outcome::Results(_) => Err(ProviderError::BadResponse("not a picture".into())),
-            Outcome::Empty => Ok(None),
-            Outcome::AccessError(error) => Err(error),
+            Outcome::Results(bytes) if kind(&bytes).is_some() => {
+                return Ok(Some((bytes.into(), Some(slot))));
+            }
+            Outcome::Results(_) => ProviderError::BadResponse("not a picture".into()),
+            Outcome::Empty => return Ok(None),
+            Outcome::AccessError(error) => error,
+        };
+        if matches!(error, ProviderError::Unreachable(_)) {
+            remember(&mut locked(&self.down), host.to_owned(), LEFT_ALONE);
         }
+        remember(&mut locked(&self.failed), file.to_owned(), AFTER_A_FAILURE);
+        Err(error)
     }
 
     /// Whether the picture is on the disk now.
@@ -297,6 +329,12 @@ fn holds_other_albums(c: &Connection, album: i64, folder: &str) -> rusqlite::Res
     Ok(false)
 }
 
+/// The service that an address belongs to.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
 /// The kept answer, which is `None` where the host has no picture, and whether
 /// it can be used without asking again.
 async fn kept(file: &Path) -> Option<(Option<Picture>, bool)> {
@@ -358,7 +396,17 @@ fn name(url: &str) -> String {
             '_'
         }
     };
-    from_path.chars().map(safe).collect()
+    let mut name: String = from_path.chars().map(safe).collect();
+    if name.len() > LONGEST_NAME {
+        // The start, and an FNV-1a sum of all of it. Only letters, digits,
+        // `-` and `_` are left, so any place is a character boundary.
+        let sum = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+            (sum ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        name.truncate(LONGEST_NAME - 17);
+        name.push_str(&format!("_{sum:016x}"));
+    }
+    name
 }
 
 fn kind(bytes: &[u8]) -> Option<&'static str> {
@@ -370,11 +418,18 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+#[derive(Deserialize)]
+pub struct Size {
+    /// `small` for cards and rows.
+    size: Option<String>,
+}
+
 /// The album's picture files, its songs' pictures, then its online cover and
 /// those of its other editions. A source that fails is skipped.
 pub async fn album_cover(
     State(app): State<App>,
     Id(id): Id<i64>,
+    Query(size): Query<Size>,
     request: Request,
 ) -> Result<Response, Failure> {
     let (songs, addresses) = app
@@ -438,9 +493,13 @@ pub async fn album_cover(
             }
         }
     }
-    for address in addresses {
+    let is_small = size.size.as_deref() == Some("small");
+    for mut address in addresses {
+        if is_small {
+            address = app.covers.pictures.small(&address);
+        }
         // Only a host that a provider names. A page is not a picture.
-        if app.covers.pictures.is_slow(&address)
+        if app.covers.pictures.serves(&address)
             && let Ok(Some(found)) = app.covers.online(&address).await
             && let Some(answer) = send(found, &parts, AN_HOUR).await
         {
@@ -636,7 +695,7 @@ pub async fn cover(
 ) -> Result<Response, Failure> {
     // Only addresses that the provider knows, or anyone could make the server
     // fetch anything.
-    if !app.covers.pictures.is_slow(&wanted.url) {
+    if !app.covers.pictures.serves(&wanted.url) {
         return Err(Failure::NotFound);
     }
     let (parts, _) = request.into_parts();
