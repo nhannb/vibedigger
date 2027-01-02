@@ -1,10 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { get } from "./api.ts";
   import { keepsEscape, place } from "./controls.ts";
   import Cover from "./Cover.svelte";
   import { initials, length } from "./format.ts";
   import Icon from "./Icon.svelte";
+  import { connect, describe, position } from "./media.ts";
   import {
     ended,
     failed,
@@ -39,6 +41,32 @@
   let total = $state(0);
   let muted = $state(false);
   const coming = $derived(Math.max(0, player.queue.songs.length - player.queue.at - 1));
+
+  const phone = new MediaQuery("max-width: 47.5rem");
+  /** The Now playing view of a phone. */
+  let view = $state<HTMLDialogElement>();
+
+  const media = "mediaSession" in navigator ? navigator.mediaSession : undefined;
+  $effect(() => {
+    if (!media) return;
+    media.metadata =
+      title === undefined ? null : new MediaMetadata(describe(song, player.preview?.title));
+  });
+  $effect(() => {
+    if (media) media.playbackState = player.playing ? "playing" : "paused";
+  });
+  $effect(() => {
+    const single = !song;
+    connect(media, {
+      play: () => player.playing || playPause(),
+      pause: () => player.playing && playPause(),
+      previous: single ? undefined : back,
+      next: single ? undefined : next,
+      seek,
+      now: () => now,
+    });
+  });
+  $effect(() => position(media, now, total));
 
   let open = $state(false);
   let queueButton = $state<HTMLButtonElement>();
@@ -168,6 +196,142 @@
 
 <svelte:window onpagehide={keep} onkeydown={escape} />
 
+{#snippet art(large = false)}
+  <div class="art">
+    <Cover
+      title={large ? (song?.album ?? title!) : initials(song?.album ?? title!)}
+      url={song ? `/api/albums/${song.albumId}/cover` : null}
+    />
+  </div>
+{/snippet}
+
+{#snippet links()}
+  {#if song}<span class="quiet">
+      <a href="#/artist/{song.artistId}" onclick={() => view?.close()}>{song.artist}</a> ·
+      <a href="#/album/{song.albumId}" onclick={() => view?.close()}>{song.album}</a>
+    </span>
+  {:else}<span class="quiet">{player.preview?.own ? "In quarantine" : "Preview"}</span>{/if}
+{/snippet}
+
+{#snippet playButton()}
+  <button
+    type="button"
+    class="main"
+    title={player.playing ? "Pause" : "Play"}
+    aria-label={player.playing ? "Pause" : "Play"}
+    onclick={playPause}
+  >
+    <Icon name={player.playing ? "pause" : "play"} />
+  </button>
+{/snippet}
+
+{#snippet nextButton()}
+  <button
+    type="button"
+    class="icon-action"
+    title="Next"
+    aria-label="Next"
+    disabled={!song || !coming}
+    onclick={next}
+  >
+    <Icon name="next" />
+  </button>
+{/snippet}
+
+{#snippet transport()}
+  <div class="transport">
+    <div class="buttons">
+      <button
+        type="button"
+        class={["icon-action", player.queue.order && "on"]}
+        title="Shuffle"
+        aria-label="Shuffle"
+        aria-pressed={player.queue.order !== undefined}
+        disabled={!song}
+        onclick={toggleShuffle}
+      >
+        <Icon name="shuffle" />
+      </button>
+      <button
+        type="button"
+        class="icon-action"
+        title="Previous"
+        aria-label="Previous"
+        disabled={!song}
+        onclick={back}
+      >
+        <Icon name="previous" />
+      </button>
+      {@render playButton()}
+      {@render nextButton()}
+      {#if song && !song.elsewhere}<button
+          type="button"
+          class="icon-action"
+          title="Add to playlist"
+          aria-label="Add to playlist"
+          onclick={() => (picker.item = { track: song.track })}
+        >
+          <Icon name="addList" />
+        </button>{/if}
+      {#if player.preview}<button
+          type="button"
+          class="icon-action"
+          title="Stop preview"
+          aria-label="Stop preview"
+          onclick={stop}
+        >
+          <Icon name="stop" />
+        </button>{/if}
+    </div>
+    <div class="seek">
+      <span>{length(now * 1000)}</span>
+      <input
+        type="range"
+        min="0"
+        step="1"
+        {@attach (input) => place(input, total || 1, now)}
+        disabled={!total}
+        aria-label="Seek"
+        aria-valuetext="{length(now * 1000)} of {length(total * 1000)}"
+        oninput={(event) => seek(event.currentTarget.valueAsNumber)}
+      />
+      <span>{total ? length(total * 1000) : "–:––"}</span>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet volume()}
+  <button
+    type="button"
+    class="icon-action"
+    title={muted ? "Unmute" : "Mute"}
+    aria-label={muted ? "Unmute" : "Mute"}
+    onclick={() => audio && (audio.muted = !audio.muted)}
+  >
+    <Icon name={muted ? "muted" : "volume"} />
+  </button>
+  <input
+    type="range"
+    class="volume"
+    min="0"
+    max="1"
+    step="0.05"
+    value={player.volume}
+    aria-label="Volume"
+    aria-valuetext="{Math.round(player.volume * 100)} %"
+    oninput={(event) => audio && (audio.volume = event.currentTarget.valueAsNumber)}
+  />
+{/snippet}
+
+{#snippet message()}
+  <div role="status">
+    {#if player.message}<p class="message">
+        {player.message}
+        <button type="button" onclick={() => (player.message = "")}>Dismiss</button>
+      </p>{/if}
+  </div>
+{/snippet}
+
 <p class="hidden" aria-live="polite">
   {title === undefined ? "" : song ? `${song.title}, ${song.artist}` : `${title}, preview`}
 </p>
@@ -199,141 +363,65 @@
 
 <div style:height={height + "px"}></div>
 <div class="player" bind:offsetHeight={height}>
-  <div role="status">
-    {#if player.message}<p class="message">
-        {player.message}
-        <button type="button" onclick={() => (player.message = "")}>Dismiss</button>
-      </p>{/if}
-  </div>
-  {#if title !== undefined}<div class="bar" role="group" aria-label="Player">
-      <div class="what">
-        <div class="art">
-          <Cover
-            title={initials(song?.album ?? title)}
-            url={song ? `/api/albums/${song.albumId}/cover` : null}
-          />
-        </div>
-        <div class="names">
-          <strong>{title}</strong>
-          {#if song}<span class="quiet">
-              <a href="#/artist/{song.artistId}">{song.artist}</a> ·
-              <a href="#/album/{song.albumId}">{song.album}</a>
-            </span>
-          {:else}<span class="quiet">{player.preview?.own ? "In quarantine" : "Preview"}</span>{/if}
-        </div>
-      </div>
-
-      <div class="transport">
-        <div class="buttons">
-          <button
-            type="button"
-            class={["icon-action", player.queue.order && "on"]}
-            title="Shuffle"
-            aria-label="Shuffle"
-            aria-pressed={player.queue.order !== undefined}
-            disabled={!song}
-            onclick={toggleShuffle}
-          >
-            <Icon name="shuffle" />
-          </button>
-          <button
-            type="button"
-            class="icon-action"
-            title="Previous"
-            aria-label="Previous"
-            disabled={!song}
-            onclick={back}
-          >
-            <Icon name="previous" />
-          </button>
-          <button
-            type="button"
-            class="main"
-            title={player.playing ? "Pause" : "Play"}
-            aria-label={player.playing ? "Pause" : "Play"}
-            onclick={playPause}
-          >
-            <Icon name={player.playing ? "pause" : "play"} />
-          </button>
-          <button
-            type="button"
-            class="icon-action"
-            title="Next"
-            aria-label="Next"
-            disabled={!song || !coming}
-            onclick={next}
-          >
-            <Icon name="next" />
-          </button>
-          {#if song && !song.elsewhere}<button
-              type="button"
-              class="icon-action"
-              title="Add to playlist"
-              aria-label="Add to playlist"
-              onclick={() => (picker.item = { track: song.track })}
-            >
-              <Icon name="addList" />
-            </button>{/if}
-          {#if player.preview}<button
-              type="button"
-              class="icon-action"
-              title="Stop preview"
-              aria-label="Stop preview"
-              onclick={stop}
-            >
-              <Icon name="stop" />
-            </button>{/if}
-        </div>
-        <div class="seek">
-          <span>{length(now * 1000)}</span>
-          <input
-            type="range"
-            min="0"
-            step="1"
-            {@attach (input) => place(input, total || 1, now)}
-            disabled={!total}
-            aria-label="Seek"
-            aria-valuetext="{length(now * 1000)} of {length(total * 1000)}"
-            oninput={(event) => seek(event.currentTarget.valueAsNumber)}
-          />
-          <span>{total ? length(total * 1000) : "–:––"}</span>
-        </div>
-      </div>
-
-      <div class="extra">
-        {#if player.queue.songs.length}<button
-            type="button"
-            bind:this={queueButton}
-            aria-expanded={open}
-            onclick={() => (open = !open)}
-          >
-            <Icon name="queue" /> Queue · {coming}<span class="hidden"> songs to come</span>
-          </button>
-          <!-- Right after its button, so that Tab goes into it. -->
-          {#if open}<div class="panel"><Queue /></div>{/if}{/if}
-        <button
-          type="button"
-          class="icon-action"
-          title={muted ? "Unmute" : "Mute"}
-          aria-label={muted ? "Unmute" : "Mute"}
-          onclick={() => audio && (audio.muted = !audio.muted)}
-        >
-          <Icon name={muted ? "muted" : "volume"} />
+  {@render message()}
+  {#if title !== undefined}
+    {#if phone.current}<div class="bar slim" role="group" aria-label="Player">
+        <button type="button" class="what" aria-haspopup="dialog" onclick={() => view?.showModal()}>
+          {@render art()}
+          <span class="names">
+            <strong>{title}</strong>
+            <span class="quiet">{song?.artist ?? "Preview"}</span>
+          </span>
+          <span class="hidden">, open Now playing</span>
         </button>
-        <input
-          type="range"
-          class="volume"
-          min="0"
-          max="1"
-          step="0.05"
-          value={player.volume}
-          aria-label="Volume"
-          aria-valuetext="{Math.round(player.volume * 100)} %"
-          oninput={(event) => audio && (audio.volume = event.currentTarget.valueAsNumber)}
-        />
+        {@render playButton()}
+        {@render nextButton()}
       </div>
-    </div>{/if}
+    {:else}<div class="bar" role="group" aria-label="Player">
+        <div class="what">
+          {@render art()}
+          <div class="names">
+            <strong>{title}</strong>
+            {@render links()}
+          </div>
+        </div>
+        {@render transport()}
+        <div class="extra">
+          {#if player.queue.songs.length}<button
+              type="button"
+              bind:this={queueButton}
+              aria-expanded={open}
+              onclick={() => (open = !open)}
+            >
+              <Icon name="queue" /> Queue · {coming}<span class="hidden"> songs to come</span>
+            </button>
+            <!-- Right after its button, so that Tab goes into it. -->
+            {#if open}<div class="panel"><Queue /></div>{/if}{/if}
+          {@render volume()}
+        </div>
+      </div>{/if}
+  {/if}
 </div>
+
+{#if phone.current && title !== undefined}
+  <dialog class="now" bind:this={view} aria-labelledby="now-heading">
+    <header>
+      <h2 id="now-heading">Now playing</h2>
+      <button type="button" class="icon-action" aria-label="Close" onclick={() => view?.close()}>
+        <Icon name="close" />
+      </button>
+    </header>
+    {@render message()}
+    {@render art(true)}
+    <div class="names">
+      <strong>{title}</strong>
+      {@render links()}
+    </div>
+    {@render transport()}
+    <div class="extra">{@render volume()}</div>
+    {#if player.queue.songs.length}<Queue />{/if}
+  </dialog>
+{/if}
 
 <style>
   .player {
@@ -450,6 +538,87 @@
   .volume {
     width: 7rem;
   }
+  .slim {
+    display: flex;
+    gap: 0.5rem;
+  }
+  button.what {
+    flex: 1;
+    justify-content: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  .slim .art {
+    width: 2.75rem;
+  }
+  .now {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+    border: 0;
+    background: var(--paper);
+    color: var(--text);
+    overflow-y: auto;
+  }
+  .now[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .now > :global(*) {
+    flex: none;
+  }
+  .now header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .now h2 {
+    margin: 0;
+  }
+  .now .art {
+    width: min(100%, 20rem, 45vh);
+    align-self: center;
+  }
+  .now .art :global(.blank) {
+    padding: 0.75rem;
+  }
+  .now .names {
+    text-align: center;
+  }
+  .now .names > * {
+    white-space: normal;
+  }
+  .now .names a {
+    display: inline-block;
+    min-height: 44px;
+    line-height: 44px;
+  }
+  .now .extra {
+    justify-content: center;
+  }
+  .now .main {
+    width: 3.5rem;
+    height: 3.5rem;
+  }
+  .now input[type="range"] {
+    min-height: 44px;
+  }
+  .now .volume {
+    width: 12rem;
+  }
+  @media (max-width: 47.5rem) {
+    .main {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
   @media (max-width: 70rem) {
     .bar {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -457,15 +626,6 @@
     .transport {
       grid-column: 1 / -1;
       grid-row: 2;
-    }
-  }
-  /* A phone has its own volume keys, and no room for a slider. */
-  @media (max-width: 47.5rem) {
-    .bar {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .volume {
-      display: none;
     }
   }
 </style>

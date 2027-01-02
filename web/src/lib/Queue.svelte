@@ -109,6 +109,12 @@
     margin: 0;
     font-size: 1rem;
   }
+  @media (max-width: 47.5rem) {
+    /* The Now playing view scrolls, not the list in it. */
+    section {
+      max-height: none;
+    }
+  }
   ol {
     margin: 0;
     padding: 0;
