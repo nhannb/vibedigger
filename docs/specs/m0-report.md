@@ -67,4 +67,5 @@ Revert the PR. Nothing is stored.
 1. Counts from the database and folders (R1, R2, R5).
 2. Tag disagreement per folder (R3).
 3. Plex comparison (R4, R6).
-4. Memory check in CI (R7).
+4. Memory check in CI (R7), the one ffmpeg slot in `library/measure.rs` and the check of the app with ffmpeg
+   in the built image (S-R7).

@@ -41,9 +41,10 @@ Admission:
   treated as today: completing an album leaves it out, the user can still ask for the song, and a file that
   arrives is imported and listed in the review.
 - **M1-R7** Ownership is asked again immediately before a file is moved into the library, under one lock
-  held for the check and the move. The same lock covers import-folder imports, Restore, Undo and applying
-  plans. An owned song goes to Quarantine with the owned file named. Nothing is deleted, and the download
-  does not try another file.
+  held for the check and the move. Import-folder imports do the same. Restore, Undo and applying plans take
+  the lock but skip the ownership check, because the user asked for them. The occupied-path check still
+  applies to them. An owned song goes to Quarantine with the owned file named. Nothing is deleted, and the
+  download does not try another file.
 - **M1-R17** A song that goes to Quarantine because it is owned (R7) or its name is occupied (R9) leaves
   the wanted list, so it is not downloaded and looked up again. **Import anyway** skips the ownership check
   but never the occupied-path check: on an occupied path it is refused with the reason, and the file stays.
@@ -94,7 +95,8 @@ Fingerprints and review:
 | A13 | a wanted song that is quarantined as owned | the wanted job runs | no new download | integration |
 | A14 | that file in Quarantine | Import anyway | imported, not quarantined again | integration |
 | A15 | a quarantined file whose name is occupied | Import anyway | refused; both files unchanged | integration |
-| A16 | a Restore of a song while its download finishes | both run | one file | integration |
+| A16 | a Restore and a download of one song, Restore first | both run | the download goes to Quarantine | integration |
+| A18 | the same, download first, under another name | both run | Restore brings the file back; the pair is in Duplicates (PR 6) | integration |
 | A17 | a checked file replaced by a recording of another length | scan, check | the stored check is gone; one request | integration |
 
 ## Out of scope

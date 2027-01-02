@@ -23,17 +23,20 @@ Folder and edition:
 
 - **M2-R1** When an album's first file arrives, by scan, download or import, the album stores its folder
   (table `album_folder`, `album.folder_id`). A folder named like "CD 2" or "Disc 2" stores its parent. With
-  a `{disc}` field in a folder part of the template, the part above it is stored. A folder is stored only if
-  it is not the music root and all its songs belong to this album or its family. If it gets another
-  album's song later, it is no longer stored.
+  a `{disc}` field in a folder part of the template, the part above it is stored. When a folder is first
+  stored, it must not be the music root and all its songs must belong to this album or its family. A song
+  of another album that arrives later does not remove the stored folder. Library care reports it, and
+  Correct tags leaves that file alone.
 - **M2-R2** A new file of an album goes into the stored folder: downloads, torrents, quarantine and import
-  folder alike. If the album has none, the folder of the album in its family with the most files is used,
-  else the template. Albums marked "keep copies" never borrow a family folder.
+  folder alike. If the album has none and its files lie in several folders that R1 allows, the one with the
+  most of them is used. An album without files borrows the folder of the album in its family with the most
+  files, else uses the template. Albums marked "keep copies" never borrow a family folder.
 - **M2-R22** A file that enters a stored folder gets the album title, album artist, year and MusicBrainz
   release ID (or none) of the files there, not those of the live album row. The folder stores these four
   values, so a borrowed folder brings its tags along. A folder without them, as after the upgrade, takes
-  what most of its files say before the next file enters. Only an accepted Correct tags, Merge or Switch
-  changes them. Correct tags offers a service's new values for a whole folder at once.
+  what most of its files say before the next file enters. An accepted Correct tags, Merge or Switch changes
+  them. So does a scan, when all the album's files in the folder agree on a new value, as after a retag
+  elsewhere. Correct tags offers a service's new values for a whole folder at once.
 - **M2-R3** No metadata refresh, rescan or edition change alters a stored folder. Only an accepted Rename
   changes it, for all files of the album at once. Rename builds the folder name from the stored values of
   M2-R22, so a service's new year alone moves nothing. A Rename plan ticks or unticks a whole folder, and
@@ -57,8 +60,9 @@ Filing:
 - **M2-R10** R7 to R9 apply only to files that are not yet in the library. Existing albums that they would
   regroup are offered in the Merge preview, and are not regrouped by the upgrade.
 - **M2-R24** A changed file keeps its track and album unless its own title, album or album artist tag names
-  neither what is stored for the track and album nor the folder's values of M2-R22. If it moves to another
-  track, its playlist entries move with it (M2-R23).
+  neither what is stored for the track and album nor the folder's values of M2-R22. Tags are compared by the
+  existing title and name keys (`song_key`, `name_key`), and an absent tag never counts as a difference. If
+  the file moves to another track, its playlist entries move with it (M2-R23).
 
 Merge and tags:
 
@@ -68,16 +72,18 @@ Merge and tags:
   that lie in several folders. Lyrics and folder pictures move along (M2-R25). Albums marked "keep copies"
   stay.
 - **M2-R23** Playlist entries follow the file and keep their position. If the kept song is already in that
-  playlist, the two entries merge into the kept one. The run records the old entries, and Undo restores
-  them. `index::remove_empty` and `catalogue::store_songs` keep a track that a playlist, an undoable run or
-  the recycle bin refers to.
+  playlist, the two entries merge into the kept one. The run records the old entries. Undo restores only the
+  entries that the run changed and that were not edited since. `index::remove_empty`,
+  `catalogue::store_songs`, `catalogue::store_releases` and `people::resolve_overlaps` keep a track, and its
+  album, that a playlist, an undoable run or the recycle bin refers to. A track that is kept only for a
+  playlist, and that no service lists, does not count as a missing song.
 - **M2-R25** Rename and Merge take a folder's pictures along when all its songs leave for one folder. Each
   picture is a change of kind `picture`, and Undo puts it back.
 - **M2-R12** A target path that is occupied leaves that change unticked, with a note. It gets no "(2)".
 - **M2-R13** After Merge, Switch or Correct tags, all files in one folder have the same album, album artist,
   year and MusicBrainz release ID, or all have no release ID. Correct tags reports and fixes these,
   including a release ID that only some files have. It also covers albums that no provider lists, using the
-  stored album. Folders that are not stored (M2-R1) are left out.
+  stored album. Folders that are not stored, and another album's files in a stored one (M2-R1), are left out.
 - **M2-R14** One release ID is never written into two folders. It is a value of the folder (M2-R22), so
   editions that share a borrowed folder share it. It is set from the chosen release when known, else from
   the files when all that have one agree. It is unique. A clash leaves the second folder without an ID,
@@ -91,9 +97,9 @@ Safety of the upgrade:
   changes a stored folder. Every later PR that widens what an automatic task changes adds a migration entry
   that turns that task off again.
 - **M2-R17** Before applying new migrations to an existing database, the program copies it to
-  `backups/before-schema-<from>-to-<to>.db`, writing a temporary name and then renaming. A complete copy
-  of that name is kept and counts as success. A new database gets no copy. The daily clean-up does not
-  remove these copies. If copying fails, no migration runs.
+  `backups/before-schema-<from>-to-<to>.db`. Each upgrade attempt writes a fresh copy under a temporary
+  name, and replaces the copy of that name only when the new one is complete. A new database gets no copy.
+  The daily clean-up does not remove these copies. If copying fails, no migration runs.
 - **M2-R18** No plan made before the upgrade can be applied. The migration takes plans in `making`, `ready`
   and `applying` (`tidy::recover` would turn the last into `ready`). A plan with a move that is `done` or
   `planned` becomes `done`, its remaining changes `skipped`, so that it can be undone. Every other one is
@@ -136,11 +142,13 @@ After files move:
 | A14 | a playlist song in a compilation filed per artist | its genre tag changes, scan | same track, still in the playlist | integration |
 | A15 | a "Singles" folder shared by two albums | download for one, Correct tags | template path; other files untouched | integration |
 | A16 | an album without files whose sister's folder says 1998 | one of its songs downloads | that folder and its tags | integration |
-| A17 | a backup from one migration | a second migration, same app version; a retry after a failure | both start; one complete copy each | unit (`db`) |
+| A17 | a backup from one migration | a second migration, same app version; a retry after a failure | both start; a fresh, complete copy each time | unit (`db`) |
 | A18 | automatic Merge turned on again after PR 1 | upgrade to PR 5, scan | Merge is off, no file moved | integration |
 | A19 | a folder that cannot be read | Merge is applied | Plex gets rescans but no drop request | integration |
 | A20 | a crash after a picture moved, before the database | start, Restore | it is in the bin, comes back, is no song | integration |
 | A21 | an album folder with a booklet image | Rename, then Undo | the image goes and comes back | integration |
+| A22 | another album's file is put into a stored folder | scan, download, Correct tags | same folder, same tags; the file is reported and unchanged | integration |
+| A23 | a Merge was applied | the service drops the old edition, refresh, Undo | files, album and playlist entries are back | integration |
 
 ## Out of scope
 
@@ -160,9 +168,9 @@ Entry 20 is empty (README). Each entry arrives with the PR that needs it. None w
 - **022** (PR 2): table `album_folder` (unique path, the four values of M2-R22, release ID unique where
   set), `album.folder_id`, `plan_change.kind`, `recycled.kind`. The hook stores the path only where all
   present files of an album lie in one folder that M2-R1 allows. Split albums get it from Merge.
-- **023** (PR 3): a hook that turns automatic Merge off again.
+- **023** (PR 3): table `plan_playlist` for M2-R23, and a hook that turns automatic Merge off again.
 - **024** (PR 4): the same for Correct tags.
-- **025** (PR 5): table `plan_playlist` for M2-R23, and Merge off again.
+- **025** (PR 5): a hook that turns automatic Merge off again.
 - **026** (PR 7): rebuilds `plan` so that `task` allows `folders`, keeping all rows and their changes.
 
 ## Rollback
@@ -174,9 +182,9 @@ release. Tags changed by new downloads stay.
 
 1. Backup before migration, empty entry 20, old plans and automatic tasks (R16–R18).
 2. Stored folder, its tags and kept edition (R1–R5, R22, R12 and R25 for Rename).
-3. Filing by folder and edition words, changed files (R7–R10, R24).
+3. Filing by folder and edition words, changed files, playlists (R7–R10, R23, R24).
 4. Same tags and release ID, with undo (R13–R15).
-5. Whole-album Merge and playlists (R11, R12, R23, R25).
+5. Whole-album Merge (R11, R12, R25).
 6. Switch edition (R6).
 7. Picture-only folders (R19).
 8. Plex rescan, drop and count (R20, R21).

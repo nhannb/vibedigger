@@ -41,9 +41,11 @@ Every page shows the local cover when there is one, and still works when every i
 - **M3-R9** `Cover.svelte` shows the title sleeve on `404`, and tries again when the page is opened again.
   The response allows the browser to keep a picture for an hour and a `404` for five minutes.
 
-- **M3-R10** At most 4 picture bodies are held in memory at once, from any source. A request waits for a
-  slot before it reads or fetches one, and keeps the slot until the body is sent. A send that stalls for
-  30 s is ended. A fetched picture over 5 MB is dropped.
+- **M3-R10** Cover files and cached pictures are streamed from disk and need no slot. Embedded and fetched
+  pictures are held in memory in at most 4 slots. A request waits for a slot before it reads or fetches one,
+  and keeps it until the body is sent. Fetches use at most 2 of the 4, so embedded covers always have some.
+  A send that stalls for 30 s is ended. A fetched picture over 5 MB is dropped.
+- **M3-R11** After a connection failure or a timeout, that service is not asked again for one minute.
 
 ## Acceptance
 
@@ -58,7 +60,8 @@ Every page shows the local cover when there is one, and still works when every i
 | A7 | any API answer with albums or artists | inspected | no `http://` or `https://` picture address | integration |
 | A8 | a folder with a hand-made `cover.jpg` | a song imports | the file is unchanged | integration |
 | A10 | 24 clients ask for large embedded pictures and read slowly | at once | never more than 4 bodies held; all finish or end | integration |
-| A9 | all image services blocked | each page is opened | local covers, sleeves, initials; no broken image icon | manual |
+| A9 | all image services blocked | each page is opened | local covers, sleeves, initials; no broken image icon | integration (the answers) and manual |
+| A11 | a service that times out | covers of two albums asked within a minute | it is asked once | integration |
 
 ## Out of scope
 
@@ -82,6 +85,6 @@ Revert. `cover.jpg` files that imports saved stay; they do no harm.
 ## PRs (each base `main`)
 
 1. Local sources on the album route (R1–R3, R10).
-2. Cache for all services and failure memory (R4, R5).
+2. Cache for all services and failure memory (R4, R5, R11).
 3. No service addresses in answers, portraits, pages (R6, R7, R9).
 4. Save `cover.jpg` on import (R8). Merge after M2's stored folder.
