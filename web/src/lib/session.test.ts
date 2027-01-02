@@ -333,3 +333,14 @@ test("Previous after a stop starts a new row of failures (M4-R7)", () => {
   failed(session);
   assert.deepEqual([session.queue.at, session.playing], [4, true]);
 });
+
+test("the controls after a stop on an error take back what was said (M4-R7)", () => {
+  for (const control of [previous, (session: ReturnType<typeof fresh>) => jumpTo(session, 5)]) {
+    const session = many(4);
+    failed(session);
+    failed(session);
+    failed(session);
+    control(session);
+    assert.equal(session.message, "");
+  }
+});
