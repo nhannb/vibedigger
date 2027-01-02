@@ -7,7 +7,7 @@ use crate::contracts::{Answer, Outcome, Pictures, Provider};
 
 /// Where the providers keep their pictures. A name with a leading dot stands
 /// for every host under it.
-const HOSTS: [&str; 5] = [
+const HOSTS: [&str; 4] = [
     // MusicBrainz
     "coverartarchive.org",
     // Deezer
@@ -16,8 +16,6 @@ const HOSTS: [&str; 5] = [
     ".mzstatic.com",
     // Discogs
     "i.discogs.com",
-    // TheAudioDB
-    ".theaudiodb.com",
 ];
 
 pub struct WebPictures(Client);
@@ -58,13 +56,12 @@ impl Pictures for WebPictures {
         })
     }
 
-    /// Deezer and iTunes put the size into the address. The Cover Art Archive's
-    /// address is of its small picture already, and Discogs has no other.
+    /// Deezer puts the size into the address, and gives 250 and 500 pixels.
+    /// Every other address is used as it is: guessing another one could lose
+    /// the picture.
     fn small(&self, url: &str) -> String {
         if url.contains(".dzcdn.net/") {
             url.replace("/500x500-", "/250x250-")
-        } else if url.contains(".mzstatic.com/") {
-            url.replace("/600x600bb.", "/250x250bb.")
         } else {
             url.to_owned()
         }
