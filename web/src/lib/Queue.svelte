@@ -19,13 +19,20 @@
     )?.focus();
   }
 
-  /** The queue is gone and its button with it, so the page takes the focus. */
-  const leave = () => document.getElementById("main")?.focus({ preventScroll: true });
+  /**
+   * The queue is gone and its button with it, so the page takes the focus. A view that stays
+   * open over the page, as for a preview, keeps it.
+   */
+  function leave(view = list?.closest("dialog")) {
+    if (view?.isConnected) view.querySelector("button")?.focus();
+    else document.getElementById("main")?.focus({ preventScroll: true });
+  }
 
   async function empty() {
+    const view = list?.closest("dialog");
     clear();
     await tick();
-    leave();
+    leave(view);
   }
 
   function shift(i: number, by: number) {
