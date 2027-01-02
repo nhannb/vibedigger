@@ -18,6 +18,8 @@ pub struct Row {
     pub release: Release,
     pub family: Option<i64>,
     pub has_files: bool,
+    /// Songs that have a file.
+    pub files: u32,
     pub is_target: bool,
     pub is_locked: bool,
     pub allow_copies: bool,
@@ -38,8 +40,8 @@ pub fn albums(c: &Connection, artist: i64) -> rusqlite::Result<Vec<Row>> {
         "SELECT id, coalesce(source, ''), coalesce(source_id, ''), title, kind, release_date,
                 coalesce(track_count, (SELECT count(*) FROM track WHERE album_id = album.id)),
                 explicit, cover_url, also, family_id,
-                EXISTS (SELECT 1 FROM track JOIN file ON file.track_id = track.id
-                        WHERE album_id = album.id),
+                (SELECT count(DISTINCT track.id) FROM track
+                 JOIN file ON file.track_id = track.id WHERE album_id = album.id),
                 is_target, edition_locked, allow_copies, songs_checked_at IS NOT NULL,
                 is_added
          FROM album WHERE artist_id = ?1 ORDER BY id",
@@ -61,7 +63,8 @@ pub fn albums(c: &Connection, artist: i64) -> rusqlite::Result<Vec<Row>> {
                 also: also.map(|text| list(&text)).unwrap_or_default(),
             },
             family: row.get(10)?,
-            has_files: row.get(11)?,
+            has_files: row.get::<_, u32>(11)? > 0,
+            files: row.get(11)?,
             is_target: row.get(12)?,
             is_locked: row.get(13)?,
             allow_copies: row.get(14)?,
@@ -363,9 +366,15 @@ fn target(rows: &[Row], family: &[usize]) -> Option<usize> {
     if family.iter().any(|&i| rows[i].is_listed()) {
         candidates.retain(|&i| rows[i].is_listed());
     }
-    // Of equal editions the first listed wins: put those with files first, so
-    // that Merge does not move them from one to the other.
-    candidates.sort_by_key(|&i| !rows[i].has_files);
+    // Once there are files, the edition with the most of them stays, so that
+    // nothing moves because a service lists a fuller one.
+    let most = candidates.iter().map(|&i| rows[i].files).max()?;
+    if most > 0 {
+        candidates.retain(|&i| rows[i].files == most);
+        if let Some(&kept) = candidates.iter().find(|&&i| rows[i].is_target) {
+            return Some(kept);
+        }
+    }
     let releases: Vec<Release> = candidates
         .iter()
         .map(|&i| rows[i].release.clone())

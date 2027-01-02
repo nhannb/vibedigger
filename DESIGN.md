@@ -153,6 +153,8 @@ unit with its input and stack the fields on phones.
 - Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
 - Library care places expandable History above the task preview.
+- In Rename files, the changes of one album folder are ticked and unticked together. A change whose
+  name is taken stays unticked and says why.
 - After an upgrade turns automatic tasks off, Library care says so above the tabs, with a link to
   Settings, until the user closes the note.
 - Show errors on the page, never only behind a closed section.

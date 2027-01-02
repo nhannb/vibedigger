@@ -1,5 +1,7 @@
 //! One SQLite file and a small pool of connections.
 
+mod m022;
+
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -54,6 +56,11 @@ fn steps() -> Vec<M<'static>> {
         // ran it would skip a real migration here.
         M::up_with_hook("", |_: &Transaction| Ok(())),
         M::up(include_str!("migrations/021_stop_old_plans.sql")).foreign_key_check(),
+        M::up_with_hook(
+            include_str!("migrations/022_album_folder.sql"),
+            m022::store_folders,
+        )
+        .foreign_key_check(),
     ]
 }
 
@@ -492,7 +499,7 @@ mod tests {
         names
     }
 
-    const LATEST: i64 = 21;
+    const LATEST: i64 = 22;
 
     #[test]
     fn older_databases_are_copied_and_then_migrated() {
@@ -538,7 +545,7 @@ mod tests {
     #[test]
     fn nothing_is_migrated_without_a_copy() {
         // The folder cannot be made, and then the copy cannot get its name.
-        for blocked in ["backups", "backups/before-schema-18-to-21.db/in-the-way"] {
+        for blocked in ["backups", "backups/before-schema-18-to-22.db/in-the-way"] {
             let folder = tempfile::tempdir().unwrap();
             let file = old_database(folder.path(), 18);
             let blocked = folder.path().join(blocked);
@@ -594,7 +601,7 @@ mod tests {
             let file = old_database(folder.path(), 18);
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
             drop(Db::open(&file).unwrap());
-            let copy = folder.path().join("backups/before-schema-18-to-21.db");
+            let copy = folder.path().join("backups/before-schema-18-to-22.db");
             let found = std::fs::metadata(copy).unwrap().permissions().mode();
             assert_eq!(found & 0o777, mode);
         }
@@ -664,7 +671,7 @@ mod tests {
         .unwrap();
         assert!(Db::open(&file).is_err());
         assert_eq!(version(&file), 20);
-        let copy = folder.path().join("backups/before-schema-20-to-21.db");
+        let copy = folder.path().join("backups/before-schema-20-to-22.db");
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 1);
 
         c.execute_batch(
@@ -676,7 +683,7 @@ mod tests {
         std::fs::write(
             folder
                 .path()
-                .join("backups/before-schema-20-to-21.db.unfinished"),
+                .join("backups/before-schema-20-to-22.db.unfinished"),
             "half",
         )
         .unwrap();
@@ -685,14 +692,19 @@ mod tests {
         assert_eq!(version(&copy), 20);
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 2);
 
-        // The same names once more, as after a restore.
+        // The same names once more, as after the user put the copy back.
+        drop(c);
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(folder.path().join(format!("vibedigger.db{suffix}")));
+        }
+        std::fs::copy(&copy, &file).unwrap();
+        let c = Connection::open(&file).unwrap();
         c.execute_batch("INSERT INTO artist (name, name_key) VALUES ('Tam Roe', 'tam roe')")
             .unwrap();
-        c.pragma_update(None, "user_version", 20).unwrap();
         drop(c);
         drop(Db::open(&file).unwrap());
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 3);
-        assert_eq!(copies(folder.path()), ["before-schema-20-to-21.db"]);
+        assert_eq!(copies(folder.path()), ["before-schema-20-to-22.db"]);
     }
 
     #[test]
@@ -706,8 +718,8 @@ mod tests {
                     one.join().unwrap().unwrap();
                 }
             });
-            assert_eq!(copies(folder.path()), ["before-schema-18-to-21.db"]);
-            let copy = folder.path().join("backups/before-schema-18-to-21.db");
+            assert_eq!(copies(folder.path()), ["before-schema-18-to-22.db"]);
+            let copy = folder.path().join("backups/before-schema-18-to-22.db");
             assert_eq!(version(&copy), 18);
         }
     }

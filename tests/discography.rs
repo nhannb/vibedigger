@@ -312,7 +312,7 @@ fn editions() -> Arc<Shelf> {
 }
 
 #[tokio::test]
-async fn the_most_complete_edition_is_the_one_to_complete() {
+async fn the_edition_with_files_is_the_one_to_complete() {
     let shelf = editions();
     let site = Site::new(&[&shelf], Links::default()).await;
     let page = site.read().await;
@@ -325,13 +325,8 @@ async fn the_most_complete_edition_is_the_one_to_complete() {
             &moon["songs"],
             &moon["owned"]
         ),
-        (
-            &json!(2),
-            &json!("Moon Safari (Deluxe Edition)"),
-            &json!(6),
-            &json!(2)
-        ),
-        "songs on the plain edition count for the deluxe one"
+        (&json!(2), &Value::Null, &json!(4), &json!(2)),
+        "the files are on the plain edition, so the fuller one does not take its place"
     );
     let twenty = card(&page, "Twentyears");
     assert_eq!(
@@ -355,10 +350,18 @@ async fn the_users_choice_of_an_edition_stands() {
     let shelf = editions();
     let site = Site::new(&[&shelf], Links::default()).await;
     site.read().await;
-    site.send("PUT", "albums/1/target", Value::Null).await;
+    site.send("PUT", "albums/2/target", Value::Null).await;
     let page = site.read().await;
-    let moon = card(&page, "Moon Safari");
-    assert_eq!((&moon["id"], &moon["songs"]), (&json!(1), &json!(4)));
+    assert_eq!(card(&page, "Moon Safari")["songs"], 6);
+    site.send("DELETE", "albums/2/target", Value::Null).await;
+    assert_eq!(card(&site.page().await, "Moon Safari")["songs"], 4);
+
+    // Without files, the most complete edition is the one to complete.
+    site.db
+        .write(|tx| tx.execute("DELETE FROM file", []))
+        .await
+        .unwrap();
+    site.send("PUT", "albums/1/target", Value::Null).await;
     site.send("DELETE", "albums/1/target", Value::Null).await;
     assert_eq!(card(&site.page().await, "Moon Safari")["songs"], 6);
 }

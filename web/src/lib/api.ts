@@ -376,6 +376,8 @@ export interface Plan {
   applied_at: number | null;
   changes: number;
   chosen: number;
+  /** Changes that cannot be ticked. */
+  blocked: number;
   done: number;
   skipped: number;
 }
@@ -408,6 +410,7 @@ export interface Change {
   keeps: string | null;
   note: string | null;
   chosen: boolean;
+  blocked: boolean;
   state: "planned" | "done" | "skipped";
   error: string | null;
 }

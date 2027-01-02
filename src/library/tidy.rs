@@ -5,17 +5,21 @@
 //! plan does exactly those that are chosen, and leaves alone every file that
 //! changed since.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use super::folder::{self, Holders, Values};
 use super::home::home_of;
 use super::lyrics;
 use super::moves::{self, Folders, Kind, Move, MoveError, Spot, note_change, recycle};
-use super::scan::{look_at, unix_now};
+use super::scan::{look_at, stamp, unix_now};
 use super::sheet::{Sheet, correct_tags, write_tags};
+use super::tags;
 use crate::contracts::LibraryPath;
 use crate::db::{Db, DbError};
 use crate::preferences::Preferences;
@@ -27,6 +31,12 @@ const BATCH: usize = 200;
 const SAME_LENGTH_MS: i64 = 3000;
 /// Songs that no service knew are listed again after this.
 const LYRICS_AGAIN: i64 = 90 * 24 * 60 * 60;
+const TAKEN: &str = "Another file has this name";
+const FOLDER_TAKEN: &str = "Another album has this folder";
+const UNREADABLE: &str = "A song in this folder cannot be read";
+const WITH_FOLDER: &str = "Another file of this folder cannot move";
+const FOREIGN: &str = "This file is in another album's folder, so it is left as it is";
+const PICTURES: [&str; 8] = ["bmp", "gif", "jpeg", "jpg", "png", "tif", "tiff", "webp"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,6 +106,15 @@ struct Change {
     keeps: Option<String>,
     note: Option<String>,
     is_chosen: bool,
+    /// A picture that goes with the songs of its folder, and not a song.
+    is_picture: bool,
+    /// Zero if it can be made. Two while that depends on other changes.
+    blocked: u8,
+    /// The stored folder whose changes are ticked together.
+    folder: Option<i64>,
+    /// Where the folder is, and where the change takes it.
+    folder_from: Option<String>,
+    folder_to: Option<String>,
 }
 
 impl Change {
@@ -108,6 +127,11 @@ impl Change {
             keeps: None,
             note: None,
             is_chosen: true,
+            is_picture: false,
+            blocked: 0,
+            folder: None,
+            folder_from: None,
+            folder_to: None,
         }
     }
 
@@ -115,8 +139,9 @@ impl Change {
         let tags = (!self.tags.is_empty()).then(|| serde_json::json!(self.tags).to_string());
         tx.prepare_cached(
             "INSERT INTO plan_change (plan_id, file_id, path, size, mtime_ns, to_path, old_track,
-                                      new_track, tags, keeps, note, is_chosen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                      new_track, tags, keeps, note, is_chosen, kind, is_blocked,
+                                      folder_id, folder_from, folder_to)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )?
         .execute(params![
             plan,
@@ -125,12 +150,17 @@ impl Change {
             self.file.size,
             self.file.mtime_ns,
             self.to,
-            self.file.track,
+            (!self.is_picture).then_some(self.file.track),
             self.track,
             tags,
             self.keeps,
             self.note,
             self.is_chosen,
+            if self.is_picture { "picture" } else { "song" },
+            self.blocked,
+            self.folder,
+            self.folder_from,
+            self.folder_to,
         ])?;
         Ok(())
     }
@@ -214,11 +244,26 @@ pub fn begin(tx: &Transaction<'_>, task: Task) -> rusqlite::Result<i64> {
 
 /// Fills in a plan. Call it from a blocking thread.
 pub fn make(db: &Db, folders: &Folders, plan: i64, task: Task) -> Result<(), DbError> {
+    fill(db, folders, plan, task, false)
+}
+
+/// The same for a task that runs on its own, which never moves a stored folder.
+pub fn make_automatic(db: &Db, folders: &Folders, plan: i64, task: Task) -> Result<(), DbError> {
+    fill(db, folders, plan, task, true)
+}
+
+fn fill(
+    db: &Db,
+    folders: &Folders,
+    plan: i64,
+    task: Task,
+    is_automatic: bool,
+) -> Result<(), DbError> {
     match task {
-        Task::Rename => plan_names(db, plan)?,
+        Task::Rename => plan_names(db, folders, plan, is_automatic)?,
         Task::Retag => plan_tags(db, folders, plan)?,
         Task::Duplicates => plan_duplicates(db, plan)?,
-        Task::Merge => plan_merges(db, plan)?,
+        Task::Merge => plan_merges(db, folders, plan)?,
         Task::Lyrics => plan_lyrics(db, folders, plan)?,
     }
     db.write_blocking(move |tx| {
@@ -250,23 +295,12 @@ struct Names(HashSet<u64>);
 impl Names {
     fn hash(path: &str) -> u64 {
         let mut hasher = DefaultHasher::new();
-        path.to_lowercase().hash(&mut hasher);
+        folder::disk_key(path).hash(&mut hasher);
         hasher.finish()
     }
 
     fn take(&mut self, path: &str) -> bool {
         self.0.insert(Self::hash(path))
-    }
-
-    /// The name itself, or with a number if another file has it.
-    fn free(&mut self, stem: &str, ending: &str) -> String {
-        let mut path = format!("{stem}.{ending}");
-        let mut count = 2;
-        while !self.take(&path) {
-            path = format!("{stem} ({count}).{ending}");
-            count += 1;
-        }
-        path
     }
 }
 
@@ -279,7 +313,135 @@ fn is_named(path: &str, stem: &str) -> bool {
     })
 }
 
-fn plan_names(db: &Db, plan: i64) -> Result<(), DbError> {
+/// Where a rename takes a file: its path without an ending, the album that
+/// would hold the folder there, and the stored folder with where it is and
+/// where it goes.
+struct Target {
+    stem: String,
+    family: i64,
+    folder: Option<(i64, String, String)>,
+}
+
+/// What is looked up once for all files of a rename.
+struct Naming {
+    template: String,
+    keeps_folders: bool,
+    holders: Holders,
+    /// The stored folder of each album, and which family it is of.
+    albums: HashMap<i64, (i64, Option<folder::Found>)>,
+    values: HashMap<i64, Option<Values>>,
+}
+
+/// The year that a folder's name has, for files that have none.
+fn year_in(folder: &str, template: &str, sheet: &Sheet) -> Option<String> {
+    let years = folder.rsplit('/').flat_map(|part| {
+        part.split(|c: char| !c.is_ascii_digit())
+            .filter(|run| run.len() == 4 && (run.starts_with("19") || run.starts_with("20")))
+    });
+    let mut fallback = None;
+    for year in years {
+        let mut dated = sheet.clone();
+        dated.date = Some(year.to_owned());
+        if folder::name(template, &dated) == folder {
+            return dated.date;
+        }
+        if !sheet.album.contains(year) {
+            fallback = fallback.or(dated.date);
+        }
+    }
+    fallback
+}
+
+/// A stored folder's name and values come from what its files say, not from
+/// what the services say by now.
+fn targets(
+    db: &Db,
+    music: &Path,
+    files: Vec<Known>,
+    naming: &mut Naming,
+) -> Result<Vec<(Known, Target)>, DbError> {
+    let seen: HashSet<i64> = naming.albums.keys().copied().collect();
+    let (found, albums) = db.read_blocking(move |c| {
+        let mut albums = HashMap::new();
+        let mut found = Vec::with_capacity(files.len());
+        for file in files {
+            let sheet = Sheet::of_track(c, file.track)?.unwrap_or_default();
+            let album: i64 = c
+                .prepare_cached("SELECT album_id FROM track WHERE id = ?1")?
+                .query_row([file.track], |row| row.get(0))?;
+            if !seen.contains(&album) && !albums.contains_key(&album) {
+                let one = (folder::family(c, album)?, folder::stored(c, album)?);
+                albums.insert(album, one);
+            }
+            found.push((file, sheet, album));
+        }
+        Ok((found, albums))
+    })?;
+    naming.albums.extend(albums);
+    let template = naming.template.as_str();
+    let mut targets = Vec::with_capacity(found.len());
+    for (file, sheet, album) in found {
+        let Some((family, stored)) = naming.albums.get(&album) else {
+            continue;
+        };
+        let family = *family;
+        let stored = stored.as_ref().and_then(|f| f.id.map(|id| (id, f)));
+        let current = folder::folder_of(&file.path, template);
+        let target = match stored {
+            Some((id, found)) => {
+                let values = match naming.values.get(&id) {
+                    Some(values) => values.clone(),
+                    None => {
+                        let values = folder::values(db, music, found)?;
+                        naming.values.insert(id, values.clone());
+                        values
+                    }
+                };
+                let mut sheet = values.map_or_else(|| sheet.clone(), |v| sheet.in_folder(&v));
+                if sheet.date.is_none() {
+                    sheet.date = year_in(&found.path, template, &sheet);
+                }
+                let below = folder::below(template, &sheet);
+                let (stem, into) = if naming.keeps_folders {
+                    (folder::join(&found.path, &below), found.path.clone())
+                } else if folder::has_album_folders(template) {
+                    let name = folder::name(template, &sheet);
+                    let into = naming
+                        .holders
+                        .keeps_number(&found.path, &name, family)
+                        .map_or(name, str::to_owned);
+                    (folder::join(&into, &below), into)
+                } else {
+                    // No folder is the album's after this.
+                    (sheet.path(template), String::new())
+                };
+                Target {
+                    stem,
+                    family,
+                    folder: Some((id, found.path.clone(), into)),
+                }
+            }
+            None => {
+                let name = folder::name(template, &sheet);
+                let kept =
+                    current.and_then(|current| naming.holders.keeps_number(current, &name, family));
+                let stem = match kept {
+                    Some(kept) => folder::join(kept, &folder::below(template, &sheet)),
+                    None => sheet.path(template),
+                };
+                Target {
+                    stem,
+                    family,
+                    folder: None,
+                }
+            }
+        };
+        targets.push((file, target));
+    }
+    Ok(targets)
+}
+
+fn plan_names(db: &Db, folders: &Folders, plan: i64, keeps_folders: bool) -> Result<(), DbError> {
     let template = db.read_blocking(Preferences::load)?.template;
     let mut names = Names::default();
     // Files that keep their names come first, so that no other gets them.
@@ -292,39 +454,266 @@ fn plan_names(db: &Db, plan: i64) -> Result<(), DbError> {
         .query_map([], |row| row.get(0))?
         .collect()
     })?;
+    // Folders that cannot move as a whole.
+    let mut unreadable = HashSet::new();
     for path in &unnamed {
         names.take(path);
+        if let Some(folder) = folder::folder_of(path, &template) {
+            unreadable.insert(folder.to_owned());
+        }
     }
     drop(unnamed);
+    let owned = template.clone();
+    let (holders, stored): (Holders, Vec<(String, i64)>) = db.read_blocking(move |c| {
+        let stored = c
+            .prepare("SELECT path, id FROM album_folder")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok((Holders::load(c, &owned)?, stored))
+    })?;
+    // The stored folder that goes to a place. Two never go to one.
+    let mut taken_folders: HashMap<String, i64> = stored
+        .into_iter()
+        .map(|(path, id)| (folder::disk_key(&path), id))
+        .collect();
+    let mut naming = Naming {
+        template,
+        keeps_folders,
+        holders,
+        albums: HashMap::new(),
+        values: HashMap::new(),
+    };
     for is_first in [true, false] {
         let mut after = String::new();
         loop {
-            let (template, from) = (template.clone(), after);
-            let files: Vec<(Known, String)> = db.read_blocking(move |c| {
-                let files = files_after(c, &from)?.into_iter().map(|file| {
-                    let sheet = Sheet::of_track(c, file.track)?.unwrap_or_default();
-                    Ok((file, sheet.path(&template)))
-                });
-                files.collect()
-            })?;
-            let Some((last, _)) = files.last() else { break };
+            let from = after;
+            let files = db.read_blocking(move |c| files_after(c, &from))?;
+            let Some(last) = files.last() else { break };
             after = last.path.clone();
             let mut changes = Vec::new();
-            for (file, stem) in files {
-                if is_named(&file.path, &stem) {
+            for (file, target) in targets(db, &folders.music, files, &mut naming)? {
+                if is_named(&file.path, &target.stem) {
                     if is_first {
                         names.take(&file.path);
                     }
-                } else if !is_first {
-                    let to = names.free(&stem, ending(&file.path));
-                    changes.push(Change {
-                        to: Some(to),
-                        ..Change::new(file)
-                    });
+                    continue;
+                } else if is_first {
+                    continue;
                 }
+                let to = format!("{}.{}", target.stem, ending(&file.path));
+                // Only the case of letters changes, so it is in its own way.
+                let is_self = folder::disk_key(&to) == folder::disk_key(&file.path);
+                let mut change = Change::new(file);
+                if !names.take(&to) && !is_self {
+                    change.blocked = 1;
+                    change.note = Some(TAKEN.into());
+                } else if !is_self && folders.music.join(&to).symlink_metadata().is_ok() {
+                    // Unless that file moves away.
+                    change.blocked = 2;
+                }
+                // Into another folder, which no other album may have.
+                let new = folder::folder_of(&to, &naming.template).filter(|new| {
+                    let old = folder::folder_of(&change.file.path, &naming.template);
+                    let own = target.folder.as_ref().map(|(_, from, _)| from.as_str());
+                    old != Some(*new) && own != Some(*new)
+                });
+                if new.is_some_and(|new| !naming.holders.claim(new, target.family)) {
+                    change.blocked = 1;
+                    change.note = Some(FOLDER_TAKEN.into());
+                }
+                if let Some((id, from, into)) = target.folder {
+                    if from != into && unreadable.contains(&from) {
+                        change.blocked = 1;
+                        change.note = Some(UNREADABLE.into());
+                    }
+                    if from != into
+                        && !into.is_empty()
+                        && *taken_folders.entry(folder::disk_key(&into)).or_insert(id) != id
+                    {
+                        change.blocked = 1;
+                        change.note = Some(FOLDER_TAKEN.into());
+                    }
+                    change.folder = Some(id);
+                    change.folder_from = Some(from);
+                    change.folder_to = Some(into);
+                }
+                change.to = Some(to);
+                changes.push(change);
             }
             store(db, plan, changes)?;
         }
+    }
+    block(db, plan)?;
+    // Moving pictures on its own would change more than the upgrade left on,
+    // and a folder that is not one album's is no place for them.
+    if keeps_folders || !folder::has_album_folders(&naming.template) {
+        return Ok(());
+    }
+    plan_pictures(db, folders, plan, &naming.template, &mut names)
+}
+
+/// Leaves unticked what cannot be made: a change to a name that stays in use,
+/// and with it the rest of a folder that would be split.
+fn block(db: &Db, plan: i64) -> Result<(), DbError> {
+    db.write_blocking(move |tx| {
+        tx.execute(
+            "UPDATE plan_change SET is_blocked = 1 WHERE plan_id = ?1 AND is_blocked = 2
+                 AND to_path NOT IN (SELECT path FROM plan_change WHERE plan_id = ?1)",
+            [plan],
+        )?;
+        loop {
+            let waiting = tx.execute(
+                "UPDATE plan_change SET is_blocked = 1
+                 WHERE plan_id = ?1 AND is_blocked != 1 AND to_path IN
+                     (SELECT path FROM plan_change WHERE plan_id = ?1 AND is_blocked = 1)",
+                [plan],
+            )?;
+            let together = tx.execute(
+                "UPDATE plan_change SET is_blocked = 1, note = coalesce(note, ?2)
+                 WHERE plan_id = ?1 AND is_blocked != 1 AND folder_id IN
+                     (SELECT folder_id FROM plan_change WHERE plan_id = ?1 AND is_blocked = 1
+                          AND folder_from IS NOT folder_to)",
+                params![plan, WITH_FOLDER],
+            )?;
+            if waiting + together == 0 {
+                break;
+            }
+        }
+        tx.execute(
+            "UPDATE plan_change SET is_blocked = 0 WHERE plan_id = ?1 AND is_blocked = 2",
+            [plan],
+        )?;
+        tx.execute(
+            "UPDATE plan_change SET is_chosen = 0, note = coalesce(note, ?2)
+             WHERE plan_id = ?1 AND is_blocked = 1",
+            params![plan, TAKEN],
+        )
+    })?;
+    Ok(())
+}
+
+/// What lies below a folder: how many songs, and which pictures.
+struct Holds {
+    songs: usize,
+    /// Their paths below the folder.
+    pictures: Vec<String>,
+}
+
+fn holds(music: &Path, folder: &str) -> Holds {
+    let mut holds = Holds {
+        songs: 0,
+        pictures: Vec::new(),
+    };
+    let mut open = vec![String::new()];
+    while let Some(below) = open.pop() {
+        let here = music.join(folder).join(&below);
+        for entry in fs::read_dir(here).into_iter().flatten().flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') || name == "@eaDir" {
+                continue;
+            }
+            let path = folder::join(&below, &name);
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                open.push(path);
+            } else if tags::is_audio(&name) {
+                holds.songs += 1;
+            } else if kind.is_file()
+                && PICTURES.contains(&ending(&name).to_ascii_lowercase().as_str())
+            {
+                // A link stays, since it may point from where it is.
+                holds.pictures.push(path);
+            }
+        }
+    }
+    holds.pictures.sort();
+    holds
+}
+
+/// A folder's pictures go along when all its songs leave for one folder.
+fn plan_pictures(
+    db: &Db,
+    folders: &Folders,
+    plan: i64,
+    template: &str,
+    names: &mut Names,
+) -> Result<(), DbError> {
+    struct Leaving {
+        songs: usize,
+        /// None if they go to several places.
+        to: Option<String>,
+        folder: Option<i64>,
+    }
+    let owned = template.to_owned();
+    let leaving: BTreeMap<String, Leaving> = db.read_blocking(move |c| {
+        let mut leaving: BTreeMap<String, Leaving> = BTreeMap::new();
+        let mut statement = c.prepare(
+            "SELECT path, to_path, folder_id FROM plan_change
+             WHERE plan_id = ?1 AND kind = 'song' AND is_blocked = 0",
+        )?;
+        let mut rows = statement.query([plan])?;
+        while let Some(row) = rows.next()? {
+            let (path, to): (String, String) = (row.get(0)?, row.get(1)?);
+            let Some(from) = folder::folder_of(&path, &owned) else {
+                continue;
+            };
+            let to = folder::folder_of(&to, &owned).map(str::to_owned);
+            let folder = row.get(2)?;
+            let one = leaving.entry(from.to_owned()).or_insert_with(|| Leaving {
+                songs: 0,
+                to: to.clone(),
+                folder,
+            });
+            one.songs += 1;
+            if one.to != to {
+                one.to = None;
+            }
+        }
+        Ok(leaving)
+    })?;
+    for (from, one) in leaving {
+        let (inside, _) = folder::range(&from);
+        let Some(to) = one.to.filter(|to| *to != from && !to.starts_with(&inside)) else {
+            continue;
+        };
+        let holds = holds(&folders.music, &from);
+        if holds.songs != one.songs {
+            continue;
+        }
+        let mut changes = Vec::new();
+        for picture in holds.pictures {
+            let path = folder::join(&from, &picture);
+            let Ok(details) = fs::metadata(folders.music.join(&path)) else {
+                continue;
+            };
+            let (size, mtime_ns) = stamp(&details);
+            let target = folder::join(&to, &picture);
+            let is_taken = (!names.take(&target)
+                || folders.music.join(&target).symlink_metadata().is_ok())
+                && folder::disk_key(&target) != folder::disk_key(&path);
+            changes.push(Change {
+                to: Some(target),
+                is_picture: true,
+                blocked: u8::from(is_taken),
+                is_chosen: !is_taken,
+                note: is_taken.then(|| TAKEN.into()),
+                folder: one.folder,
+                folder_from: Some(from.clone()),
+                folder_to: Some(to.clone()),
+                ..Change::new(Known {
+                    id: 0,
+                    path,
+                    size,
+                    mtime_ns,
+                    track: 0,
+                })
+            });
+        }
+        store(db, plan, changes)?;
     }
     Ok(())
 }
@@ -368,34 +757,96 @@ fn plan_lyrics(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
     }
 }
 
+/// What Correct tags has to say about a file.
+enum Expected {
+    /// No provider lists its album.
+    Nothing,
+    /// It lies in the stored folder of another album.
+    Foreign,
+    /// What its tags should say, and the stored folder that it lies in.
+    Tags(Box<Sheet>, Option<i64>),
+}
+
+/// In a stored folder, the album tags are those that the services give the
+/// edition with the most files there, so that the folder stays one album.
+fn expected(c: &Connection, path: &str, track: i64, template: &str) -> rusqlite::Result<Expected> {
+    let folder = folder::containing(c, path, template)?;
+    if let Some(folder) = folder {
+        let album = c.query_row("SELECT album_id FROM track WHERE id = ?1", [track], |row| {
+            row.get(0)
+        })?;
+        if !folder::belongs(c, album, folder)? {
+            return Ok(Expected::Foreign);
+        }
+    }
+    if !is_listed(c, track)? {
+        return Ok(Expected::Nothing);
+    }
+    let Some(mut sheet) = Sheet::of_track(c, track)? else {
+        return Ok(Expected::Nothing);
+    };
+    if let Some(folder) = folder {
+        let main = c
+            .prepare_cached(
+                "SELECT album.title, artist.name, artist.mbid, release_date
+                 FROM album JOIN artist ON artist.id = artist_id
+                     LEFT JOIN track ON album_id = album.id
+                     LEFT JOIN file ON track_id = track.id AND missing_since IS NULL
+                 WHERE folder_id = ?1 AND source IS NOT NULL AND songs_checked_at IS NOT NULL
+                 GROUP BY album.id ORDER BY count(file.id) DESC, album.id LIMIT 1",
+            )?
+            .query_row([folder], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .optional()?;
+        if let Some((album, artist, mbid, date)) = main {
+            sheet.album = album;
+            sheet.album_artist = artist;
+            sheet.album_artist_mbid = mbid;
+            sheet.date = date;
+        }
+    }
+    Ok(Expected::Tags(Box::new(sheet), folder))
+}
+
 /// Only albums that a provider lists. For the others, the tags are all that
 /// is known.
 fn plan_tags(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
+    let template = db.read_blocking(Preferences::load)?.template;
     let mut after = String::new();
     loop {
-        let from = after;
+        let (from, template) = (after, template.clone());
         let (last, files) = db.read_blocking(move |c| {
             let files = files_after(c, &from)?;
             let last = files.last().map(|file| file.path.clone());
-            let mut listed = Vec::new();
+            let mut open = Vec::new();
             for file in files {
-                if is_listed(c, file.track)?
-                    && let Some(sheet) = Sheet::of_track(c, file.track)?
-                {
-                    listed.push((file, sheet));
-                }
+                let expected = expected(c, &file.path, file.track, &template)?;
+                open.push((file, expected));
             }
-            Ok((last, listed))
+            Ok((last, open))
         })?;
         let Some(last) = last else { return Ok(()) };
         after = last;
-        let changes = files.into_iter().filter_map(|(file, sheet)| {
-            let tags = tag_changes(folders, &file, &sheet).ok()?;
-            (!tags.is_empty()).then(|| Change {
-                tags,
-                ..Change::new(file)
-            })
-        });
+        let changes = files
+            .into_iter()
+            .filter_map(|(file, expected)| match expected {
+                Expected::Nothing => None,
+                Expected::Foreign => Some(Change {
+                    note: Some(FOREIGN.into()),
+                    is_chosen: false,
+                    blocked: 1,
+                    ..Change::new(file)
+                }),
+                Expected::Tags(sheet, folder) => {
+                    let tags = tag_changes(folders, &file, &sheet).ok()?;
+                    (!tags.is_empty()).then(|| Change {
+                        tags,
+                        folder,
+                        ..Change::new(file)
+                    })
+                }
+            });
         store(db, plan, changes.collect())?;
     }
 }
@@ -558,8 +1009,13 @@ pub fn unread_targets(c: &Connection) -> rusqlite::Result<Vec<i64>> {
     .collect()
 }
 
-fn plan_merges(db: &Db, plan: i64) -> Result<(), DbError> {
-    let found: Vec<Change> = db.read_blocking(|c| {
+/// A file to move to the edition that is completed: the track that it becomes,
+/// its album's title now, and what its tags will say.
+type Gathered = (Known, i64, String, Sheet);
+
+fn plan_merges(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
+    let template = db.read_blocking(Preferences::load)?.template;
+    let found: Vec<Gathered> = db.read_blocking(|c| {
         let preferences = Preferences::load(c)?;
         // Songs of a single belong to the album that has them. A compilation
         // stays whole.
@@ -582,8 +1038,7 @@ fn plan_merges(db: &Db, plan: i64) -> Result<(), DbError> {
             })?
             .collect::<rusqlite::Result<_>>()?;
         // The best file for each song that has none at its home.
-        let mut best: std::collections::BTreeMap<i64, ((usize, i64), Change)> =
-            std::collections::BTreeMap::new();
+        let mut best: BTreeMap<i64, ((usize, i64), Gathered)> = BTreeMap::new();
         for (file, quality, album) in files {
             let home = home_of(c, file.track)?;
             if home == file.track || !belongs(c, file.track, home)? || has_file(c, home)? {
@@ -596,22 +1051,31 @@ fn plan_merges(db: &Db, plan: i64) -> Result<(), DbError> {
             let Some(sheet) = Sheet::of_track(c, home)? else {
                 continue;
             };
-            let to = format!(
-                "{}.{}",
-                sheet.path(&preferences.template),
-                ending(&file.path)
-            );
-            let change = Change {
-                to: Some(to),
-                track: Some(home),
-                tags: vec![("Album".into(), album, sheet.album)],
-                ..Change::new(file)
-            };
-            best.insert(home, (order, change));
+            best.insert(home, (order, (file, home, album, sheet)));
         }
-        Ok(best.into_values().map(|(_, change)| change).collect())
+        Ok(best.into_values().map(|(_, found)| found).collect())
     })?;
-    store(db, plan, found)
+    let mut changes = Vec::with_capacity(found.len());
+    for (file, home, album, sheet) in found {
+        // Into the folder that the edition has, with the tags of the files there.
+        let entry = folder::enter(db, &folders.music, home, &sheet, &template, false)?;
+        // Merge adds no number to a folder. It is left unticked instead.
+        let stem = if entry.is_numbered {
+            entry.sheet.path(&template)
+        } else {
+            entry.stem
+        };
+        changes.push(Change {
+            to: Some(format!("{stem}.{}", ending(&file.path))),
+            track: Some(home),
+            tags: vec![("Album".into(), album, entry.sheet.album)],
+            blocked: u8::from(entry.is_numbered),
+            is_chosen: !entry.is_numbered,
+            note: entry.is_numbered.then(|| FOLDER_TAKEN.into()),
+            ..Change::new(file)
+        });
+    }
+    store(db, plan, changes)
 }
 
 /// Whether a song may move there: to another edition of its album, or from a
@@ -640,10 +1104,13 @@ struct Step {
     new_track: Option<i64>,
     tags: Vec<TagChange>,
     keeps: Option<String>,
+    /// For a picture: the folder that it leaves.
+    picture_from: Option<String>,
 }
 
-const STEP: &str = "SELECT id, file_id, path, size, mtime_ns, old_track, to_path, new_track, tags,
-                           keeps FROM plan_change";
+const STEP: &str = "SELECT id, file_id, path, size, mtime_ns, coalesce(old_track, 0), to_path,
+                           new_track, tags, keeps, iif(kind = 'picture', folder_from, NULL)
+                    FROM plan_change";
 
 fn step(row: &rusqlite::Row<'_>) -> rusqlite::Result<Step> {
     let tags: Option<String> = row.get(8)?;
@@ -662,6 +1129,7 @@ fn step(row: &rusqlite::Row<'_>) -> rusqlite::Result<Step> {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default(),
         keeps: row.get(9)?,
+        picture_from: row.get(10)?,
     })
 }
 
@@ -707,6 +1175,14 @@ pub fn apply(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
     let Some(task) = task.as_deref().and_then(Task::parse) else {
         return Ok(());
     };
+    // An album may have come to a folder since the list was made.
+    let mut moving_in = match task {
+        Task::Rename | Task::Merge => Some(db.read_blocking(|c| {
+            let template = Preferences::load(c)?.template;
+            Ok((Holders::load(c, &template)?, template))
+        })?),
+        _ => None,
+    };
     // Again as long as names get free, since files can take each other's.
     let mut names_are_final = false;
     loop {
@@ -725,8 +1201,16 @@ pub fn apply(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
             let Some(last) = steps.last() else { break };
             after = last.id;
             for step in steps {
+                let is_held = match &mut moving_in {
+                    Some((holders, template)) => !may_enter(db, holders, template, &step)?,
+                    None => false,
+                };
                 let result = match task {
-                    Task::Rename => put(db, folders, plan, &step, None),
+                    _ if is_held => Err(Problem::Skip(FOLDER_TAKEN.into())),
+                    Task::Rename => match &step.picture_from {
+                        Some(from) => put_picture(db, folders, plan, &step, from, names_are_final),
+                        None => put(db, folders, plan, &step, None),
+                    },
                     Task::Merge => merge(db, folders, plan, &step),
                     Task::Retag => retag(db, folders, &step),
                     Task::Duplicates => remove(db, folders, plan, &step),
@@ -756,6 +1240,11 @@ pub fn apply(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
         }
         names_are_final = done == 0;
     }
+    match task {
+        Task::Rename => db.write_blocking(move |tx| move_folders(tx, plan))?,
+        Task::Retag => reread_folders(db, folders, plan)?,
+        _ => {}
+    }
     db.write_blocking(move |tx| {
         tx.execute(
             "UPDATE plan SET state = 'done', applied_at = ?2 WHERE id = ?1",
@@ -763,6 +1252,194 @@ pub fn apply(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
         )
     })?;
     Ok(())
+}
+
+/// Whether no other album has the folder that the step moves a song into.
+fn may_enter(db: &Db, holders: &mut Holders, template: &str, step: &Step) -> Result<bool, DbError> {
+    let Some(to) = step.to.as_deref() else {
+        return Ok(true);
+    };
+    let new = folder::folder_of(to, template);
+    let Some(new) = new.filter(|_| step.picture_from.is_none()) else {
+        return Ok(true);
+    };
+    if folder::folder_of(&step.file.path, template) == Some(new) {
+        return Ok(true);
+    }
+    let track = step.new_track.unwrap_or(step.file.track);
+    let found = db.read_blocking(move |c| {
+        let album: Option<i64> = c
+            .query_row("SELECT album_id FROM track WHERE id = ?1", [track], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match album {
+            Some(album) => Ok(Some((folder::family(c, album)?, folder::stored(c, album)?))),
+            None => Ok(None),
+        }
+    })?;
+    Ok(found.is_none_or(|(family, stored)| {
+        stored.is_some_and(|stored| stored.path == new) || holders.claim(new, family)
+    }))
+}
+
+/// A stored folder that a plan changes the place of, and where its songs are
+/// now.
+struct FolderMove {
+    id: i64,
+    from: String,
+    to: String,
+    /// Songs where they were, and where they were to go.
+    back: u32,
+    moved: u32,
+    songs: u32,
+}
+
+fn folder_moves(c: &Connection, plan: i64) -> rusqlite::Result<Vec<FolderMove>> {
+    c.prepare(
+        "SELECT folder_id, folder_from, folder_to,
+                sum(file.path IS plan_change.path), sum(file.path IS to_path), count(*)
+         FROM plan_change LEFT JOIN file ON file.id = file_id
+         WHERE plan_id = ?1 AND kind = 'song' AND folder_id IS NOT NULL
+             AND folder_from != folder_to
+         GROUP BY folder_id, folder_from, folder_to",
+    )?
+    .query_map([plan], |row| {
+        Ok(FolderMove {
+            id: row.get(0)?,
+            from: row.get(1)?,
+            to: row.get(2)?,
+            back: row.get(3)?,
+            moved: row.get(4)?,
+            songs: row.get(5)?,
+        })
+    })?
+    .collect()
+}
+
+/// A stored folder goes where most of its songs went.
+fn move_folders(tx: &Transaction<'_>, plan: i64) -> rusqlite::Result<()> {
+    for FolderMove {
+        id,
+        from,
+        to,
+        moved,
+        songs,
+        ..
+    } in folder_moves(tx, plan)?
+    {
+        if 2 * moved <= songs {
+            continue;
+        }
+        // The template has no folder for an album any more.
+        if to.is_empty() {
+            tx.execute(
+                "UPDATE album SET folder_id = NULL WHERE folder_id = ?1",
+                [id],
+            )?;
+        } else {
+            store_path(tx, id, &from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn store_path(tx: &Transaction<'_>, id: i64, from: &str, to: &str) -> rusqlite::Result<()> {
+    // One that no album has is in the way for nothing.
+    tx.execute(
+        "DELETE FROM album_folder WHERE path = ?1 AND id != ?2
+             AND NOT EXISTS (SELECT 1 FROM album WHERE folder_id = album_folder.id)",
+        params![to, id],
+    )?;
+    tx.execute(
+        "UPDATE OR IGNORE album_folder SET path = ?3 WHERE id = ?1 AND path = ?2",
+        params![id, from, to],
+    )?;
+    Ok(())
+}
+
+/// Back to where it was, if that is where most of its songs are again.
+fn move_folders_back(db: &Db, plan: i64) -> Result<(), DbError> {
+    db.write_blocking(move |tx| {
+        for FolderMove {
+            id,
+            from,
+            to,
+            back,
+            moved,
+            ..
+        } in folder_moves(tx, plan)?
+        {
+            if back == 0 || back < moved {
+                continue;
+            }
+            if !to.is_empty() {
+                store_path(tx, id, &to, &from)?;
+                continue;
+            }
+            let albums: Vec<i64> = tx
+                .prepare(
+                    "SELECT DISTINCT album_id FROM plan_change
+                         JOIN file ON file.id = file_id JOIN track ON track.id = track_id
+                     WHERE plan_id = ?1 AND folder_id = ?2",
+                )?
+                .query_map([plan, id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            albums
+                .into_iter()
+                .try_for_each(|album| folder::restore(tx, album, &from))?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// The folders whose album tags the user accepted take them over.
+fn reread_folders(db: &Db, folders: &Folders, plan: i64) -> Result<(), DbError> {
+    let changed: Vec<i64> = db.read_blocking(move |c| {
+        c.prepare(
+            r#"SELECT DISTINCT folder_id FROM plan_change
+               WHERE plan_id = ?1 AND state = 'done' AND folder_id IS NOT NULL
+                   AND (tags LIKE '%["Album",%' OR tags LIKE '%["Album artist",%'
+                        OR tags LIKE '%["Year",%')"#,
+        )?
+        .query_map([plan], |row| row.get(0))?
+        .collect()
+    })?;
+    changed
+        .into_iter()
+        .try_for_each(|id| folder::reread(db, &folders.music, id))
+}
+
+/// Moves a picture after its songs, if none is left behind.
+fn put_picture(
+    db: &Db,
+    folders: &Folders,
+    plan: i64,
+    step: &Step,
+    from: &str,
+    names_are_final: bool,
+) -> Result<(), Problem> {
+    if holds(&folders.music, from).songs > 0 {
+        // The songs may still be waiting for their names.
+        return Err(if names_are_final {
+            Problem::Skip("Songs stayed in its folder".into())
+        } else {
+            Problem::Taken
+        });
+    }
+    let details = fs::metadata(folders.music.join(&step.file.path)).ok();
+    if details.map(|details| stamp(&details)) != Some((step.file.size, step.file.mtime_ns)) {
+        return Err(Problem::Skip("The file changed since the preview".into()));
+    }
+    let to = step.to.as_deref().unwrap_or(&step.file.path);
+    let mut change = Move::new(
+        Kind::Rename,
+        Spot::music(&step.file.path)?,
+        Spot::music(to)?,
+    );
+    change.batch = Some(plan);
+    Ok(moves::carry_out(db, folders, &change)?)
 }
 
 /// Refuses a file that is not as the preview showed it.
@@ -813,20 +1490,46 @@ fn merge(db: &Db, folders: &Folders, plan: i64, step: &Step) -> Result<(), Probl
         let reason = "The album changed since the preview";
         return Err(Problem::Skip(reason.into()));
     };
+    let template = db.read_blocking(Preferences::load)?.template;
+    // Read what both folders say before the file changes either.
+    let old = step.file.track;
+    if let Some(found) = db.read_blocking(move |c| stored_of(c, old))? {
+        folder::values(db, &folders.music, &found)?;
+    }
+    let sheet = folder::enter(db, &folders.music, home, &sheet, &template, false)?.sheet;
     put(db, folders, plan, step, Some(home))?;
     let to = step.to.clone().unwrap_or_else(|| step.file.path.clone());
     let path = Spot::music(&to)?;
     let written = write_tags(&folders.full(&path), &sheet, None);
     note_new_tags(db, folders, step.file.id, &to)?;
+    db.write_blocking(move |tx| folder::arrived(tx, home))?;
     written
         .map_err(|error| Problem::Skip(format!("It moved, but its tags did not change: {error}")))
 }
 
+/// The folder that is stored for the album of the track.
+fn stored_of(c: &Connection, track: i64) -> rusqlite::Result<Option<folder::Found>> {
+    let album: Option<i64> = c
+        .query_row("SELECT album_id FROM track WHERE id = ?1", [track], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    match album {
+        Some(album) => folder::stored(c, album),
+        None => Ok(None),
+    }
+}
+
 fn retag(db: &Db, folders: &Folders, step: &Step) -> Result<(), Problem> {
     as_planned(db, folders, &step.file)?;
-    let track = step.file.track;
-    let sheet = db.read_blocking(move |c| Sheet::of_track(c, track))?;
-    let sheet = sheet.unwrap_or_default();
+    let (track, path) = (step.file.track, step.file.path.clone());
+    let found = db.read_blocking(move |c| {
+        let template = Preferences::load(c)?.template;
+        expected(c, &path, track, &template)
+    })?;
+    let Expected::Tags(sheet, _) = found else {
+        return Err(Problem::Skip("It is left as it is".into()));
+    };
     let now = tag_changes(folders, &step.file, &sheet).map_err(Problem::Skip)?;
     if now != step.tags {
         let reason = "The album changed since the preview";
@@ -919,6 +1622,7 @@ pub fn undo(db: &Db, folders: &Folders, plan: i64) -> Result<usize, DbError> {
         }
         waiting = taken;
     }
+    move_folders_back(db, plan)?;
     // A run with files that could not go back stays, so that it can be tried again.
     db.write_blocking(move |tx| {
         tx.execute(
@@ -960,10 +1664,14 @@ fn take_back(db: &Db, folders: &Folders, op: i64) -> Result<(), Problem> {
     }
     let (from, to) = (Spot::parse(&from)?, Spot::parse(&to)?);
     let now_at = to.path().to_string();
-    let is_there: bool = db.read_blocking(move |c| {
-        let sql = "SELECT EXISTS (SELECT 1 FROM file WHERE id = ?1 AND path = ?2)";
-        c.query_row(sql, params![file, now_at], |row| row.get(0))
-    })?;
+    let is_there: bool = match file {
+        Some(_) => db.read_blocking(move |c| {
+            let sql = "SELECT EXISTS (SELECT 1 FROM file WHERE id = ?1 AND path = ?2)";
+            c.query_row(sql, params![file, now_at], |row| row.get(0))
+        })?,
+        // A picture.
+        None => folders.full(&to).is_file(),
+    };
     if !is_there {
         return Err(Problem::Skip("It moved since then".into()));
     }
@@ -973,8 +1681,14 @@ fn take_back(db: &Db, folders: &Folders, op: i64) -> Result<(), Problem> {
     change.track = old_track;
     moves::carry_out(db, folders, &change)?;
     if let (Some(track), Some(file)) = (old_track, file)
-        && let Some(sheet) = db.read_blocking(move |c| Sheet::of_track(c, track))?
+        && let (Some(sheet), stored) =
+            db.read_blocking(move |c| Ok((Sheet::of_track(c, track)?, stored_of(c, track)?)))?
     {
+        // Back in its folder, it says what its neighbours say.
+        let values = stored
+            .filter(|found| path.starts_with(&folder::range(&found.path).0))
+            .and_then(|found| found.values);
+        let sheet = values.map_or_else(|| sheet.clone(), |values| sheet.in_folder(&values));
         let full = folders.full(&Spot::music(&path)?);
         let written = write_tags(&full, &sheet, None);
         note_new_tags(db, folders, file, &path)?;
@@ -992,6 +1706,14 @@ fn take_back(db: &Db, folders: &Folders, op: i64) -> Result<(), Problem> {
 /// After a restart: a half-made plan is worth nothing, and one that was being
 /// applied can go on.
 pub fn recover(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    // Folders follow the songs that had moved when it stopped.
+    let applying: Vec<i64> = tx
+        .prepare("SELECT id FROM plan WHERE state = 'applying' AND task = 'rename'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    applying
+        .into_iter()
+        .try_for_each(|plan| move_folders(tx, plan))?;
     tx.execute_batch(
         "DELETE FROM plan WHERE state = 'making';
          UPDATE plan SET state = 'ready' WHERE state = 'applying';",

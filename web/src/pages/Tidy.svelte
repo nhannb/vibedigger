@@ -36,7 +36,7 @@
     rename: {
       name: "Rename files",
       about:
-        "Names files after the template in the settings. Lyrics move along. Other files, such as booklets, stay where they are.",
+        "Names files after the template in the settings. The files of one album folder are ticked together. Lyrics move along, and so do pictures when every song leaves a folder. Other files stay where they are.",
     },
     lyrics: {
       name: "Lyrics",
@@ -53,6 +53,7 @@
   let timer: ReturnType<typeof setTimeout>;
 
   const plan = $derived(plans?.find((one) => one.task === task));
+  const canTick = $derived(!!plan && plan.chosen < plan.changes - plan.blocked);
   const isBusy = $derived(plan?.state === "making" || plan?.state === "applying");
   async function load(task: Task, page: number) {
     clearTimeout(timer);
@@ -184,8 +185,8 @@
             ? `Look for ${count(plan.chosen, "song")}`
             : `Make ${count(plan.chosen, "change")}`}
         </button>
-        <button type="button" onclick={() => plan && choose(plan.id, plan.chosen < plan.changes)}>
-          {plan.chosen < plan.changes ? "Tick all" : "Untick all"}
+        <button type="button" onclick={() => plan && choose(plan.id, canTick)}>
+          {canTick ? "Tick all" : "Untick all"}
         </button>
       {/if}
       <button
@@ -231,6 +232,7 @@
                     type="checkbox"
                     aria-label="Change {change.path}"
                     checked={change.chosen}
+                    disabled={change.blocked}
                     onchange={(event) =>
                       plan && choose(plan.id, event.currentTarget.checked, [change.id])}
                   />

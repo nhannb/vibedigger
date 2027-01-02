@@ -11,6 +11,7 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt, TagItem};
 use rusqlite::{Connection, OptionalExtension};
 
+use super::folder::Values;
 use super::measure::Gain;
 use super::tags::SongTags;
 use crate::rules::naming::{self, Names};
@@ -32,6 +33,9 @@ pub struct Sheet {
     pub isrc: Option<String>,
     pub recording_mbid: Option<String>,
     pub cover_url: Option<String>,
+    /// Set for a file that goes into a stored folder: the release ID that the
+    /// files there have, or that they have none. Its year is theirs too.
+    pub release: Option<Option<String>>,
 }
 
 impl Sheet {
@@ -63,9 +67,27 @@ impl Sheet {
                 isrc: row.get(11)?,
                 recording_mbid: row.get(12)?,
                 cover_url: row.get(13)?,
+                release: None,
             })
         })
         .optional()
+    }
+
+    /// The sheet of a file in a folder whose files say this about their album.
+    pub fn in_folder(&self, values: &Values) -> Self {
+        let mut sheet = self.clone();
+        if sheet.album_artist.trim().to_lowercase() != values.album_artist.trim().to_lowercase() {
+            sheet.album_artist_mbid = None;
+        }
+        sheet.album.clone_from(&values.album);
+        sheet.album_artist.clone_from(&values.album_artist);
+        // A full date stays where its year is the folder's.
+        let year = sheet.date.as_deref().and_then(|date| date.get(..4));
+        if year != values.year.as_deref() {
+            sheet.date.clone_from(&values.year);
+        }
+        sheet.release = Some(values.release.clone());
+        sheet
     }
 
     /// The path in the music folder, without an ending.
@@ -143,10 +165,19 @@ impl Sheet {
         let Some(tag) = file.primary_tag() else {
             return false;
         };
-        let is_foreign = OTHER_RELEASE
-            .iter()
-            .any(|key| tag.get_string(*key).is_some());
-        self.differences(&tags).is_empty() && !is_foreign && (tag.picture_count() > 0 || !has_cover)
+        let is_foreign = OTHER_RELEASE.iter().any(|key| {
+            let is_folders = *key == ItemKey::MusicBrainzReleaseId && self.release.is_some();
+            !is_folders && tag.get_string(*key).is_some()
+        });
+        let is_like_folder = self.release.as_ref().is_none_or(|release| {
+            let year = |date: Option<&str>| date.and_then(|date| date.get(..4).map(str::to_owned));
+            tags.release_mbid == *release
+                && year(tags.date.as_deref()) == year(self.date.as_deref())
+        });
+        self.differences(&tags).is_empty()
+            && !is_foreign
+            && is_like_folder
+            && (tag.picture_count() > 0 || !has_cover)
     }
 }
 
@@ -322,6 +353,20 @@ fn fill_in(tag: &mut Tag, sheet: &Sheet, cover: Option<&Cover>, keeps_ids: bool)
     if !keeps_ids {
         for key in OTHER_RELEASE {
             tag.remove_key(key);
+        }
+    }
+    // A file in a stored folder says what its neighbours say.
+    if let Some(release) = &sheet.release {
+        if sheet.date.is_none() {
+            for key in [ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::Year] {
+                tag.remove_key(key);
+            }
+        }
+        match release {
+            Some(id) => {
+                tag.insert_text(ItemKey::MusicBrainzReleaseId, id.clone());
+            }
+            None => tag.remove_key(ItemKey::MusicBrainzReleaseId),
         }
     }
     if tag.picture_count() == 0

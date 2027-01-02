@@ -8,6 +8,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use super::folder;
 use super::home::{self, Elsewhere};
 use super::moves::free_place;
 use super::people::{self, SameName, There};
@@ -421,6 +422,7 @@ fn make(
     let tracks = tracks(tx, id, found, &needed)?;
     let template = Preferences::load(tx)?.template;
     let mut others: HashMap<i64, HashMap<i64, Elsewhere>> = HashMap::new();
+    let mut holders = None;
     for file in files {
         let Some(&track) = tracks.get(&file.song) else {
             continue;
@@ -437,7 +439,24 @@ fn make(
         let existing = existing(tx, track)?;
         let ending = file.path.rsplit_once('.').map_or("", |(_, ending)| ending);
         let ending = ending.to_lowercase();
-        let path = format!("{}.{ending}", sheet.path(&template));
+        let stem = match folder::resolve(tx, on, &template)? {
+            // Its folder's year and title, once these were read from its files.
+            Some(found) => {
+                let sheet = match &found.values {
+                    Some(values) => sheet.in_folder(values),
+                    None => sheet.clone(),
+                };
+                folder::join(&found.path, &folder::below(&template, &sheet))
+            }
+            None => {
+                let holders = match &mut holders {
+                    Some(holders) => holders,
+                    None => holders.insert(folder::Holders::load(tx, &template)?),
+                };
+                holders.place(&template, &sheet, folder::family(tx, on)?).0
+            }
+        };
+        let path = format!("{stem}.{ending}");
         // The file that is replaced makes room for the new one.
         let is_free = existing.as_ref().is_some_and(|old| old.path == path);
         let free = LibraryPath::new(path.clone())

@@ -317,6 +317,10 @@ async fn a_wrong_song_is_kept_out_until_the_user_says_otherwise() {
     assert_eq!(state, "unverified");
 }
 
+/// Where a file goes that takes the place of the one [`own_an_mp3`] puts
+/// there: into the folder that the album has (M2-R2).
+const REPLACED: &str = "Air/1-02 Sexy Boy.flac";
+
 /// Puts an MP3 into the library as the song.
 async fn own_an_mp3(world: &World) {
     let mp3 = noise(
@@ -353,10 +357,10 @@ async fn an_mp3_makes_way_for_a_flac_and_can_come_back() {
     world.peers.share("ann", SEXY_BOY, &world.flac());
     world.job.take_upgrades().await.unwrap();
     world.until_over().await;
-    let lyrics = IMPORTED.replace(".flac", ".lrc");
+    let lyrics = REPLACED.replace(".flac", ".lrc");
     assert_eq!(
         world.music(),
-        HashSet::from([IMPORTED.to_owned(), lyrics.clone()])
+        HashSet::from([REPLACED.to_owned(), lyrics.clone()])
     );
     let old: String = world.ask("SELECT original_path FROM recycled").await;
     assert_eq!(old, "Air/old.mp3");
@@ -509,7 +513,7 @@ async fn a_replacement_takes_the_place_only_once_it_is_there() {
 
     world.job.pick(id, 0).await.unwrap();
     world.until_over().await;
-    assert_eq!(world.music(), HashSet::from([IMPORTED.to_owned()]));
+    assert_eq!(world.music(), HashSet::from([REPLACED.to_owned()]));
     let old: String = world.ask("SELECT original_path FROM recycled").await;
     assert_eq!(old, "Air/old.mp3");
 }
