@@ -77,6 +77,24 @@
     }
   }
   const currentTask = () => task;
+
+  /** Whether to say that an upgrade turned the automatic tasks off. */
+  let isToldOff = $state(false);
+  $effect(() => {
+    void get<{ automatic_off: boolean }>("upgrade-notice").then(
+      (answer) => (isToldOff = answer.automatic_off),
+      // The tasks below say what is wrong.
+      () => {},
+    );
+  });
+  async function closeNotice() {
+    try {
+      await send("DELETE", "upgrade-notice");
+      isToldOff = false;
+    } catch (reason) {
+      error = (reason as Error).message;
+    }
+  }
   $effect(() => {
     changes = undefined;
     if (!checking) void load(task, route.at);
@@ -105,6 +123,13 @@
 
 <p class="kicker">Manage / Library tasks</p>
 <h1>Library care</h1>
+{#if isToldOff}
+  <p class="notice" role="status">
+    An upgrade turned off the automatic tasks Merge editions, Surplus copies, Correct tags and
+    Rename files. You can turn them on again in <a href="#/settings">Settings</a>.
+    <button type="button" onclick={closeNotice}>Got it</button>
+  </p>
+{/if}
 <nav class="tabs" aria-label="Tasks">
   {#each Object.entries(tasks) as [key, one] (key)}
     <a href="#/tidy/{key}" aria-current={!checking && key === task ? "page" : undefined}>
