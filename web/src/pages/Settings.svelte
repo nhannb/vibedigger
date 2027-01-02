@@ -5,7 +5,7 @@
   import { changes } from "../lib/changes.ts";
   import Connections from "../lib/Connections.svelte";
   import { unsaved } from "../lib/leaving.svelte.ts";
-  import { apply, recognise } from "../lib/presets.ts";
+  import { apply, recognise, stays } from "../lib/presets.ts";
   import { leaveText, tasks, unusable } from "../lib/settings.ts";
 
   let { library }: { library: Library | undefined } = $props();
@@ -21,11 +21,14 @@
   let busy = $state(false);
   const count = $derived(saved && preferences ? changes(saved, preferences).length : 0);
 
-  /** The list and the limits are open because Custom was picked, whatever the values are. */
+  /** The list and the limits stay open until a preset is picked, whatever the values become. */
   let custom = $state(false);
   const quality = $derived(
     !preferences ? undefined : custom ? "Custom" : recognise($state.snapshot(preferences)),
   );
+  $effect(() => {
+    if (preferences) custom = stays(custom, $state.snapshot(preferences));
+  });
   const cards = [
     [
       "Best",

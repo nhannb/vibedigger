@@ -73,6 +73,12 @@ export const recognise = (values: Preset): keyof typeof presets | "Custom" =>
     (name) => key(presets[name]) === key(values),
   ) ?? "Custom";
 
+/**
+ * Whether the fields under Custom are open. They open for values that match no preset, and
+ * then stay, so that they do not go away from under someone who types.
+ */
+export const stays = (open: boolean, values: Preset) => open || recognise(values) === "Custom";
+
 export function apply(preferences: Preset, name: keyof typeof presets) {
   Object.assign(preferences, structuredClone(presets[name]));
 }
