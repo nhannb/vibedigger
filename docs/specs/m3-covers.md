@@ -21,7 +21,8 @@ Every page shows the local cover when there is one, and still works when every i
 - **M3-R2** It tries, in order: a picture file in the album folder (`cover.jpg`, `cover.png`, `folder.jpg`,
   `folder.png`, any case), the front cover inside one of the album's files, the online cover of this album,
   then of the other editions in its family. A source that fails or is broken is skipped. A disc folder also
-  looks in its parent.
+  looks in its parent. If the folder of the picture file holds songs of more than one album, the front
+  cover inside the album's files goes before it.
 - **M3-R3** Local sources keep today's safety rules: no path from the request, no link that leaves the
   music folder, no picture from the music folder's root, and the content decides the type (JPEG, PNG, GIF).
 - **M3-R4** `?size=small` asks the service for its small picture, for cards and rows. Local pictures are
@@ -44,7 +45,9 @@ Every page shows the local cover when there is one, and still works when every i
 - **M3-R10** Cover files and cached pictures are streamed from disk and need no slot. Embedded and fetched
   pictures are held in memory in at most 4 slots. A request waits for a slot before it reads or fetches one,
   and keeps it until the body is sent. Fetches use at most 2 of the 4, so embedded covers always have some.
-  A send that stalls for 30 s is ended. A fetched picture over 5 MB is dropped.
+  Reading a picture out of a file takes two slots, because the file's tags are in memory beside it, and the
+  picture then keeps one. So at most 3 embedded pictures wait to be sent. A send that stalls for 30 s is
+  ended. A fetched picture over 5 MB is dropped.
 - **M3-R11** After a connection failure or a timeout, that service is not asked again for one minute.
 
 ## Acceptance
