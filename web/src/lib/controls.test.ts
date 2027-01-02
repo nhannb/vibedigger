@@ -23,7 +23,7 @@ test("the seek bar holds a place that was known before the length (M4-R5)", () =
   assert.deepEqual([input.max, input.value], ["60", "40"]);
 });
 
-test("Escape belongs to a field or a dialog before the queue (M4-R12)", () => {
+test("Escape belongs to a field or a dialog before the queue (M4-R4)", () => {
   assert.equal(keepsEscape({ tag: "INPUT", type: "search", inDialog: false }), true);
   assert.equal(keepsEscape({ tag: "TEXTAREA", inDialog: false }), true);
   assert.equal(keepsEscape({ tag: "SELECT", inDialog: false }), true);
