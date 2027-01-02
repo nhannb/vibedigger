@@ -16,7 +16,7 @@ use axum::response::Response;
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
-use lofty::tag::{Tag, TagExt};
+use lofty::tag::Tag;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use vibedigger::contracts::{Answer, Outcome, Pictures, Provider, ProviderError};
@@ -849,7 +849,7 @@ async fn the_front_cover_inside_a_file_is_used() {
     wall.embedded(
         1,
         "Tin Harbour Ensemble/Night Ferry/01.mp3",
-        &[back.clone()],
+        std::slice::from_ref(&back),
     )
     .await;
     let front = (PictureType::CoverFront, jpeg("front"));
@@ -868,7 +868,7 @@ async fn the_front_cover_inside_a_file_is_used() {
 #[tokio::test(flavor = "multi_thread")]
 async fn every_kind_of_file_can_hold_the_cover() {
     let wall = Wall::new(&[]).await;
-    for (album, name) in [(1, "a/01.flac"), (2, "b/01.m4a"), (3, "c/01.ogg")] {
+    for (album, name) in [(1, "a/01.flac"), (2, "b/01.m4a"), (3, "c/01.opus")] {
         // MP4 does not say which side of the sleeve a picture shows.
         let front = (PictureType::CoverFront, jpeg(name));
         wall.embedded(album, name, &[front]).await;

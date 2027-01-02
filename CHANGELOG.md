@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Show an album's `folder.jpg`, `cover.png` or `folder.png`, and the cover inside its song files,
+  when it has no online cover.
+
 ## [0.4.2]
 
 - Browse artists, albums and tracks from one Library search, with aligned artwork,

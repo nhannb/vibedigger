@@ -116,6 +116,14 @@ settings**.
 
 ## Covers
 
+For an album without a known online cover, vibedigger looks in this order:
+
+1. `cover.jpg`, `cover.png`, `folder.jpg` or `folder.png` in the album folder, with any use of capital
+   letters. For a folder such as `CD1`, also the folder above it. Links and pictures in the top of the
+   music folder are not used.
+2. The front cover inside one of the song files, up to 5 MB.
+3. The online cover of another edition.
+
 Some covers come from the Cover Art Archive, which answers slowly. vibedigger keeps a copy of each of
 these in the `covers` folder in the data folder and does not fetch it again. The folder uses at most
 200 MB; the oldest covers are removed first. You can delete the folder at any time. To see a cover that
