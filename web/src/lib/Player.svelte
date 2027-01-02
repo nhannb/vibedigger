@@ -454,7 +454,7 @@
               aria-expanded={open}
               onclick={() => (open = !open)}
             >
-              <Icon name="queue" /> Queue · {coming}<span class="hidden"> songs to come</span>
+              <Icon name="queue" /> Queue · {coming} <span class="hidden">songs to come</span>
             </button>
             <!-- Right after its button, so that Tab goes into it. -->
             {#if open}<div class="panel"><Queue /></div>{/if}{/if}

@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
 use crate::config::{Config, Prowlarr, QBittorrent, Slskd};
-use crate::contracts::{FileSharing, ProviderError};
+use crate::contracts::{FileSharing, MediaServer, ProviderError};
 use crate::db::{Db, DbError};
 use crate::providers::{self, Live, Providers, Torrents};
 
@@ -64,6 +64,10 @@ pub struct View {
     /// False if anyone who reaches the app could change them.
     pub can_change: bool,
     pub services: Vec<Service>,
+    /// Whether these are set up, which is done in the settings file only.
+    /// Their keys and addresses are not told.
+    pub plex: bool,
+    pub acoustid: bool,
 }
 
 #[derive(Serialize)]
@@ -108,6 +112,8 @@ pub struct Connections {
     can_change: bool,
     sharing: Live<Arc<dyn FileSharing>>,
     torrents: Live<Torrents>,
+    media_server: Option<Arc<dyn MediaServer>>,
+    has_sounds: bool,
     /// What is in use. Held while it changes.
     used: Mutex<Wanted>,
 }
@@ -121,6 +127,8 @@ impl Connections {
             can_change: !config.is_open_to_others(),
             sharing: providers.sharing.clone(),
             torrents: providers.torrents.clone(),
+            media_server: providers.media_server.clone(),
+            has_sounds: providers.sounds.is_some(),
             used: Mutex::default(),
         }
     }
@@ -164,6 +172,8 @@ impl Connections {
         Ok(View {
             can_change: self.can_change,
             services: services.collect(),
+            plex: self.media_server.is_some(),
+            acoustid: self.has_sounds,
         })
     }
 

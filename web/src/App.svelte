@@ -169,7 +169,7 @@
             {names[page]}
             {#if page === "downloads" && library && library.downloading > 0}
               <span class="count">
-                {number(library.downloading)}<span class="hidden"> downloading</span>
+                {number(library.downloading)} <span class="hidden">downloading</span>
               </span>
             {/if}
           </a>
