@@ -690,6 +690,48 @@ fn without_tags_the_entries_about_them_are_left_out() {
 }
 
 #[test]
+fn without_tags_no_music_file_is_opened() {
+    let shelf = Shelf::new();
+    // No provider lists this album. After a plain scan that is every album.
+    shelf.album(1, 1, "Harbour Lights", None);
+    shelf.track(1, 1, "The Paper Lanterns", "Tide");
+    shelf.file("Paper/Harbour Lights/01.flac", Some(1), 200);
+    let mut out = vec![];
+    preview::report(
+        &shelf.dir.path().join("vibedigger.db"),
+        &shelf.dir.path().join("music"),
+        false,
+        |_, path| panic!("opened {path}"),
+        &mut out,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let artist: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    // Left out, so that nothing reads as "no release ID" or "unreadable".
+    assert!(artist.get("local").is_none(), "{artist}");
+    assert_eq!(artist["artist"], "The Paper Lanterns");
+    assert_eq!(artist["links_changed"], 0);
+}
+
+#[test]
+fn an_unknown_option_is_refused_before_anything_is_read() {
+    let shelf = Shelf::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_vibedigger"))
+        .args(["preview", "--no-tag"])
+        .env("VIBEDIGGER_DATA_DIR", shelf.dir.path())
+        .env("VIBEDIGGER_MUSIC_DIR", shelf.dir.path().join("music"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("unknown option for preview: --no-tag"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_database_from_the_oldest_release_is_read_and_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("music")).unwrap();
