@@ -11,6 +11,8 @@
   stay in History, and can be undone.
 - Before an upgrade changes the database, vibedigger copies it to the `backups` folder. If the copy
   fails, the upgrade does not start.
+- The summary of `vibedigger preview` lists folders whose files disagree in album, album artist, year
+  or MusicBrainz release ID, and release IDs found in more than one folder.
 
 ## [0.4.2]
 

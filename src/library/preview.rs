@@ -17,8 +17,8 @@ use super::{
 use crate::rules::{discography::name_key, editions::family_key, songs::song_key};
 
 /// Output is one JSON object per artist, and then one with the summary. The
-/// callback only reads local-only releases and can also supply metadata from an
-/// offline inventory. Only the names in `music` are looked at.
+/// callback reads a file's tags, and can also supply them from an offline
+/// inventory. In `music` itself only the names are looked at.
 pub fn report(
     database: &Path,
     music: &Path,
@@ -93,7 +93,7 @@ pub fn report(
         });
         writeln!(output, "{report}")?;
     }
-    summary::write(&tx, music, &mut output)?;
+    summary::write(&tx, music, &tags, &mut output)?;
     output.flush()?;
     Ok(())
 }
