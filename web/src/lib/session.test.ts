@@ -17,6 +17,7 @@ import {
   read,
   removeSong,
   resolved,
+  sought,
   stop,
   toggle,
   toggleShuffle,
@@ -215,7 +216,7 @@ test("a tab that changed nothing writes nothing (M4-R5)", () => {
 test("a restored song's file is checked before it plays (M4-R5)", () => {
   const session = read(write(playing(1)));
   assert.equal(needsFile(session), true);
-  resolved(session, 2, 102);
+  resolved(session, 2, { file: 102 });
   assert.equal(needsFile(session), false);
   jumpTo(session, 2);
   assert.equal(needsFile(session), true);
@@ -291,4 +292,44 @@ test("a damaged shuffle order drops the stored queue (M4-R5)", () => {
   const good = JSON.parse(write(session));
   for (const order of [null, "1", [1.5], Array(1001).fill(1)])
     assert.deepEqual(read(JSON.stringify({ ...good, order })), fresh(), String(order));
+});
+
+test("the next song's file is looked up before its turn (M4-R5)", () => {
+  const session = read(write(playing(0)));
+  assert.equal(sought(session)?.track, 1);
+  resolved(session, 1, { file: 101 });
+  assert.equal(sought(session)?.track, 2);
+  resolved(session, 2, { file: 102 });
+  assert.equal(sought(session), undefined);
+  preview(session, clip);
+  assert.equal(sought(session), undefined);
+});
+
+test("a song that moved takes its new album along (M4-R5)", () => {
+  const session = read(write(playing(0)));
+  resolved(session, 1, { file: 30, albumId: 9, album: "Low Water", artistId: 7 });
+  const { file, albumId, album } = session.queue.songs[0];
+  assert.deepEqual([file, albumId, album], [30, 9, "Low Water"]);
+});
+
+test("a look-up alone does not make an idle tab write (M4-R5)", () => {
+  let storage: string | null = write(playing(0));
+  const session = read(storage);
+  const keep = keeper(session, (text) => (storage = text));
+  keep.quietly(session, () => resolved(session, 1, { file: 30 }));
+  storage = "newer";
+  keep(session);
+  assert.equal(storage, "newer");
+});
+
+test("Previous after a stop starts a new row of failures (M4-R7)", () => {
+  const session = many(4);
+  failed(session);
+  failed(session);
+  failed(session);
+  previous(session);
+  assert.equal(session.queue.at, 3);
+  toggle(session);
+  failed(session);
+  assert.deepEqual([session.queue.at, session.playing], [4, true]);
 });
