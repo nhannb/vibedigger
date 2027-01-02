@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { apply, presets, recognise } from "./presets.ts";
+import { apply, presets, recognise, stays } from "./presets.ts";
 
 /** What the server starts with, read from where it is written. */
 const source = readFileSync(new URL("../../../src/rules/quality.rs", import.meta.url), "utf8");
@@ -67,4 +67,14 @@ test("picking a preset sets its values and no others (M5-R2)", () => {
   // What is changed afterwards does not change the preset.
   preferences.targets.pop();
   assert.equal(presets.Small.targets.length, 2);
+});
+
+test("Custom, once open, stays open while a typed value matches a preset (M5-R2)", () => {
+  // 1,000 MB a track matches none. Erasing a zero on the way to another number gives 100.
+  let open = stays(false, { ...balanced(), max_mb: 1000 });
+  assert.equal(open, true);
+  open = stays(open, balanced());
+  assert.equal(open, true);
+  // Values that are a preset do not open it by themselves.
+  assert.equal(stays(false, balanced()), false);
 });
