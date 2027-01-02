@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fill, type Listed } from "./queue.ts";
-import { ended, failed, fresh, play, preview, read, stop, write } from "./session.ts";
+import {
+  action,
+  ended,
+  failed,
+  fresh,
+  jumpTo,
+  keeper,
+  needsFile,
+  play,
+  played,
+  preview,
+  read,
+  resolved,
+  stop,
+  toggle,
+  write,
+} from "./session.ts";
 
 const song = (track: number): Listed => ({
   track,
@@ -25,7 +41,8 @@ test("a reload has the same queue, song, time and volume, paused (A2)", () => {
   session.time = 42.5;
   session.volume = 0.3;
   const after = read(write(session));
-  assert.deepEqual(after, { ...session, playing: false });
+  // Its files are to be checked again, as they may have changed.
+  assert.deepEqual(after, { ...session, playing: false, unchecked: [1, 2, 3] });
 });
 
 test("damaged stored data gives an empty queue and no error (A3)", () => {
@@ -105,4 +122,110 @@ test("stop clears the queue and keeps the volume", () => {
   session.volume = 0.5;
   stop(session);
   assert.deepEqual(session, { ...fresh(), volume: 0.5 });
+});
+
+const many = (at: number) => {
+  const session = fresh();
+  play(session, fill([1, 2, 3, 4, 5, 6, 7, 8].map(song), at));
+  return session;
+};
+
+test("three failures in a row stop at the first of them (M4-R7)", () => {
+  const session = many(4);
+  session.time = 30;
+  failed(session);
+  failed(session);
+  assert.equal(session.playing, true);
+  failed(session);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [4, 30, false]);
+  assert.match(session.message, /Three songs/);
+  // The place is loaded again, paused, and fails again: the message stays.
+  failed(session);
+  assert.match(session.message, /Three songs/);
+});
+
+test("a song that plays ends the row of failures (M4-R7)", () => {
+  const session = many(0);
+  failed(session);
+  failed(session);
+  played(session);
+  failed(session);
+  failed(session);
+  assert.deepEqual([session.queue.at, session.playing], [4, true]);
+});
+
+test("Play again starts a new row of failures (M4-R7)", () => {
+  const session = many(0);
+  failed(session);
+  failed(session);
+  failed(session);
+  toggle(session);
+  assert.deepEqual([session.playing, session.message], [true, ""]);
+  failed(session);
+  assert.deepEqual([session.queue.at, session.playing], [1, true]);
+});
+
+test("a network error stops in place (M4-R7)", () => {
+  const session = many(4);
+  session.time = 30;
+  failed(session, true);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [4, 30, false]);
+  assert.match(session.message, /reach the server/);
+  toggle(session);
+  failed(session);
+  failed(session, true);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [4, 30, false]);
+});
+
+test("failures at the end of the queue keep the first one's place (M4-R7)", () => {
+  const session = many(6);
+  failed(session);
+  failed(session);
+  assert.deepEqual([session.queue.at, session.playing], [6, false]);
+});
+
+test("a tab that changed nothing writes nothing (M4-R5)", () => {
+  let storage: string | null = null;
+  const tab = () => {
+    const session = read(storage);
+    const keep = keeper(session, (text) => (storage = text));
+    return { session, keep: () => keep(session) };
+  };
+  const idle = tab();
+  const a = tab();
+  play(a.session, three());
+  a.keep();
+  const kept = storage;
+  idle.keep();
+  assert.equal(storage, kept);
+  // Another idle tab with the queue, while this one goes on.
+  const stale = tab();
+  ended(a.session);
+  a.keep();
+  const newer = storage;
+  failed(stale.session);
+  stale.keep();
+  assert.equal(storage, newer);
+});
+
+test("a restored song's file is checked before it plays (M4-R5)", () => {
+  const session = read(write(playing(1)));
+  assert.equal(needsFile(session), true);
+  resolved(session, 2, 102);
+  assert.equal(needsFile(session), false);
+  jumpTo(session, 2);
+  assert.equal(needsFile(session), true);
+  assert.equal(needsFile(playing(1)), false);
+});
+
+test("what the player does with its element", () => {
+  const element = { hasSrc: true, wanted: true, errored: false, paused: true };
+  assert.equal(action(element), "play");
+  assert.equal(action({ ...element, paused: false }), "none");
+  assert.equal(action({ ...element, errored: true }), "reload");
+  // The look-up of its file failed: Play tries again.
+  assert.equal(action({ ...element, hasSrc: false }), "reload");
+  assert.equal(action({ ...element, wanted: false, paused: false }), "pause");
+  assert.equal(action({ ...element, wanted: false }), "none");
+  assert.equal(action({ ...element, wanted: false, hasSrc: false }), "none");
 });

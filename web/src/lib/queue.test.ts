@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { back, drop, empty, fill, forward, jump, MAX, move, remove, type Listed } from "./queue.ts";
+import {
+  back,
+  drop,
+  empty,
+  fileFor,
+  fill,
+  forward,
+  jump,
+  MAX,
+  move,
+  remove,
+  type Listed,
+} from "./queue.ts";
 
 const song = (track: number, file: number | null | undefined = track + 100): Listed => ({
   track,
@@ -74,4 +86,23 @@ test("moving a song keeps the playing one", () => {
 
 test("a deleted file leaves the queue", () => {
   assert.deepEqual(tracks(drop(fill(three, 2), 102)), [1, 3]);
+});
+
+test("a kept file plays only if the song still has it (M4-R5)", () => {
+  const row = (track_id: number, file_id: number | null, missing = false) => ({
+    track_id,
+    file_id,
+    missing,
+    elsewhere: null,
+  });
+  const rows = [row(1, 11), row(1, 12), row(2, 13), row(3, 14, true)];
+  assert.equal(fileFor(rows, 1, 12), 12);
+  // The id now belongs to another song: this song's own file plays.
+  assert.equal(fileFor(rows, 1, 13), 11);
+  assert.equal(fileFor(rows, 2), 13);
+  assert.equal(fileFor(rows, 3, 14), undefined);
+  assert.equal(fileFor(rows, 4, 11), undefined);
+  const other = { album_id: 9, album: "Low Water", file_id: 20, unsure: false };
+  assert.equal(fileFor([{ ...row(5, null), elsewhere: other }], 5, 20), 20);
+  assert.equal(fileFor([{ ...row(5, null), elsewhere: { ...other, unsure: true } }], 5), undefined);
 });
