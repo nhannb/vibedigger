@@ -8,11 +8,14 @@ import {
   fresh,
   jumpTo,
   keeper,
+  moveSong,
   needsFile,
   play,
   played,
   preview,
+  previous,
   read,
+  removeSong,
   resolved,
   stop,
   toggle,
@@ -228,4 +231,45 @@ test("what the player does with its element", () => {
   assert.equal(action({ ...element, wanted: false, paused: false }), "pause");
   assert.equal(action({ ...element, wanted: false }), "none");
   assert.equal(action({ ...element, wanted: false, hasSrc: false }), "none");
+});
+
+test("previous restarts after 3 s and otherwise goes back (M4-R1)", () => {
+  const session = playing(1);
+  session.time = 10;
+  previous(session);
+  assert.deepEqual([session.queue.at, session.time], [1, 0]);
+  previous(session);
+  assert.equal(session.queue.at, 0);
+});
+
+test("a jump in the queue starts that song (M4-R4)", () => {
+  const session = playing(0);
+  session.playing = false;
+  session.time = 9;
+  jumpTo(session, 2);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [2, 0, true]);
+});
+
+test("removing the playing song goes on with the one after it (M4-R4)", () => {
+  const session = playing(1);
+  session.time = 9;
+  removeSong(session, 0);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [0, 9, true]);
+  removeSong(session, 0);
+  assert.deepEqual([session.queue.songs[0].track, session.time, session.playing], [3, 0, true]);
+  removeSong(session, 0);
+  assert.deepEqual([session.queue.at, session.playing], [-1, false]);
+});
+
+test("removing the playing last song stops (M4-R4)", () => {
+  const session = playing(2);
+  removeSong(session, 2);
+  assert.deepEqual([session.queue.at, session.playing], [1, false]);
+});
+
+test("reordering keeps the song and its time (M4-R4)", () => {
+  const session = playing(0);
+  session.time = 9;
+  moveSong(session, 0, 1);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [1, 9, true]);
 });
