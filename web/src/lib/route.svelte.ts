@@ -7,7 +7,7 @@ export function isLibraryTab(value: string): value is LibraryTab {
 
 /** The address after "#/": a page name, an argument, and a query. */
 function read() {
-  if (location.hash === "#/check") history.replaceState(null, "", "#/tidy/check");
+  if (location.hash === "#/check") history.replaceState(history.state, "", "#/tidy/check");
   const [path, query] = location.hash.replace(/^#\//, "").split("?");
   const [page, argument = ""] = (path || "library").split("/");
   const params = new URLSearchParams(query);

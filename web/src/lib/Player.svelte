@@ -243,6 +243,8 @@
   }
 
   let height = $state(0);
+  /** For what has to stay above the player, such as the Save bar of the settings. */
+  $effect(() => document.documentElement.style.setProperty("--player-height", `${height}px`));
 </script>
 
 <svelte:window

@@ -185,7 +185,8 @@ To use Soulseek, [connect slskd](#connect-the-download-services).
 
 vibedigger [checks each file](#how-vibedigger-checks-a-file) before importing it.
 
-In **Settings**, you can set the order of preferred qualities and turn on upgrades. An upgrade replaces
+In **Settings**, you can set the order of preferred qualities under **Downloads** and turn on upgrades
+under **Automation**. An upgrade replaces
 a file only if the new file is measurably better and AcoustID confirms that it is the same song.
 
 vibedigger stores its working files in `.vibedigger` in the downloads folder.
@@ -237,7 +238,7 @@ remix) with the song that you wanted.
 | Unsure, for example AcoustID does not know the sound or does not respond | The verification setting determines what happens. An uncertain automatic upgrade never replaces your file. |
 | It is another song or version | The file is rejected. |
 
-Choose a policy in **Settings → Quality**. **Balanced** puts uncertain downloads in Quarantine
+Choose a policy in **Settings → Downloads**. **Balanced** puts uncertain downloads in Quarantine
 and tries alternatives where available. Without AcoustID keys it stops after the first uncertain
 file. **Strict** also blocks manual acceptance of quarantined downloads. **Permissive** allows
 unverified new files. Folder imports retain their existing checks. Downloads shows the saved reason.
@@ -389,7 +390,7 @@ changed after the list was made is skipped.
 **Undo** takes back only the newest run. Earlier runs become available in order. If a file cannot go back, its run stays in the list, so that you can try again. A run stays in the
 list for 30 days.
 
-In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
+In **Settings → Automation**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
 
 An upgrade can turn automatic tasks off, when it changes what they would do. **Library care** then

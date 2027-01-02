@@ -2,6 +2,10 @@
      is saved here takes their place. A saved key is never sent back. -->
 <script lang="ts">
   import { call, get, send, type Connections, type ConnectionId } from "./api.ts";
+  import { changes } from "./changes.ts";
+
+  /** Whether a form holds something that its own Save has not sent. */
+  let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
   interface Field {
     name: string;
@@ -50,6 +54,12 @@
   let messages = $state<Record<string, string>>({});
   let busy = $state("");
   let failure = $state("");
+
+  $effect(() => {
+    dirty = (connections?.services ?? []).some(
+      (service) => changes(service.values, forms[service.id] ?? {}).length > 0,
+    );
+  });
 
   /** Fills the forms with what is in use. Only the named one, if any. */
   async function read(only?: ConnectionId) {

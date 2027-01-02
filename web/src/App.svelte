@@ -3,6 +3,8 @@
   import { get, startScan, type Library, type Problem } from "./lib/api.ts";
   import { count, number } from "./lib/format.ts";
   import Icon from "./lib/Icon.svelte";
+  import { traveller } from "./lib/leave.ts";
+  import { unsaved } from "./lib/leaving.svelte.ts";
   import { follow, route } from "./lib/route.svelte.ts";
   import Player from "./lib/Player.svelte";
   import Status from "./lib/Status.svelte";
@@ -127,8 +129,18 @@
     menuButton?.focus();
   }
 
+  const travel = traveller(history);
   function navigate() {
     menuOpen = false;
+    const ask = unsaved.ask;
+    const leaves = !location.hash.startsWith("#/settings");
+    if (
+      !travel(
+        () => ask !== undefined && leaves,
+        (leave) => ask?.(leave),
+      )
+    )
+      return;
     follow();
   }
 </script>

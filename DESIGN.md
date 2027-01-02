@@ -140,7 +140,13 @@ pending changes, last success or error, and a retry button. Disabling sync prese
 Group the verification mode and its description above three aligned size limits. Keep each
 unit with its input and stack the fields on phones.
 
-- Settings has one tab for each topic: **Quality**, **Library**, **Torrents**, and **Connections**.
+- Settings has four groups: **Downloads** (quality, verification, limits, torrents), **Library** (names,
+  tags, lyrics, imports), **Automation** (tasks that run on their own, better files) and
+  **Connections**. They are a list beside the page, and wrapping tabs on a phone.
+- A Save bar shows only while something differs from what is saved, above the player, with the number
+  of changes, **Discard** and **Save**. Moving between groups saves nothing and loses nothing. Each
+  connection keeps its own **Save**. Leaving the page with changes asks first.
+- Each automatic task says below it what it changes.
 - Quality defaults to Balanced verification and limits of 100 MB per track, 15 MB per lossless minute and 3 MB per lossy minute. Show a warning when fingerprint identification is off. Show verification reasons in Downloads and allow listening in Quarantine.
 - Show a saved key or password only as set, never its value.
 - Put fields that few people change behind **More**.
