@@ -1,6 +1,9 @@
 //! One SQLite file and a small pool of connections.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -12,9 +15,14 @@ use tokio::sync::Semaphore;
 /// Each open connection costs memory, and more than this gains nothing here.
 const CONNECTIONS: usize = 4;
 
-/// Applied in order. Never edit one that has been released: add another.
 fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![
+    Migrations::new(steps())
+}
+
+/// Applied in order. Never edit one that has been released: add another.
+/// `PRAGMA user_version` is the place in this list.
+fn steps() -> Vec<M<'static>> {
+    vec![
         M::up(include_str!("migrations/001_library.sql")),
         M::up(include_str!("migrations/002_scan.sql")),
         M::up(include_str!("migrations/003_discography.sql")).foreign_key_check(),
@@ -41,7 +49,11 @@ fn migrations() -> Migrations<'static> {
             }
             Ok(())
         }),
-    ])
+        // 020: Empty. A local experiment used this place, and a database that
+        // ran it would skip a real migration here.
+        M::up_with_hook("", |_: &Transaction| Ok(())),
+        M::up(include_str!("migrations/021_stop_old_plans.sql")).foreign_key_check(),
+    ]
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +62,8 @@ pub enum DbError {
     Folder(#[from] std::io::Error),
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("cannot copy the database before updating it, so it is unchanged: {0}")]
+    Copy(Box<dyn std::error::Error + Send + Sync>),
     #[error("cannot update the database layout: {0}")]
     Migration(#[from] rusqlite_migration::Error),
     #[error("a database task stopped early")]
@@ -72,7 +86,7 @@ impl Db {
         // A migration that copies a table drops the old one, and that must not
         // delete the rows that point to it.
         connections[0].pragma_update(None, "foreign_keys", false)?;
-        migrations().to_latest(&mut connections[0])?;
+        upgrade(&mut connections[0], file)?;
         connections[0].pragma_update(None, "foreign_keys", true)?;
         while connections.len() < CONNECTIONS {
             connections.push(connect(file)?);
@@ -152,6 +166,72 @@ impl Db {
         .await
         .map_err(|_| DbError::Stopped)?
     }
+}
+
+/// Applies the new migrations, after copying a database that has data.
+fn upgrade(connection: &mut Connection, file: &Path) -> Result<(), DbError> {
+    let latest = steps().len();
+    if user_version(connection)? == latest {
+        return Ok(());
+    }
+    let folder = file.parent().unwrap_or(Path::new("")).join("backups");
+    // Held until the migrations are done. Otherwise a second program could copy
+    // the database that the first has already changed over the good copy.
+    let _lock = lock_upgrade(file).map_err(|error| DbError::Copy(error.into()))?;
+    let from = user_version(connection)?;
+    // A newer database is refused below, and a new one has nothing to lose.
+    let has_tables: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table')",
+        [],
+        |row| row.get(0),
+    )?;
+    if from < latest && has_tables {
+        let copy = folder.join(format!("before-schema-{from}-to-{latest}.db"));
+        copy_database(connection, &copy).map_err(DbError::Copy)?;
+        tracing::info!(file = %copy.display(), "copied the database before updating it");
+    }
+    migrations().to_latest(connection)?;
+    Ok(())
+}
+
+fn user_version(connection: &Connection) -> rusqlite::Result<usize> {
+    connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+fn lock_upgrade(database: &Path) -> io::Result<File> {
+    let lock = File::create(with_ending(database, ".upgrade-lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn with_ending(path: &Path, ending: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(ending);
+    name.into()
+}
+
+/// Writes under another name first, so that a copy with this name is complete
+/// and on the disk.
+fn copy_database(
+    connection: &Connection,
+    copy: &Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let folder = copy.parent().ok_or("the copy has no folder")?;
+    fs::create_dir_all(folder)?;
+    // A crash leaves this one behind, which SQLite would not write to again.
+    let unfinished = with_ending(copy, ".unfinished");
+    match fs::remove_file(&unfinished) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let to = unfinished
+        .to_str()
+        .ok_or("the folder's name is not valid text")?;
+    connection.execute("VACUUM INTO ?1", [to])?;
+    File::open(&unfinished)?.sync_all()?;
+    fs::rename(&unfinished, copy)?;
+    File::open(folder)?.sync_all()?;
+    Ok(())
 }
 
 struct Borrowed {
@@ -376,7 +456,7 @@ mod tests {
             Db::open(&file).unwrap();
             assert_eq!(version(&file), LATEST, "from {from}");
             let name = format!("before-schema-{from}-to-{LATEST}.db");
-            assert_eq!(copies(folder.path()), [name.clone()]);
+            assert_eq!(copies(folder.path()), std::slice::from_ref(&name));
             let copy = folder.path().join("backups").join(name);
             assert_eq!(version(&copy), from as i64);
             let rows = "SELECT count(*) FROM artist JOIN album ON artist_id = artist.id
