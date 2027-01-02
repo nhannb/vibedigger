@@ -105,9 +105,15 @@ example with `tail -n 1 preview.ndjson | jq '.summary | map_values(.count)'`.
 
 The summary also reads every file's tags. It lists each folder whose files disagree in album, album
 artist, year or MusicBrainz release ID, with each value and the number of files that have it. A
-`null` value counts the files without that tag. It lists release IDs found in more than one folder,
-and files that cannot be read, which are left out of both lists. Reading every file takes a while on
-a large library.
+`null` value counts the files without that tag or with one that cannot be used, such as a date with
+no year, two release IDs in one tag or an album that is not valid text. Values are compared exactly
+as written, so the same name in composed and decomposed Unicode ("é" as one character or as two)
+counts as two values, because a media server may tell them apart too. It lists release IDs found in
+more than one folder, and files that cannot be read, which are left out of both lists.
+
+Reading every file takes a while on a large library. `vibedigger preview --no-tags` leaves this part
+and its three entries out. The other counts then come from the index and the names in the music
+folder. The lines for the artists still read the files of folder-only albums.
 
 ## Learn more
 

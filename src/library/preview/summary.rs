@@ -14,7 +14,7 @@ use crate::rules::discography::name_key;
 use crate::rules::matching::disc_folder;
 use crate::rules::songs::{song_key, without_guests};
 
-mod folder_tags;
+pub(super) mod folder_tags;
 
 /// Two files whose lengths differ by more are not the same recording.
 const SAME_LENGTH_MS: i64 = 3000;
@@ -24,7 +24,7 @@ const PICTURE_ENDINGS: &[&str] = &["bmp", "gif", "jpeg", "jpg", "png", "tif", "t
 pub fn write(
     tx: &Transaction<'_>,
     music: &Path,
-    tags: &impl Fn(i64, &str) -> Option<SongTags>,
+    tags: Option<&impl Fn(i64, &str) -> Option<SongTags>>,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     tx.execute_batch(
@@ -103,7 +103,9 @@ pub fn write(
     }
     list.close()?;
 
-    folder_tags::write(tx, tags, out)?;
+    if let Some(tags) = tags {
+        folder_tags::write(tx, tags, out)?;
+    }
     writeln!(out, "}}}}")?;
     Ok(())
 }
@@ -121,11 +123,16 @@ impl<'a, W: Write> List<'a, W> {
     }
 
     fn push(&mut self, item: &Value) -> io::Result<()> {
+        write!(self.item()?, "{item}")
+    }
+
+    /// Where to write the next item, for one that is written in parts.
+    fn item(&mut self) -> io::Result<&mut W> {
         if self.count > 0 {
             write!(self.out, ",")?;
         }
         self.count += 1;
-        write!(self.out, "{item}")
+        Ok(self.out)
     }
 
     fn close(self) -> io::Result<()> {

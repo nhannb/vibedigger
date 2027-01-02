@@ -16,12 +16,14 @@ use super::{
 };
 use crate::rules::{discography::name_key, editions::family_key, songs::song_key};
 
-/// Output is one JSON object per artist, and then one with the summary. The
+/// Output is one JSON object per artist, and then one with the summary. With
+/// `every_tag` the summary also compares the tags of every file. The
 /// callback reads a file's tags, and can also supply them from an offline
 /// inventory. In `music` itself only the names are looked at.
 pub fn report(
     database: &Path,
     music: &Path,
+    every_tag: bool,
     tags: impl Fn(i64, &str) -> Option<SongTags>,
     mut output: impl Write,
 ) -> anyhow::Result<()> {
@@ -33,6 +35,7 @@ pub fn report(
       CREATE INDEX temp.by_album ON track(album_id);
       CREATE INDEX temp.by_song ON track(song_id);",
     )?;
+    summary::folder_tags::prepare(&tx)?;
     let mut artists = tx.prepare("SELECT id,name FROM artist ORDER BY id")?;
     let mut rows = artists.query([])?;
     while let Some(row) = rows.next()? {
@@ -93,7 +96,7 @@ pub fn report(
         });
         writeln!(output, "{report}")?;
     }
-    summary::write(&tx, music, &tags, &mut output)?;
+    summary::write(&tx, music, every_tag.then_some(&tags), &mut output)?;
     output.flush()?;
     Ok(())
 }
@@ -154,7 +157,10 @@ fn editions(
     while let Some(r) = rows.next()? {
         let e = evidence.entry(r.get(0)?).or_default();
         e.files += 1;
-        let Some(tag) = tags(r.get(1)?, r.get_ref(2)?.as_str()?) else {
+        let file: i64 = r.get(1)?;
+        let tag = tags(file, r.get_ref(2)?.as_str()?);
+        summary::folder_tags::remember(tx, file, tag.as_ref())?;
+        let Some(tag) = tag else {
             e.unreadable += 1;
             continue;
         };

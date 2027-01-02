@@ -40,6 +40,7 @@ fn reports_guest_conflict_and_common_release_without_writing() {
     preview::report(
         &path,
         dir.path(),
+        true,
         |_, _| {
             Some(SongTags {
                 release_mbid: Some("12345678-1234-1234-1234-123456789abc".into()),
@@ -494,6 +495,7 @@ fn summary_with(shelf: &Shelf, files: &[(&str, SongTags)]) -> Value {
     preview::report(
         &shelf.dir.path().join("vibedigger.db"),
         &shelf.dir.path().join("music"),
+        true,
         |_, path| {
             let found = files.iter().find(|(name, _)| *name == path);
             found.map(|(_, tags)| tags.clone())
@@ -632,6 +634,7 @@ fn each_file_is_read_once() {
     preview::report(
         &shelf.dir.path().join("vibedigger.db"),
         &shelf.dir.path().join("music"),
+        true,
         |_, path| {
             reads.borrow_mut().push(path.to_owned());
             path.ends_with("01.flac")

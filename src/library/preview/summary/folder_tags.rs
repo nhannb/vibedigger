@@ -3,8 +3,8 @@
 
 use std::io::Write;
 
-use rusqlite::{Transaction, params};
-use serde_json::{Value, json};
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::json;
 
 use super::{List, album_folder};
 use crate::library::tags::{SongTags, release_year};
@@ -13,20 +13,51 @@ use crate::library::tags::{SongTags, release_year};
 const NAMES: [&str; 4] = ["album", "album_artist", "year", "release_id"];
 const RELEASE_ID: i64 = 3;
 
-/// A folder, and each tag it disagrees in with that tag's values.
-type Disagreement = (String, Vec<(i64, Vec<Value>)>);
+/// Makes the temporary tables. Before this, nothing can be remembered.
+pub fn prepare(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    // `seen` holds what was read already, so that no file is read twice.
+    // In `tag` an empty value stands for no value: a tag that is read is never empty.
+    tx.execute_batch(
+        "CREATE TEMP TABLE seen (file INTEGER PRIMARY KEY, readable INTEGER NOT NULL,
+             album TEXT, album_artist TEXT, year TEXT, release_id TEXT);
+         CREATE TEMP TABLE tag (folder TEXT NOT NULL, name INTEGER NOT NULL, value TEXT NOT NULL,
+             files INTEGER NOT NULL, PRIMARY KEY (folder, name, value)) WITHOUT ROWID;",
+    )
+}
 
-/// Reads the tags of every file and writes the three entries about them.
+/// Keeps what was read of one file, or that it could not be read.
+pub fn remember(tx: &Transaction<'_>, file: i64, tags: Option<&SongTags>) -> rusqlite::Result<()> {
+    let [album, album_artist, year, release_id] = tags.map(values).unwrap_or_default();
+    tx.prepare_cached("INSERT OR IGNORE INTO temp.seen VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?
+        .execute(params![
+            file,
+            tags.is_some(),
+            album,
+            album_artist,
+            year,
+            release_id
+        ])?;
+    Ok(())
+}
+
+/// The compared values, in the order of `NAMES`.
+fn values(tags: &SongTags) -> [Option<String>; 4] {
+    let year = tags.date.as_deref().and_then(release_year);
+    [
+        tags.album.clone(),
+        tags.album_artist.clone(),
+        year.map(|year| year.to_string()),
+        tags.release_mbid.as_ref().map(|id| id.to_ascii_lowercase()),
+    ]
+}
+
+/// Reads the tags of every file not read yet, and writes the three entries
+/// about them.
 pub fn write(
     tx: &Transaction<'_>,
     tags: &impl Fn(i64, &str) -> Option<SongTags>,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    // An empty value stands for no value: a tag that is read is never empty.
-    tx.execute_batch(
-        "CREATE TEMP TABLE tag (folder TEXT NOT NULL, name INTEGER NOT NULL, value TEXT NOT NULL,
-             files INTEGER NOT NULL, PRIMARY KEY (folder, name, value)) WITHOUT ROWID;",
-    )?;
     read(tx, tags, out)?;
     disagreements(tx, out)?;
     shared_releases(tx, out)
@@ -48,20 +79,28 @@ fn read(
          ON CONFLICT DO UPDATE SET files = files + 1",
     )?;
     let mut rows = files.query([])?;
+    let mut seen = tx.prepare(
+        "SELECT readable, album, album_artist, year, release_id FROM temp.seen WHERE file = ?1",
+    )?;
     while let Some(row) = rows.next()? {
+        let file: i64 = row.get(0)?;
         let path = row.get_ref(1)?.as_str()?;
-        let Some(tag) = tags(row.get(0)?, path) else {
+        let before = seen
+            .query_row([file], |seen| {
+                let readable: bool = seen.get(0)?;
+                let found = [seen.get(1)?, seen.get(2)?, seen.get(3)?, seen.get(4)?];
+                Ok(readable.then_some(found))
+            })
+            .optional()?;
+        let found = match before {
+            Some(found) => found,
+            None => tags(file, path).as_ref().map(values),
+        };
+        let Some(found) = found else {
             list.push(&json!(path))?;
             continue;
         };
-        let year = tag.date.as_deref().and_then(release_year);
-        let values = [
-            tag.album,
-            tag.album_artist,
-            year.map(|year| year.to_string()),
-            tag.release_mbid.map(|id| id.to_ascii_lowercase()),
-        ];
-        for (name, value) in (0_i64..).zip(values) {
+        for (name, value) in (0_i64..).zip(found) {
             keep.execute(params![album_folder(path), name, value.unwrap_or_default()])?;
         }
     }
@@ -80,37 +119,34 @@ fn disagreements(tx: &Transaction<'_>, out: &mut impl Write) -> anyhow::Result<(
          ORDER BY folder, name, value",
     )?;
     let mut rows = stmt.query([])?;
-    // The folder being gathered, and its tags with their values.
-    let mut folder: Option<Disagreement> = None;
-    let entry = |(folder, tags): Disagreement| {
-        let tags: Vec<Value> = tags
-            .into_iter()
-            .map(|(name, values)| {
-                let name = usize::try_from(name).ok().and_then(|i| NAMES.get(i));
-                json!({"tag": name, "values": values})
-            })
-            .collect();
-        json!({"folder": folder, "tags": tags})
-    };
+    // Values are written as they are read: one folder can hold very many.
+    let mut open: Option<(String, i64)> = None;
     while let Some(row) = rows.next()? {
-        let (here, name, value): (String, i64, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        let (folder, name, value): (String, i64, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
         let value = json!({
             "value": Some(value).filter(|value| !value.is_empty()),
             "files": row.get::<_, i64>(3)?,
         });
-        if folder.as_ref().is_none_or(|(before, _)| *before != here)
-            && let Some(done) = folder.replace((here, Vec::new()))
-        {
-            list.push(&entry(done))?;
+        let label = json!(usize::try_from(name).ok().and_then(|i| NAMES.get(i)));
+        match &open {
+            Some((last, tag)) if *last == folder && *tag == name => write!(list.out, ",{value}")?,
+            Some((last, _)) if *last == folder => {
+                write!(list.out, "]}},{{\"tag\":{label},\"values\":[{value}")?;
+            }
+            _ => {
+                if open.is_some() {
+                    write!(list.out, "]}}]}}")?;
+                }
+                let folder = json!(folder);
+                let out = list.item()?;
+                write!(out, "{{\"folder\":{folder},\"tags\":[")?;
+                write!(out, "{{\"tag\":{label},\"values\":[{value}")?;
+            }
         }
-        let (_, tags) = folder.get_or_insert_default();
-        match tags.last_mut() {
-            Some((last, values)) if *last == name => values.push(value),
-            _ => tags.push((name, vec![value])),
-        }
+        open = Some((folder, name));
     }
-    if let Some(done) = folder {
-        list.push(&entry(done))?;
+    if open.is_some() {
+        write!(list.out, "]}}]}}")?;
     }
     list.close()?;
     Ok(())
@@ -127,22 +163,24 @@ fn shared_releases(tx: &Transaction<'_>, out: &mut impl Write) -> anyhow::Result
          ORDER BY value, folder",
     )?;
     let mut rows = stmt.query([RELEASE_ID])?;
-    let mut release: Option<(String, Vec<String>)> = None;
-    let entry =
-        |(id, folders): (String, Vec<String>)| json!({"release_id": id, "folders": folders});
+    let mut open: Option<String> = None;
     while let Some(row) = rows.next()? {
         let (id, folder): (String, String) = (row.get(0)?, row.get(1)?);
-        match &mut release {
-            Some((last, folders)) if *last == id => folders.push(folder),
-            _ => {
-                if let Some(done) = release.replace((id, vec![folder])) {
-                    list.push(&entry(done))?;
-                }
-            }
+        let folder = json!(folder);
+        if open.as_ref() == Some(&id) {
+            write!(list.out, ",{folder}")?;
+            continue;
         }
+        if open.is_some() {
+            write!(list.out, "]}}")?;
+        }
+        let release = json!(id);
+        let out = list.item()?;
+        write!(out, "{{\"release_id\":{release},\"folders\":[{folder}")?;
+        open = Some(id);
     }
-    if let Some(done) = release {
-        list.push(&entry(done))?;
+    if open.is_some() {
+        write!(list.out, "]}}")?;
     }
     list.close()?;
     Ok(())
