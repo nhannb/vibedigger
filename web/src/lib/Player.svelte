@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { get } from "./api.ts";
   import { keepsEscape, place } from "./controls.ts";
   import Cover from "./Cover.svelte";
   import { initials, length } from "./format.ts";
   import Icon from "./Icon.svelte";
-  import { connect, describe, position } from "./media.ts";
+  import { connect, describe, playbackState, position } from "./media.ts";
   import {
     ended,
     failed,
@@ -23,6 +23,7 @@
   import { picker } from "./playlists.svelte.ts";
   import { lookUp } from "./lookup.ts";
   import { action, needsFile, played, sought } from "./session.ts";
+  import { cover, covered, uncover } from "./view.ts";
 
   const song = $derived(player.preview ? undefined : player.queue.songs[player.queue.at]);
   const title = $derived(player.preview?.title ?? song?.title);
@@ -45,6 +46,51 @@
   const phone = new MediaQuery("max-width: 47.5rem");
   /** The Now playing view of a phone. */
   let view = $state<HTMLDialogElement>();
+  /** It is open, and stays so when the phone is turned and counts as wide. */
+  let viewing = $state(false);
+  // After a reload the entry of a view that is gone is still there.
+  uncover(history);
+
+  function show() {
+    viewing = true;
+    view?.showModal();
+    cover(history);
+  }
+
+  async function closed() {
+    if (!viewing) return;
+    viewing = false;
+    uncover(history);
+    await tick();
+    // What opened it may be gone: after a turn of the phone, or with the last song.
+    if (document.activeElement !== document.body) return;
+    const play = document.querySelector<HTMLElement>(".player .main");
+    (play ?? document.getElementById("main"))?.focus({ preventScroll: true });
+  }
+
+  // The view goes with the last thing to play. It is closed while it is still there.
+  $effect.pre(() => {
+    if (title === undefined)
+      untrack(() => {
+        view?.close();
+        void closed();
+      });
+  });
+
+  /** A link of the view takes the place of the view's entry, so that Back returns past it. */
+  function go(event: MouseEvent) {
+    if (!view?.open || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    location.replace((event.currentTarget as HTMLAnchorElement).href);
+    view.close();
+  }
+
+  async function stopPreview() {
+    stop();
+    await tick();
+    if (title === undefined && document.activeElement === document.body)
+      document.getElementById("main")?.focus({ preventScroll: true });
+  }
 
   const media = "mediaSession" in navigator ? navigator.mediaSession : undefined;
   $effect(() => {
@@ -53,18 +99,23 @@
       title === undefined ? null : new MediaMetadata(describe(song, player.preview?.title));
   });
   $effect(() => {
-    if (media) media.playbackState = player.playing ? "playing" : "paused";
+    if (media) media.playbackState = playbackState(title !== undefined, player.playing);
   });
   $effect(() => {
     const single = !song;
-    connect(media, {
-      play: () => player.playing || playPause(),
-      pause: () => player.playing && playPause(),
-      previous: single ? undefined : back,
-      next: single ? undefined : next,
-      seek,
-      now: () => now,
-    });
+    connect(
+      media,
+      title === undefined
+        ? undefined
+        : {
+            play: () => player.playing || playPause(),
+            pause: () => player.playing && playPause(),
+            previous: single ? undefined : back,
+            next: single ? undefined : next,
+            seek,
+            now: () => now,
+          },
+    );
   });
   $effect(() => position(media, now, total));
 
@@ -194,7 +245,11 @@
   let height = $state(0);
 </script>
 
-<svelte:window onpagehide={keep} onkeydown={escape} />
+<svelte:window
+  onpagehide={keep}
+  onkeydown={escape}
+  onpopstate={() => covered(history) || view?.close()}
+/>
 
 {#snippet announcement()}
   <p class="hidden" aria-live="polite">
@@ -213,8 +268,8 @@
 
 {#snippet links()}
   {#if song}<span class="quiet">
-      <a href="#/artist/{song.artistId}" onclick={() => view?.close()}>{song.artist}</a> ·
-      <a href="#/album/{song.albumId}" onclick={() => view?.close()}>{song.album}</a>
+      <a href="#/artist/{song.artistId}" onclick={go}>{song.artist}</a> ·
+      <a href="#/album/{song.albumId}" onclick={go}>{song.album}</a>
     </span>
   {:else}<span class="quiet">{player.preview?.own ? "In quarantine" : "Preview"}</span>{/if}
 {/snippet}
@@ -284,7 +339,7 @@
           class="icon-action"
           title="Stop preview"
           aria-label="Stop preview"
-          onclick={stop}
+          onclick={stopPreview}
         >
           <Icon name="stop" />
         </button>{/if}
@@ -370,7 +425,7 @@
   {@render message()}
   {#if title !== undefined}
     {#if phone.current}<div class="bar slim" role="group" aria-label="Player">
-        <button type="button" class="what" aria-haspopup="dialog" onclick={() => view?.showModal()}>
+        <button type="button" class="what" aria-haspopup="dialog" onclick={show}>
           {@render art()}
           <span class="names">
             <strong>{title}</strong>
@@ -407,8 +462,8 @@
   {/if}
 </div>
 
-{#if phone.current && title !== undefined}
-  <dialog class="now" bind:this={view} aria-labelledby="now-heading">
+{#if (phone.current || viewing) && title !== undefined}
+  <dialog class="now" bind:this={view} aria-labelledby="now-heading" onclose={closed}>
     <header>
       <h2 id="now-heading">Now playing</h2>
       <button type="button" class="icon-action" aria-label="Close" onclick={() => view?.close()}>
@@ -571,6 +626,13 @@
     background: var(--paper);
     color: var(--text);
     overflow-y: auto;
+  }
+  /* The page behind the view stays where it is. */
+  :global(html:has(dialog.now[open])) {
+    overflow: hidden;
+  }
+  .now {
+    overscroll-behavior: contain;
   }
   .now[open] {
     display: flex;

@@ -170,7 +170,8 @@ unit with its input and stack the fields on phones.
   unless a field or a dialog has the focus. When the last song goes, the page takes the focus. Song changes are announced politely.
 - Below 760 px the player is a slim bar with the cover, title, artist, play or pause and next. The
   cover and names open Now playing, which fills the screen with every control and the queue. Escape
-  or Close leaves it and returns focus to the bar.
+  or Close leaves it and returns focus to the bar, and so does the browser's Back. The page behind it
+  does not scroll, and it stays open when the phone is turned.
 - The lock screen and media keys show the title, artist, album and cover, and play, pause, go back
   and on, and seek, where the browser can.
 - Play on an album, a playlist or a track list queues that list from the clicked song, and it plays on
