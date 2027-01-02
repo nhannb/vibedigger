@@ -1002,9 +1002,13 @@ async fn no_more_than_four_pictures_are_held_and_a_stalled_one_is_ended() {
     wall.embedded(1, "a/01.mp3", &[(PictureType::CoverFront, picture.clone())])
         .await;
     let mut asking = wall.crowd(1, 24);
-    let mut held = Wall::answers(&mut asking, 4).await;
-    let fifth = timeout(Duration::from_millis(500), asking.join_next()).await;
-    assert!(fifth.is_err(), "a fifth picture is held");
+    // Reading a file takes two of the four places, and what it found keeps one.
+    let mut held = Wall::answers(&mut asking, 3).await;
+    let fourth = timeout(Duration::from_millis(500), asking.join_next()).await;
+    assert!(
+        fourth.is_err(),
+        "a fourth file is read beside three pictures"
+    );
     // One that is sent makes room for one more.
     let one = held.pop().unwrap();
     assert_eq!(one.headers()["content-length"], "4194304");
@@ -1025,7 +1029,7 @@ async fn no_more_than_four_pictures_are_held_and_a_stalled_one_is_ended() {
             whole += 1;
         }
     }
-    assert!((1..=4).contains(&whole), "{whole} were still held");
+    assert!((1..=3).contains(&whole), "{whole} were still held");
 }
 
 #[tokio::test]
@@ -1049,7 +1053,14 @@ async fn a_slow_reader_that_keeps_reading_gets_the_whole_picture() {
 
 #[tokio::test]
 async fn pictures_on_disk_need_no_slot() {
-    let wall = Wall::new(&[("https://slow.test/a", Some(jpeg("online")))]).await;
+    let wall = Wall::new(&[
+        ("https://slow.test/a", Some(jpeg("online"))),
+        // Too large to be kept, so it is held in memory.
+        ("https://slow.test/b", Some(large(2 * 1024 * 1024))),
+    ])
+    .await;
+    wall.more_albums().await;
+    wall.online(4, "https://slow.test/b").await;
     wall.online(3, "https://slow.test/a").await;
     wall.shows(3, "image/jpeg", &jpeg("online")).await;
     wall.embedded(
@@ -1060,15 +1071,16 @@ async fn pictures_on_disk_need_no_slot() {
     .await;
     wall.song(2, "b/01.mp3").await;
     wall.write("b/folder.jpg", &jpeg("folder"));
-    let mut asking = wall.crowd(1, 4);
-    let _held = Wall::answers(&mut asking, 4).await;
+    let mut asking = wall.crowd(1, 3);
+    let _held = Wall::answers(&mut asking, 3).await;
+    let _fetched = wall.cover(4).await;
     // Every slot is taken.
     let both = async {
         wall.shows(2, "image/jpeg", &jpeg("folder")).await;
         wall.shows(3, "image/jpeg", &jpeg("online")).await;
     };
     timeout(Duration::from_secs(10), both).await.unwrap();
-    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -1180,9 +1192,9 @@ async fn an_album_without_a_picture_is_not_read_again_until_a_file_changes() {
     .await;
     wall.embedded(3, "b/01.mp3", &[]).await;
     wall.shows_nothing(3).await;
-    let mut asking = wall.crowd(1, 4);
-    let held = Wall::answers(&mut asking, 4).await;
-    // Every slot is taken, and this needs none.
+    let mut asking = wall.crowd(1, 3);
+    let held = Wall::answers(&mut asking, 3).await;
+    // No file can be read now, and this needs to read none.
     let again = timeout(Duration::from_secs(10), wall.shows_nothing(3)).await;
     again.expect("the files were read again");
     drop(held);
