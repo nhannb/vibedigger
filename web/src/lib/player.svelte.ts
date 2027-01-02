@@ -31,9 +31,9 @@ export const resolve = (track: number, found: Found) =>
   save.quietly(player, () => session.resolved(player, track, found));
 
 function change(run: () => void) {
-  const { queue, preview } = player;
+  const before = session.source(player);
   run();
-  if (player.queue !== queue || player.preview !== preview) player.turn++;
+  if (session.source(player) !== before) player.turn++;
   keep();
   // The element is told to play before the click is over, as Safari wants it.
   flushSync();
@@ -56,9 +56,9 @@ export const jumpTo = (at: number) => change(() => session.jumpTo(player, at));
 
 /** Removing or moving the current song loads another only if the song changed. */
 function edit(run: () => void) {
-  const current = player.queue.songs[player.queue.at];
+  const before = session.current(player);
   run();
-  if (player.queue.songs[player.queue.at] !== current) player.turn++;
+  if (session.current(player) !== before) player.turn++;
   keep();
   flushSync();
 }

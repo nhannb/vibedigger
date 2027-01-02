@@ -88,6 +88,7 @@ export function ended(session: Session) {
 
 export function jumpTo(session: Session, at: number) {
   start(session, jump(session.queue, at));
+  session.preview = undefined;
   session.playing = true;
   forgetFailures(session);
   session.message = "";
@@ -231,6 +232,12 @@ export function next(session: Session) {
   forgetFailures(session);
   session.message = "";
 }
+
+/** What is played from: a new one of these starts the sound over. */
+export const source = ({ preview, queue }: Session) => preview ?? queue;
+
+/** The same for an edit of the queue, which only another current song does. */
+export const current = ({ preview, queue }: Session) => preview ?? queue.songs[queue.at];
 
 /** Takes songs out. If the current one goes, the one after it takes its place. */
 function without(session: Session, queue: Queue) {
