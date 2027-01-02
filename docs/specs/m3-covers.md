@@ -41,6 +41,10 @@ Every page shows the local cover when there is one, and still works when every i
 - **M3-R9** `Cover.svelte` shows the title sleeve on `404`, and tries again when the page is opened again.
   The response allows the browser to keep a picture for an hour and a `404` for five minutes.
 
+- **M3-R10** At most 4 picture bodies are held in memory at once, from any source. A request waits for a
+  slot before it reads or fetches one, and keeps the slot until the body is sent. A send that stalls for
+  30 s is ended. A fetched picture over 5 MB is dropped.
+
 ## Acceptance
 
 | Case | Given | When | Then | Level |
@@ -53,6 +57,7 @@ Every page shows the local cover when there is one, and still works when every i
 | A6 | an address of a host no provider names | asked | `404`, no request | integration |
 | A7 | any API answer with albums or artists | inspected | no `http://` or `https://` picture address | integration |
 | A8 | a folder with a hand-made `cover.jpg` | a song imports | the file is unchanged | integration |
+| A10 | 24 clients ask for large embedded pictures and read slowly | at once | never more than 4 bodies held; all finish or end | integration |
 | A9 | all image services blocked | each page is opened | local covers, sleeves, initials; no broken image icon | manual |
 
 ## Out of scope
@@ -63,8 +68,8 @@ which still load from their service.
 ## Memory
 
 Files from disk are streamed. One embedded picture is read at a time, and one over 5 MB is skipped. A
-downloaded picture over 1 MB is served but not cached, as today. `measure.py` limits apply; add cover
-requests to its 24-client run.
+downloaded picture over 1 MB is served but not cached, as today. M3-R10 bounds the bodies. `measure.py`
+limits and S-R7 apply; add cover requests to its 24-client run and to the S-R7 run.
 
 ## Migration
 
@@ -76,7 +81,7 @@ Revert. `cover.jpg` files that imports saved stay; they do no harm.
 
 ## PRs (each base `main`)
 
-1. Local sources on the album route (R1–R3).
+1. Local sources on the album route (R1–R3, R10).
 2. Cache for all services and failure memory (R4, R5).
 3. No service addresses in answers, portraits, pages (R6, R7, R9).
 4. Save `cover.jpg` on import (R8). Merge after M2's stored folder.

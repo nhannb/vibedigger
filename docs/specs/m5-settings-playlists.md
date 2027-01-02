@@ -22,16 +22,24 @@ Settings:
 
 - **M5-R1** Four groups: Downloads (quality, verification, limits, torrent options), Library (names, tags,
   lyrics, import wishes), Automation (automatic tasks and "look for better files"), Connections.
-- **M5-R2** Three quality presets: Best, Balanced, Small. Balanced equals `Preferences::default()`. A preset
-  sets `targets`, `good_enough` and the size limits. The ordered list and limits are under **Custom**.
+- **M5-R2** Three quality presets, named with the targets of `rules/quality.rs::default_targets`. Each keeps
+  today's size limits (100 MB, lossless 15 and lossy 3 MB per minute).
+  - **Best:** the four `FLAC 24-bit, …` targets, `FLAC 16-bit`, `MP3 320`. Good enough: `FLAC 24-bit,
+    44.1 kHz`, so any 24-bit FLAC.
+  - **Balanced:** exactly `Preferences::default()` (good enough: `FLAC 16-bit`). Its card describes that.
+  - **Small:** `MP3 320`, `MP3 256`. Good enough: `MP3 320`.
+
+  A preset sets `targets`, `good_enough` and the limits. The ordered list and limits are under **Custom**.
   Values that match no preset show as Custom and are not changed by opening the page.
 - **M5-R3** A Save bar appears only when something changed, with **Save** and **Discard**. Leaving the page
   with changes asks first. Nothing is saved by moving between groups.
 - **M5-R4** Each connection shows its state: not set up, set up, or the problem that `GET /api/connections`
-  reports. A saved key shows only as set.
-- **M5-R5** A **Test** button per editable service uses a new `POST /api/connections/{service}/test`. It
-  checks the saved settings, changes nothing, and answers with the text of `answer_of`. It follows the same
-  password rule as saving.
+  reports. A saved key shows only as set. AcoustID shows only whether its keys are set.
+- **M5-R5** A **Test** button per editable service, and one for Plex, uses a new
+  `POST /api/connections/{service}/test`. For an editable service it checks the values in the form, under
+  the rule of saving: a saved secret is never sent to a new address. For Plex it makes a read-only request
+  with the configured settings. It changes nothing and answers with the text of `answer_of`. AcoustID has
+  no Test.
 - **M5-R6** Turning on an automatic task says what it will change.
 
 Playlists:
@@ -55,6 +63,8 @@ Playlists:
 | A4 | changed, then navigate away | leave | a question; cancel stays | manual |
 | A5 | a stand-in slskd | Test | its answer, and settings unchanged | integration |
 | A6 | no password and open to others | Test | refused | integration |
+| A10 | a saved key, a new address in the form, no key | Test | refused; no request carries the key | integration |
+| A11 | Plex configured, a stand-in | Test | its answer from a read-only request | integration |
 | A7 | a new install | connect slskd and pick a preset | done without the guide | manual |
 | A8 | a playlist, keyboard only at 375 px | reorder and remove | works; focus stays on the row | manual |
 | A9 | a song of the list is playing | view | it is marked | manual |
@@ -88,4 +98,5 @@ Revert. Preferences keep the same shape.
 
 M5 starts after M4, whose queue marks the playing song. Before merge, check PRs 1–4 against
 [mockup-settings.png](mockups/mockup-settings.png) and
-[mockup-playlist-and-player.png](mockups/mockup-playlist-and-player.png).
+[mockup-playlist-and-player.png](mockups/mockup-playlist-and-player.png). Where they differ, this spec wins:
+there is no **Add key** for AcoustID, and "Look for better files" is in Automation.

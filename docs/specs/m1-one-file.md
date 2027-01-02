@@ -41,8 +41,12 @@ Admission:
   treated as today: completing an album leaves it out, the user can still ask for the song, and a file that
   arrives is imported and listed in the review.
 - **M1-R7** Ownership is asked again immediately before a file is moved into the library, under one lock
-  held for the check and the move. An owned song goes to Quarantine with the owned file named. Nothing is
-  deleted, and the download does not try another file.
+  held for the check and the move. The same lock covers import-folder imports, Restore, Undo and applying
+  plans. An owned song goes to Quarantine with the owned file named. Nothing is deleted, and the download
+  does not try another file.
+- **M1-R17** A song that goes to Quarantine because it is owned (R7) or its name is occupied (R9) leaves
+  the wanted list, so it is not downloaded and looked up again. **Import anyway** skips the ownership check
+  but never the occupied-path check: on an occupied path it is refused with the reason, and the file stays.
 - **M1-R8** At most one active download per song. A second request joins the first.
 - **M1-R9** An occupied path never gets "(2)". A download or import goes to Quarantine with the reason. The
   import preview and the Rename plan mark the conflict and leave it unticked. Replacing a file with one of
@@ -51,8 +55,10 @@ Admission:
 Fingerprints and review:
 
 - **M1-R10** The AcoustID recording ID of each checked download is stored with its file, with the time of
-  the check. A file with a stored check is not sent again, also after it moves, is retagged or is restored.
-  A request that got no answer is not a stored check.
+  the check. A file with a stored check is not sent again, also after it moves, is retagged, is recycled or
+  is restored. A request that got no answer is not a stored check. The check is cleared when the audio
+  changes: a changed file whose format, sample rate, bit depth or length differs. Tags the app writes never
+  clear it.
 - **M1-R11** All AcoustID requests follow S-R4. The client holds one request in flight, starts at most 3 per
   second, and backs off on a rate-limit answer.
 - **M1-R12** `scan --verify` decodes files and no longer sends them to AcoustID. A look-up of existing music
@@ -62,7 +68,7 @@ Fingerprints and review:
   again unless a file changes. A failed or weak comparison stays uncertain.
 - **M1-R14** Library care gets a **Duplicates** review: both files side by side with path, quality, length,
   the evidence and a player, and **Keep this one** and **Keep both**. "Keep both" is remembered. "Keep this
-  one" recycles the other, as a run that can be undone. Playlist entries move to the kept song.
+  one" recycles the other, as a run that can be undone. Playlist entries follow M2-R23.
 - **M1-R15** A copy is ticked in advance only if an ID and the length agree, or the fingerprint proves it.
   A copy on another release says which release would then have a gap. Automatic Surplus copies applies only
   ticked changes on the same track, as today; copies on two releases need the user.
@@ -79,11 +85,17 @@ Fingerprints and review:
 | A4 | "Night Ferry (Live)" and "Night Ferry" | compared | different | unit |
 | A5 | the target path holds another file | import | Quarantine; no "(2)" anywhere | integration |
 | A6 | an uncertain pair, same audio re-encoded | Duplicates review | proved, and no request reached the stand-in | integration |
-| A7 | a checked file is retagged and checked again | check | no second request | integration |
+| A7 | a checked file | retag, recycle, restore, check | no second request | integration |
 | A8 | a stand-in answering "busy" | two look-ups | never two in flight; the next waits | integration |
 | A9 | `scan --verify` with AcoustID keys | runs | the stand-in sees nothing | integration |
 | A10 | Keep this one, then Undo | in Library care | the recycled file is back | integration |
 | A11 | a request log with keys set | any look-up fails | no key in the log | unit |
+| A12 | both songs of a pair are in one playlist | Keep this one, then Undo | one entry, then both as before | integration |
+| A13 | a wanted song that is quarantined as owned | the wanted job runs | no new download | integration |
+| A14 | that file in Quarantine | Import anyway | imported, not quarantined again | integration |
+| A15 | a quarantined file whose name is occupied | Import anyway | refused; both files unchanged | integration |
+| A16 | a Restore of a song while its download finishes | both run | one file | integration |
+| A17 | a checked file replaced by a recording of another length | scan, check | the stored check is gone; one request | integration |
 
 ## Out of scope
 
@@ -97,22 +109,25 @@ a score are stored, not fingerprints.
 
 ## Migration
 
-Each entry arrives with its PR. None writes a music file or starts a download.
+Each entry arrives with its PR. None writes a music file or starts a download. Hooks follow S-R8.
 
-- **025** (PR 1): a hook that relinks songs with M1-R2, like entry 019.
-- **026** (PR 2): `track.title_key`, filled by its hook, and indexes on it and on `isrc` and
+- **027** (PR 1): a hook that relinks songs with M1-R2, with a frozen copy of the queries, and turns
+  automatic Surplus copies off again (M2-R16). Entry 019 gets its own frozen copy in the same PR.
+- **028** (PR 2): `track.title_key`, filled by its hook, and indexes on it and on `isrc` and
   `recording_mbid` without regard to case.
-- **027** (PR 4): `acoustid_recording` and `acoustid_checked_at` on `file`, `download` and `quarantine`.
-- **028** (PR 5): table `song_pair` (two file IDs, their size and time, verdict, evidence, user choice).
+- **029** (PR 4): `acoustid_recording` and `acoustid_checked_at` on `file`, `download`, `quarantine` and
+  `recycled`. Moves carry them along.
+- **030** (PR 5): table `song_pair` (two file IDs, their size and time, verdict, evidence, user choice).
+- **031** (PR 6): a hook that turns automatic Surplus copies off again.
 
 ## Rollback
 
-Undo Duplicates runs first, then restore the backup of M2-R17.
+Undo Duplicates runs first, then restore the copy of M2-R17.
 
 ## PRs (each base `main`, in this order)
 
 1. Matching module and length rule (R1–R4).
-2. Lookup across artists and admission checks (R5–R8).
+2. Lookup across artists and admission checks (R5–R8, R17).
 3. No "(2)" (R9).
 4. AcoustID storage and limits (R10–R12).
 5. Local fingerprint comparison (R13).

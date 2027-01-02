@@ -60,6 +60,14 @@ service. Until M3 lands, lanes A and C use this route as it is.
   M2 that widens the allowed values of `plan.task`, as migration 011 did.
 - **S-R6 Public repository.** Tests and docs use made-up artists and albums. No details of a real
   library, host or measurement.
+- **S-R7 Memory with ffmpeg.** The app and ffmpeg together stay under 200 MB of memory, not counting file
+  cache, with 100,000 songs while a download is checked, a pair is fingerprinted and covers are served. At
+  most one ffmpeg runs in the whole app: `library/measure.rs` holds one slot for every caller. CI measures
+  this in the built image. Lane A's first PR adds the slot and the CI run; M1 (fingerprint) and M3 (covers)
+  add their load to it.
+- **S-R8 Frozen hooks.** A migration hook uses only tables and columns that exist at its position. It has
+  its own copy of the logic and queries and calls no function that later work may change. Entry 019 calls
+  `catalogue::link_songs` today, so the first PR that changes it gives the entry that copy.
 
 ## Migrations
 
@@ -73,12 +81,13 @@ Names and numbers of files play no part, so a gap in the numbers is not a gap in
   and new migrations start at **021**. The file number equals the position.
 - Column and table names must be new. The experiment creates the table `recording_choice` and the view
   `active_recording_choice`, so neither name is free.
-- Only lane A adds migrations. Released migrations are never edited.
+- Only lane A adds migrations. What a released migration does is never changed (S-R8 moves code only).
 - The numbers in M1 and M2 follow the planned merge order. If PRs merge in another order, renumber before
   merging: a new entry always goes last.
 
 An older program refuses to open a newer database. Rolling back a release with a migration therefore means
-restoring the copy that M2-R17 makes, and moving files back with Undo **before** the older program starts.
+moving files back with Undo **before** the older program starts, then restoring the copy that M2-R17
+makes. Rename or remove that copy after restoring it, so that the next upgrade makes a fresh one.
 
 ## Process
 
@@ -97,3 +106,4 @@ restoring the copy that M2-R17 makes, and moving files back with Undo **before**
 - Lane C keeps the Dark, Light and NG+ themes, using the variables in `web/src/app.css`. M4 and M5 are
   checked against the mock-ups in [mockups/](mockups/). They show layout and hierarchy in the Dark theme
   with made-up names. Use the app's own tokens, components and icons (DESIGN.md), not the mock-ups' CSS.
+  Where a mock-up and a spec differ, the spec wins.
