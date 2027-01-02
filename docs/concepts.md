@@ -33,16 +33,18 @@ services fill gaps. If a service does not respond, the page reports it and keeps
 An **edition** is one version of an album, such as a standard or deluxe version. Editions of one album
 share one card:
 
-- The song count on the card comes from the most complete edition.
+- The song count on the card comes from the edition that is being completed: the one that you have
+  most files of, or else the most complete one.
 - A song that you have from any edition counts.
 - Albums that have the same title and the same songs also share a card, even if they were released
   years apart.
 
-You can choose a different edition on the album page.
+Once you have files of an edition, it stays the one that is completed, even if a service lists a
+fuller one later. You can choose a different edition on the album page.
 
 ## One copy of each song
 
-vibedigger places a song in one location: the most complete edition of its album. If you already have
+vibedigger places a song in one location: the edition of its album that is being completed. If you already have
 the song on another release, vibedigger counts it as owned and does not download it again.
 
 ## File checks

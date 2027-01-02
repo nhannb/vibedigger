@@ -53,13 +53,13 @@ impl TidyJob {
         let job = Arc::clone(self);
         tokio::spawn(async move {
             let _busy = job.busy.lock().await;
-            job.make_now(plan, task).await;
+            job.make_now(plan, task, false).await;
         });
         Ok(plan)
     }
 
-    async fn make_now(&self, plan: i64, task: Task) {
-        let note = match self.make_whole(plan, task).await {
+    async fn make_now(&self, plan: i64, task: Task, is_automatic: bool) {
+        let note = match self.make_whole(plan, task, is_automatic).await {
             Ok(note) => note,
             Err(error) => {
                 tracing::error!(%error, ?task, "could not make the plan");
@@ -79,7 +79,12 @@ impl TidyJob {
     }
 
     /// Answers what the plan leaves out, if anything.
-    async fn make_whole(&self, plan: i64, task: Task) -> Result<Option<String>, DbError> {
+    async fn make_whole(
+        &self,
+        plan: i64,
+        task: Task,
+        is_automatic: bool,
+    ) -> Result<Option<String>, DbError> {
         let mut unread = 0;
         if task == Task::Merge {
             for album in self.db.read(tidy::unread_targets).await? {
@@ -90,7 +95,13 @@ impl TidyJob {
             }
         }
         let (db, folders) = (self.db.clone(), self.folders.clone());
-        let make = move || tidy::make(&db, &folders, plan, task);
+        let make = move || {
+            if is_automatic {
+                tidy::make_automatic(&db, &folders, plan, task)
+            } else {
+                tidy::make(&db, &folders, plan, task)
+            }
+        };
         blocking(make).await?;
         Ok((unread > 0).then(|| {
             format!("The songs of {unread} editions could not be read, so these are left out")
@@ -165,7 +176,7 @@ impl TidyJob {
             }
             let _busy = self.busy.lock().await;
             let plan = self.db.write(move |tx| tidy::begin(tx, task)).await?;
-            self.make_now(plan, task).await;
+            self.make_now(plan, task, true).await;
             // A plan without changes would only push out one that can be undone.
             let has_work = self.db.write(move |tx| {
                 let sql = "SELECT EXISTS (SELECT 1 FROM plan_change

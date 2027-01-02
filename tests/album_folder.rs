@@ -604,6 +604,8 @@ async fn a_rename_moves_the_whole_folder_with_its_stored_values() {
 #[tokio::test]
 async fn an_automatic_rename_keeps_the_stored_folder() {
     let world = World::new().await.with_two_songs().await;
+    let cover = format!("{HOME}/cover.jpg");
+    fs::write(world.music(&cover), "cover").unwrap();
     world
         .set_template("{artist}/{album} ({year})/{track} {title}")
         .await;
@@ -623,7 +625,11 @@ async fn an_automatic_rename_keeps_the_stored_folder() {
         .unwrap();
     assert_eq!(
         world.files(),
-        [format!("{HOME}/01 Pier.mp3"), format!("{HOME}/02 Buoy.mp3")]
+        [
+            format!("{HOME}/01 Pier.mp3"),
+            format!("{HOME}/02 Buoy.mp3"),
+            cover
+        ]
     );
     assert_eq!(world.folder(1).await.as_deref(), Some(HOME));
 }

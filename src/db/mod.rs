@@ -1,5 +1,7 @@
 //! One SQLite file and a small pool of connections.
 
+mod m022;
+
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -54,6 +56,11 @@ fn steps() -> Vec<M<'static>> {
         // ran it would skip a real migration here.
         M::up_with_hook("", |_: &Transaction| Ok(())),
         M::up(include_str!("migrations/021_stop_old_plans.sql")).foreign_key_check(),
+        M::up_with_hook(
+            include_str!("migrations/022_album_folder.sql"),
+            m022::store_folders,
+        )
+        .foreign_key_check(),
     ]
 }
 
@@ -685,10 +692,15 @@ mod tests {
         assert_eq!(version(&copy), 20);
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 2);
 
-        // The same names once more, as after a restore.
+        // The same names once more, as after the user put the copy back.
+        drop(c);
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(folder.path().join(format!("vibedigger.db{suffix}")));
+        }
+        std::fs::copy(&copy, &file).unwrap();
+        let c = Connection::open(&file).unwrap();
         c.execute_batch("INSERT INTO artist (name, name_key) VALUES ('Tam Roe', 'tam roe')")
             .unwrap();
-        c.pragma_update(None, "user_version", 20).unwrap();
         drop(c);
         drop(Db::open(&file).unwrap());
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 3);

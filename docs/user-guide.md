@@ -370,6 +370,21 @@ If a path is missing, check the music folder mapping. The app retries after two 
 Turning off sync or deleting the local list leaves its server copy intact. Turning it back on
 resumes updates to that copy. Duplicating a local list does not enable sync for the duplicate.
 
+## Album folders
+
+An album keeps the folder that its first files are in, unless that is the music folder itself or
+holds songs of another album. Editions of one album can share a folder.
+
+- A new file of the album goes into this folder, whether you download it or import it. It gets the
+  album title, album artist, year and MusicBrainz release ID of the files there, even if a service
+  has other values by now. An edition without files uses the folder of the edition with the most.
+- Only **Rename files** moves the folder. It ticks and unticks the folder's files together. Pictures
+  move with them when all songs leave. A file whose new name is taken is left unticked. When
+  **Rename files** runs on its own, it never moves a folder.
+- If you move all files of an album to another folder yourself, the next scan notes the new folder.
+- **Correct tags** changes the values for the whole folder at once. It leaves a file of another album
+  in the folder as it is.
+
 ## Library care
 
 Each task lists its proposed changes and applies only the changes that you keep selected. A file that
@@ -380,7 +395,7 @@ changed after the list was made is skipped.
 | Merge editions | Moves songs from other editions and singles to the edition that is being completed. |
 | Surplus copies | Recycles all but the best copy of a song. The song lengths must match, not only the tags. |
 | Correct tags | Writes the values from the metadata services. This cannot be undone. |
-| Rename files | Applies the name template. The default is `{artist}/{year} - {album}/{disc}-{track} {title}`. |
+| Rename files | Applies the name template. The default is `{artist}/{year} - {album}/{disc}-{track} {title}`. See [Album folders](#album-folders). |
 | Lyrics | Lists songs without lyrics and searches for the selected songs, one or two per second. |
 
 ### Undo a run

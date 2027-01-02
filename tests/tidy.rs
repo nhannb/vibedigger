@@ -210,7 +210,8 @@ async fn renaming_does_what_the_preview_says_and_can_be_undone() {
                 "x/changes.mp3",
                 "Air/1998 - Moon Safari/1-01 La femme d'argent.mp3"
             ),
-            ("x/copy.mp3", "Air/1990 - Demos/1-01 One (2).mp3"),
+            // A second copy gets no number. It is left unticked.
+            ("x/copy.mp3", "Air/1990 - Demos/1-01 One.mp3"),
             ("x/stays.mp3", "Air/1998 - Moon Safari/1-02 Sexy Boy.mp3"),
         ]
     );
@@ -231,9 +232,12 @@ async fn renaming_does_what_the_preview_says_and_can_be_undone() {
         .map(|(.., state)| state)
         .collect();
     // Two files that want each other's names cannot both go first.
-    assert_eq!(states, ["skipped", "skipped", "skipped", "done", "planned"]);
+    assert_eq!(
+        states,
+        ["skipped", "skipped", "skipped", "planned", "planned"]
+    );
     let after = world.files().await;
-    assert_eq!(after["Air/1990 - Demos/1-01 One (2).mp3"], 41);
+    assert_eq!(after["x/copy.mp3"], 41);
     assert_eq!(after["x/stays.mp3"], 12);
     assert_eq!(after["x/changes.mp3"], 11);
     assert_eq!(world.undo(plan).await, 0);
@@ -428,12 +432,12 @@ async fn lyrics_go_where_their_song_goes() {
     let world = World::new().await;
     world.file("ten.mp3", "x/one.mp3", 41).await;
     fs::write(world.music("x/one.lrc"), "[00:01.00] one").unwrap();
-    fs::write(world.music("x/one.jpg"), "a picture").unwrap();
+    fs::write(world.music("x/one.pdf"), "a booklet").unwrap();
     let plan = world.plan(Task::Rename).await;
     world.apply(plan).await;
     let lyrics = world.music("Air/1990 - Demos/1-01 One.lrc");
     assert_eq!(fs::read_to_string(&lyrics).unwrap(), "[00:01.00] one");
-    assert!(!world.music("x/one.lrc").exists() && world.music("x/one.jpg").is_file());
+    assert!(!world.music("x/one.lrc").exists() && world.music("x/one.pdf").is_file());
     assert_eq!(world.undo(plan).await, 0);
     assert!(!lyrics.exists() && world.music("x/one.lrc").is_file());
 }

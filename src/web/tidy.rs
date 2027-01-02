@@ -21,6 +21,8 @@ pub struct Plan {
     applied_at: Option<i64>,
     changes: i64,
     chosen: i64,
+    /// Changes that cannot be ticked.
+    blocked: i64,
     done: i64,
     skipped: i64,
 }
@@ -32,7 +34,8 @@ pub async fn plans(State(app): State<App>) -> Result<Json<Vec<Plan>>, Failure> {
             "SELECT plan.id, task, plan.state, plan.note, created_at, applied_at,
                     count(plan_change.id), coalesce(sum(is_chosen), 0),
                     coalesce(sum(plan_change.state = 'done'), 0),
-                    coalesce(sum(plan_change.state = 'skipped'), 0)
+                    coalesce(sum(plan_change.state = 'skipped'), 0),
+                    coalesce(sum(is_blocked), 0)
              FROM plan LEFT JOIN plan_change ON plan_id = plan.id
              GROUP BY plan.id ORDER BY plan.id DESC LIMIT 50",
         )?
@@ -48,6 +51,7 @@ pub async fn plans(State(app): State<App>) -> Result<Json<Vec<Plan>>, Failure> {
                 chosen: row.get(7)?,
                 done: row.get(8)?,
                 skipped: row.get(9)?,
+                blocked: row.get(10)?,
             })
         })?
         .collect()
@@ -143,6 +147,8 @@ pub struct Change {
     keeps: Option<String>,
     note: Option<String>,
     chosen: bool,
+    /// It cannot be made, and so cannot be ticked.
+    blocked: bool,
     state: String,
     error: Option<String>,
 }
@@ -157,7 +163,8 @@ pub async fn changes(
             c,
             "SELECT count(*) FROM plan_change WHERE plan_id = ?1",
             // The ones that need a look come first.
-            "SELECT id, path, to_path, tags, keeps, note, is_chosen, state, error FROM plan_change
+            "SELECT id, path, to_path, tags, keeps, note, is_chosen, state, error, is_blocked
+             FROM plan_change
              WHERE plan_id = ?1 ORDER BY state = 'skipped' DESC, id",
             &[&plan],
             query.offset(),
@@ -174,6 +181,7 @@ pub async fn changes(
                     chosen: row.get(6)?,
                     state: row.get(7)?,
                     error: row.get(8)?,
+                    blocked: row.get(9)?,
                 })
             },
         )
@@ -199,14 +207,27 @@ pub async fn choose(
         let is_ready: Option<bool> = tx.query_row(sql, [plan], |row| row.get(0)).optional()?;
         if is_ready == Some(true) {
             let marks = vec!["?"; choice.changes.len()].join(", ");
+            // The changes of one folder go together, and one that cannot be
+            // made is never ticked.
             let which = if choice.changes.is_empty() {
                 String::new()
             } else {
-                format!("AND id IN ({marks})")
+                format!(
+                    "AND (id IN ({marks}) OR folder_id IN
+                         (SELECT folder_id FROM plan_change
+                          WHERE plan_id = ? AND id IN ({marks}) AND folder_id IS NOT NULL))"
+                )
             };
-            let sql = format!("UPDATE plan_change SET is_chosen = ? WHERE plan_id = ? {which}");
-            let values = [i64::from(choice.chosen), plan].into_iter();
-            tx.execute(&sql, params_from_iter(values.chain(choice.changes)))?;
+            let sql = format!(
+                "UPDATE plan_change SET is_chosen = ? AND NOT is_blocked WHERE plan_id = ? {which}"
+            );
+            let mut values = vec![i64::from(choice.chosen), plan];
+            if !choice.changes.is_empty() {
+                values.extend(&choice.changes);
+                values.push(plan);
+                values.extend(&choice.changes);
+            }
+            tx.execute(&sql, params_from_iter(values))?;
         }
         Ok(is_ready)
     });

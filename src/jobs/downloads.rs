@@ -22,6 +22,7 @@ use super::notices::NoticeJob;
 use super::torrents::{Attached, NOT_SET_UP, NotPicked, Picked, TorrentJob, TorrentPatience};
 use crate::contracts::{FileSharing, LibraryPath, Outcome, ProviderError, Transfer, TransferState};
 use crate::db::{Db, DbError};
+use crate::library::folder;
 use crate::library::incoming::{self, Original};
 use crate::library::moves::{self, Folders, Kind, Move, MoveError, Spot, free_place, holding};
 use crate::library::scan::unix_now;
@@ -2171,6 +2172,9 @@ fn bring_in(
     if !file.is_file() {
         return Err(MoveError::Gone(held.to_owned()));
     }
+    // The folder that the album has, and what its files say there.
+    let (sheet, stem) = folder::enter(db, &folders.music, track, sheet, template, true)?;
+    let sheet = &sheet;
     // Writing makes a copy, so a file that is shared with a torrent is only
     // changed if it has to be.
     let stays = uses_torrents
@@ -2193,7 +2197,7 @@ fn bring_in(
     }
     let ending = held.rsplit_once('.').map_or("", |(_, ending)| ending);
     let ending = ending.to_lowercase();
-    let path = LibraryPath::new(format!("{}.{ending}", sheet.path(template)))?;
+    let path = LibraryPath::new(format!("{stem}.{ending}"))?;
     let old_path: Option<String> = db.read_blocking(move |c| {
         let sql = "SELECT path FROM file WHERE id = ?1";
         c.query_row(sql, [existing], |row| row.get(0)).optional()

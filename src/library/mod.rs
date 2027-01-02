@@ -1,6 +1,7 @@
 //! The music folder and its index in the database.
 
 pub mod catalogue;
+pub mod folder;
 pub mod home;
 pub mod incoming;
 pub mod index;

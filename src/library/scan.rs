@@ -14,6 +14,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use super::catalogue;
+use super::folder;
 use super::index::{self, ReadFile};
 use super::tags;
 use crate::contracts::LibraryPath;
@@ -115,8 +116,16 @@ pub fn scan(
     let (plan, mut report) = plan(db, walk, accept_missing)?;
     let now = unix_now();
     db.write_blocking(super::people::merge_guests)?;
+    let moved: Vec<String> = { plan.moves.iter() }
+        .map(|(_, _, path)| path.to_string())
+        .collect();
     update_known_files(db, plan.moves, plan.returned, plan.lost, now)?;
+    let read: Vec<String> = { plan.to_read.iter() }
+        .map(|found| found.path.to_string())
+        .chain(moved)
+        .collect();
     report.unreadable = read_files(db, music_dir, plan.to_read, now, progress)?;
+    folder::after_scan(db, music_dir, read)?;
     Ok(report)
 }
 

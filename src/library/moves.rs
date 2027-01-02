@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::scan::{look_at, unix_now};
-use super::{home, index, lyrics};
+use super::{folder, home, index, lyrics};
 use crate::contracts::LibraryPath;
 use crate::db::{Db, DbError};
 
@@ -218,10 +218,17 @@ pub fn carry_out(db: &Db, folders: &Folders, step: &Move) -> Result<(), MoveErro
             step.to.path()
         )));
     }
-    lyrics::follow(&from, &to, step.leaves_lyrics);
+    follow_lyrics(step, &from, &to);
     finish(db, folders, id, step.clone())?;
     clean_up_after(folders, &step.from);
     Ok(())
+}
+
+/// A picture has no lyrics, though a text file can share its name.
+fn follow_lyrics(step: &Move, from: &Path, to: &Path) {
+    if step.kind != Kind::Rename || step.file.is_some() {
+        lyrics::follow(from, to, step.leaves_lyrics);
+    }
 }
 
 /// Files a file under another track, and leaves it where it is. All in one go:
@@ -311,6 +318,7 @@ fn finish(db: &Db, folders: &Folders, id: i64, step: Move) -> Result<(), MoveErr
                 index::store_file_as(tx, file, step.track, now)?;
                 if let Some(track) = step.track {
                     home::forget_deleted(tx, track)?;
+                    folder::arrived(tx, track)?;
                 }
                 let path = file.path.as_str();
                 if let Some(download) = step.download {
@@ -440,7 +448,7 @@ pub fn recover(db: &Db, folders: &Folders) -> Result<(), MoveError> {
                 fs::remove_file(&from).map_err(|error| MoveError::Failed(error.to_string()))?;
             }
             tracing::info!(from = %step.from.path(), to = %step.to.path(), "finishing an interrupted move");
-            lyrics::follow(&from, &to, step.leaves_lyrics);
+            follow_lyrics(&step, &from, &to);
             finish(db, folders, id, step)?;
         } else {
             tracing::info!(from = %step.from.path(), to = %step.to.path(), "dropping an interrupted move");

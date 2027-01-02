@@ -4,6 +4,14 @@
 
 - `vibedigger preview` ends with a summary of counts that show whether albums and songs are
   consistent, such as albums in several folders and songs owned twice.
+- Each album keeps its folder. New downloads and imports go into it, with the album title, album
+  artist, year and MusicBrainz release ID of the files that are there, not what the services say by
+  then. The upgrade stores the folder of each album whose files are all in one folder of its own, and
+  changes no file.
+- An edition that you have files of stays the one to complete, unless you choose another.
+- **Rename files** ticks the files of one album folder together, takes the folder's pictures along
+  when all its songs leave, and no longer adds `(2)` to a taken name. Such a file is left unticked.
+  When it runs on its own, it renames inside a stored folder and never moves it.
 - The upgrade turns off the automatic library tasks Merge editions, Surplus copies, Correct tags and
   Rename files, so that nothing changes your files by itself. Library care says so once. Lyrics stays
   as you set it. Turn the others on again in Settings.
