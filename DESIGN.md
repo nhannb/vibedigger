@@ -72,7 +72,8 @@ errors beside the field. Open the requested page after sign-in. Keep **Sign out*
 
 - Show artists as round portraits and releases as square covers.
 - If an artist has no picture, show their initials on a grooved disc.
-- Use another edition’s artwork or the album folder’s cover.jpg when catalogue art is absent.
+- When catalogue art is absent, use the album’s cover address. The server answers it with the folder’s
+  cover or folder picture, the front cover inside a song, or another edition’s artwork.
 - If a release has no cover, show its title on a plain sleeve.
 - Add music shows full-color album cards with the library grid and metadata style.
 - Keep titles and links outside the image.

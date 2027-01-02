@@ -2089,6 +2089,7 @@ dependencies = [
  "base64 0.22.1",
  "caseless",
  "difflib",
+ "futures-util",
  "getrandom 0.4.4",
  "lofty",
  "regex",

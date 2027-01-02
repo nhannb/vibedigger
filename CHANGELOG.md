@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Show an album's `folder.jpg`, `cover.png` or `folder.png`, and the cover inside its song files,
+  when it has no online cover.
 - `vibedigger preview` ends with a summary of counts that show whether albums and songs are
   consistent, such as albums in several folders and songs owned twice.
 - The summary of `vibedigger preview` lists folders whose files disagree in album, album artist, year
