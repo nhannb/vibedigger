@@ -22,7 +22,10 @@ folders. `main.rs::run_preview` passes a function that reads a file's tags.
   count as one); folders with pictures and no audio; owned albums with no cover address.
 - **M0-R3** For each folder whose files disagree in album, album artist, year or MusicBrainz release ID,
   the report lists the tag, each value and the number of files with it. A file without the value counts as
-  its own value. It also lists release IDs that appear in more than one folder.
+  its own value. It also lists release IDs that appear in more than one folder. A file that cannot be read
+  is listed under `unreadable_files` and is in neither list, because nothing is known about its tags.
+  With `--no-tags` no music file is opened: the artist lines have no `local` field, and the summary has
+  none of these entries. Any other option is refused.
 - **M0-R4** With `--plex`, the report also lists, for each folder, the number of Plex albums that its
   tracks belong to, and the Plex tracks whose file does not exist. Only GET requests are made. This needs a
   new read method on `contracts::MediaServer`, implemented in `providers/plex.rs`. Without `--plex`, or

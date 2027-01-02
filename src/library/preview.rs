@@ -17,11 +17,14 @@ use super::{
 use crate::rules::{discography::name_key, editions::family_key, songs::song_key};
 
 /// Output is one JSON object per artist, and then one with the summary. The
-/// callback only reads local-only releases and can also supply metadata from an
-/// offline inventory. Only the names in `music` are looked at.
+/// callback reads a file's tags, and can also supply them from an offline
+/// inventory. With `every_tag` the artist lines compare folder-only editions
+/// and the summary compares the tags of every file. Without it the callback is
+/// never called. In `music` itself only the names are looked at.
 pub fn report(
     database: &Path,
     music: &Path,
+    every_tag: bool,
     tags: impl Fn(i64, &str) -> Option<SongTags>,
     mut output: impl Write,
 ) -> anyhow::Result<()> {
@@ -33,6 +36,7 @@ pub fn report(
       CREATE INDEX temp.by_album ON track(album_id);
       CREATE INDEX temp.by_song ON track(song_id);",
     )?;
+    summary::folder_tags::prepare(&tx)?;
     let mut artists = tx.prepare("SELECT id,name FROM artist ORDER BY id")?;
     let mut rows = artists.query([])?;
     while let Some(row) = rows.next()? {
@@ -79,21 +83,27 @@ pub fn report(
                 }));
             }
         }
-        let local = editions(&tx, artist, &tags)?;
+        // All that it says rests on tags, so without them it is left out.
+        let local = every_tag
+            .then(|| editions(&tx, artist, &tags))
+            .transpose()?;
         let links: i64 = tx.query_row(
             "SELECT count(*) FROM temp.track t JOIN main.track m ON t.id=m.id
              WHERE t.song_id IS NOT m.song_id",
             [],
             |r| r.get(0),
         )?;
-        let report = json!({
+        let mut report = json!({
             "artist_id": artist, "artist": name, "links_changed": links,
             "covered_elsewhere_before": before.len(), "covered_elsewhere_after": after.len(),
-            "changes": impact, "local": local
+            "changes": impact
         });
+        if let Some(local) = local {
+            report["local"] = local.into();
+        }
         writeln!(output, "{report}")?;
     }
-    summary::write(&tx, music, &mut output)?;
+    summary::write(&tx, music, every_tag.then_some(&tags), &mut output)?;
     output.flush()?;
     Ok(())
 }
@@ -154,7 +164,10 @@ fn editions(
     while let Some(r) = rows.next()? {
         let e = evidence.entry(r.get(0)?).or_default();
         e.files += 1;
-        let Some(tag) = tags(r.get(1)?, r.get_ref(2)?.as_str()?) else {
+        let file: i64 = r.get(1)?;
+        let tag = tags(file, r.get_ref(2)?.as_str()?);
+        summary::folder_tags::remember(tx, file, tag.as_ref())?;
+        let Some(tag) = tag else {
             e.unreadable += 1;
             continue;
         };

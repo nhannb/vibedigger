@@ -79,7 +79,7 @@ music mount. The command does not start automatic maintenance.
 ## Preview recording and album matches
 
 Run `vibedigger preview > preview.ndjson` with the existing database and music folder available.
-The command opens the index read-only, reads tags for folder-only albums and compares recording
+The command opens the index read-only, reads the tags of the files and compares recording
 links in temporary tables. It skips migrations, scans, provider requests and maintenance.
 
 Each line but the last describes one artist. The coverage counts are track positions with a file on another
@@ -102,6 +102,19 @@ their lengths are at most 3 seconds apart and they share an ISRC, a recording ID
 main artist. Files come from the index, so scan first; picture folders come from the music folder.
 Run the same command again after a change to compare the counts, for
 example with `tail -n 1 preview.ndjson | jq '.summary | map_values(.count)'`.
+
+The summary also reads every file's tags. It lists each folder whose files disagree in album, album
+artist, year or MusicBrainz release ID, with each value and the number of files that have it. A
+`null` value counts the files without that tag or with one that cannot be used, such as a date with
+no year, two release IDs in one tag or an album that is not valid text. Values are compared exactly
+as written, so the same name in composed and decomposed Unicode ("é" as one character or as two)
+counts as two values, because a media server may tell them apart too. It lists release IDs found in
+more than one folder, and files that cannot be read, which are left out of both lists.
+
+Reading every file takes a while on a large library. `vibedigger preview --no-tags` opens no music
+file. It uses only the index and the names in the music folder. The lines for the artists then have
+no `local` list, and the summary has neither this part nor its three entries. Any other option is
+refused.
 
 ## Learn more
 

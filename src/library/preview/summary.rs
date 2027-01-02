@@ -9,17 +9,24 @@ use std::path::Path;
 use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
-use crate::library::tags::is_audio;
+use crate::library::tags::{SongTags, is_audio};
 use crate::rules::discography::name_key;
 use crate::rules::matching::disc_folder;
 use crate::rules::songs::{song_key, without_guests};
+
+pub(super) mod folder_tags;
 
 /// Two files whose lengths differ by more are not the same recording.
 const SAME_LENGTH_MS: i64 = 3000;
 const PRESENT: &str = "SELECT path FROM main.file WHERE missing_since IS NULL ORDER BY path";
 const PICTURE_ENDINGS: &[&str] = &["bmp", "gif", "jpeg", "jpg", "png", "tif", "tiff", "webp"];
 
-pub fn write(tx: &Transaction<'_>, music: &Path, out: &mut impl Write) -> anyhow::Result<()> {
+pub fn write(
+    tx: &Transaction<'_>,
+    music: &Path,
+    tags: Option<&impl Fn(i64, &str) -> Option<SongTags>>,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
     tx.execute_batch(
         "CREATE TEMP TABLE folder (name TEXT PRIMARY KEY) WITHOUT ROWID;
          CREATE TEMP TABLE same (key TEXT NOT NULL, ms INTEGER NOT NULL, file INTEGER NOT NULL);",
@@ -95,6 +102,10 @@ pub fn write(tx: &Transaction<'_>, music: &Path, out: &mut impl Write) -> anyhow
         }))?;
     }
     list.close()?;
+
+    if let Some(tags) = tags {
+        folder_tags::write(tx, tags, out)?;
+    }
     writeln!(out, "}}}}")?;
     Ok(())
 }
@@ -112,11 +123,16 @@ impl<'a, W: Write> List<'a, W> {
     }
 
     fn push(&mut self, item: &Value) -> io::Result<()> {
+        write!(self.item()?, "{item}")
+    }
+
+    /// Where to write the next item, for one that is written in parts.
+    fn item(&mut self) -> io::Result<&mut W> {
         if self.count > 0 {
             write!(self.out, ",")?;
         }
         self.count += 1;
-        write!(self.out, "{item}")
+        Ok(self.out)
     }
 
     fn close(self) -> io::Result<()> {

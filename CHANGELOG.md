@@ -6,6 +6,8 @@
   when it has no online cover.
 - `vibedigger preview` ends with a summary of counts that show whether albums and songs are
   consistent, such as albums in several folders and songs owned twice.
+- The summary of `vibedigger preview` lists folders whose files disagree in album, album artist, year
+  or MusicBrainz release ID, and release IDs found in more than one folder.
 - The upgrade turns off the automatic library tasks Merge editions, Surplus copies, Correct tags and
   Rename files, so that nothing changes your files by itself. Library care says so once. Lyrics stays
   as you set it. Turn the others on again in Settings.

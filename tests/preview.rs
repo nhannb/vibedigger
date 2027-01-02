@@ -1,6 +1,7 @@
 //! Preview must work on an older, unchanged database, including stale links.
 #![allow(clippy::unwrap_used)]
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -39,6 +40,7 @@ fn reports_guest_conflict_and_common_release_without_writing() {
     preview::report(
         &path,
         dir.path(),
+        true,
         |_, _| {
             Some(SongTags {
                 release_mbid: Some("12345678-1234-1234-1234-123456789abc".into()),
@@ -201,6 +203,9 @@ fn the_summary_follows_the_artist_lines() {
         "albums_in_several_folders",
         "picture_only_folders",
         "albums_without_cover",
+        "unreadable_files",
+        "folders_with_different_tags",
+        "release_ids_in_several_folders",
     ] {
         assert_eq!(summary[name]["count"], 0, "{name}");
     }
@@ -460,6 +465,269 @@ fn a_folder_with_a_song_that_cannot_be_read_is_not_picture_only() {
     assert_eq!(
         shelf.summary()["picture_only_folders"],
         json!({"count": 1, "folders": ["Marlow/Notes"]})
+    );
+}
+
+const FIRST_ID: &str = "11111111-2222-3333-4444-aaaaaaaaaaaa";
+const SECOND_ID: &str = "99999999-2222-3333-4444-bbbbbbbbbbbb";
+
+fn tagged(album: &str, album_artist: &str, date: &str, release: Option<&str>) -> SongTags {
+    SongTags {
+        album: Some(album.into()),
+        album_artist: Some(album_artist.into()),
+        date: Some(date.into()),
+        release_mbid: release.map(Into::into),
+        ..Default::default()
+    }
+}
+
+/// The summary when the files hold these tags. Any other file cannot be read.
+fn summary_of(files: &[(&str, SongTags)]) -> Value {
+    let shelf = Shelf::new();
+    for (path, _) in files {
+        shelf.file(path, None, 200);
+    }
+    summary_with(&shelf, files)
+}
+
+fn summary_with(shelf: &Shelf, files: &[(&str, SongTags)]) -> Value {
+    let mut out = vec![];
+    preview::report(
+        &shelf.dir.path().join("vibedigger.db"),
+        &shelf.dir.path().join("music"),
+        true,
+        |_, path| {
+            let found = files.iter().find(|(name, _)| *name == path);
+            found.map(|(_, tags)| tags.clone())
+        },
+        &mut out,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let line: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    line["summary"].clone()
+}
+
+#[test]
+fn a_folder_where_one_file_has_no_release_id_is_listed() {
+    let with = tagged(
+        "Harbour Lights",
+        "The Paper Lanterns",
+        "2001",
+        Some(FIRST_ID),
+    );
+    let without = tagged("Harbour Lights", "The Paper Lanterns", "2001", None);
+    let summary = summary_of(&[
+        ("Paper/Harbour Lights/01.flac", with.clone()),
+        ("Paper/Harbour Lights/02.flac", with),
+        ("Paper/Harbour Lights/03.flac", without),
+    ]);
+    assert_eq!(
+        summary["folders_with_different_tags"],
+        json!({"count": 1, "folders": [{
+            "folder": "Paper/Harbour Lights",
+            "tags": [{"tag": "release_id", "values": [
+                {"value": null, "files": 1},
+                {"value": FIRST_ID, "files": 2}
+            ]}]
+        }]})
+    );
+}
+
+#[test]
+fn a_folder_lists_each_tag_that_its_files_disagree_in() {
+    let first = tagged("Salt Road", "Marlow Quay", "1999-03-01", Some(FIRST_ID));
+    let mut other = tagged("Salt Road (Deluxe)", "Marlow Quay & Friends", "2004", None);
+    other.release_mbid = Some(FIRST_ID.to_uppercase());
+    // Only the year of a date counts.
+    let same_year = tagged("Salt Road", "Marlow Quay", "1999", Some(FIRST_ID));
+    let summary = summary_of(&[
+        ("Marlow/Salt Road/CD1/01.flac", first.clone()),
+        ("Marlow/Salt Road/CD2/01.flac", other),
+        ("Marlow/Tides/01.flac", first),
+        ("Marlow/Tides/02.flac", same_year),
+    ]);
+    let listed = &summary["folders_with_different_tags"];
+    assert_eq!(listed["count"], 1);
+    assert_eq!(
+        listed["folders"][0],
+        json!({"folder": "Marlow/Salt Road", "tags": [
+            {"tag": "album", "values": [
+                {"value": "Salt Road", "files": 1},
+                {"value": "Salt Road (Deluxe)", "files": 1}
+            ]},
+            {"tag": "album_artist", "values": [
+                {"value": "Marlow Quay", "files": 1},
+                {"value": "Marlow Quay & Friends", "files": 1}
+            ]},
+            {"tag": "year", "values": [
+                {"value": "1999", "files": 1},
+                {"value": "2004", "files": 1}
+            ]}
+        ]})
+    );
+}
+
+#[test]
+fn a_release_id_in_two_folders_is_listed() {
+    let one = tagged(
+        "Harbour Lights",
+        "The Paper Lanterns",
+        "2001",
+        Some(FIRST_ID),
+    );
+    let discs = tagged("Salt Road", "Marlow Quay", "1999", Some(SECOND_ID));
+    let none = tagged("Loose", "Marlow Quay", "1999", None);
+    let summary = summary_of(&[
+        ("Paper/Harbour Lights/01.flac", one.clone()),
+        ("Paper/Singles/01.flac", one),
+        // Two discs are one folder.
+        ("Marlow/Salt Road/CD1/01.flac", discs.clone()),
+        ("Marlow/Salt Road/CD2/01.flac", discs),
+        // No ID is not an ID that folders share.
+        ("Marlow/A/01.flac", none.clone()),
+        ("Marlow/B/01.flac", none),
+    ]);
+    assert_eq!(
+        summary["release_ids_in_several_folders"],
+        json!({"count": 1, "releases": [{
+            "release_id": FIRST_ID,
+            "folders": ["Paper/Harbour Lights", "Paper/Singles"]
+        }]})
+    );
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_named_and_not_counted_as_without_tags() {
+    let shelf = Shelf::new();
+    for name in ["01", "02", "03"] {
+        shelf.file(&format!("Paper/Harbour Lights/{name}.flac"), None, 200);
+    }
+    // A file known as missing is not read at all.
+    shelf
+        .db
+        .execute(
+            "UPDATE file SET missing_since=1 WHERE path LIKE '%03.flac'",
+            [],
+        )
+        .unwrap();
+    let tags = tagged("Harbour Lights", "The Paper Lanterns", "2001", None);
+    let summary = summary_with(&shelf, &[("Paper/Harbour Lights/01.flac", tags)]);
+    assert_eq!(
+        summary["unreadable_files"],
+        json!({"count": 1, "files": ["Paper/Harbour Lights/02.flac"]})
+    );
+    assert_eq!(summary["folders_with_different_tags"]["count"], 0);
+}
+
+#[test]
+fn each_file_is_read_once() {
+    let shelf = Shelf::new();
+    // No provider lists this album, so its files are read for the artist's line too.
+    shelf.album(1, 1, "Harbour Lights", None);
+    shelf.track(1, 1, "The Paper Lanterns", "Tide");
+    shelf.file("Paper/Harbour Lights/01.flac", Some(1), 200);
+    shelf.file("Paper/Harbour Lights/02.flac", Some(1), 200);
+    shelf.file("loose.flac", None, 200);
+    let reads = RefCell::new(Vec::new());
+    let mut out = vec![];
+    preview::report(
+        &shelf.dir.path().join("vibedigger.db"),
+        &shelf.dir.path().join("music"),
+        true,
+        |_, path| {
+            reads.borrow_mut().push(path.to_owned());
+            path.ends_with("01.flac")
+                .then(|| tagged("Harbour Lights", "The Paper Lanterns", "2001", None))
+        },
+        &mut out,
+    )
+    .unwrap();
+    let mut reads = reads.into_inner();
+    reads.sort();
+    assert_eq!(
+        reads,
+        [
+            "Paper/Harbour Lights/01.flac",
+            "Paper/Harbour Lights/02.flac",
+            "loose.flac"
+        ]
+    );
+    // What was read for the artist's line is what the summary says.
+    let text = String::from_utf8(out).unwrap();
+    let artist: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(artist["local"][0]["unreadable"], 1);
+    let summary: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        summary["summary"]["unreadable_files"]["files"],
+        json!(["Paper/Harbour Lights/02.flac", "loose.flac"])
+    );
+}
+
+#[test]
+fn without_tags_the_entries_about_them_are_left_out() {
+    let shelf = Shelf::new();
+    shelf.file("loose.flac", None, 200);
+    let output = Command::new(env!("CARGO_BIN_EXE_vibedigger"))
+        .args(["preview", "--no-tags"])
+        .env("VIBEDIGGER_DATA_DIR", shelf.dir.path())
+        .env("VIBEDIGGER_MUSIC_DIR", shelf.dir.path().join("music"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    let summary = &line["summary"];
+    assert_eq!(summary["audio_files"]["count"], 1);
+    assert_eq!(summary["albums_without_cover"]["count"], 0);
+    for name in [
+        "unreadable_files",
+        "folders_with_different_tags",
+        "release_ids_in_several_folders",
+    ] {
+        assert!(summary.get(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn without_tags_no_music_file_is_opened() {
+    let shelf = Shelf::new();
+    // No provider lists this album. After a plain scan that is every album.
+    shelf.album(1, 1, "Harbour Lights", None);
+    shelf.track(1, 1, "The Paper Lanterns", "Tide");
+    shelf.file("Paper/Harbour Lights/01.flac", Some(1), 200);
+    let mut out = vec![];
+    preview::report(
+        &shelf.dir.path().join("vibedigger.db"),
+        &shelf.dir.path().join("music"),
+        false,
+        |_, path| panic!("opened {path}"),
+        &mut out,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let artist: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    // Left out, so that nothing reads as "no release ID" or "unreadable".
+    assert!(artist.get("local").is_none(), "{artist}");
+    assert_eq!(artist["artist"], "The Paper Lanterns");
+    assert_eq!(artist["links_changed"], 0);
+}
+
+#[test]
+fn an_unknown_option_is_refused_before_anything_is_read() {
+    let shelf = Shelf::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_vibedigger"))
+        .args(["preview", "--no-tag"])
+        .env("VIBEDIGGER_DATA_DIR", shelf.dir.path())
+        .env("VIBEDIGGER_MUSIC_DIR", shelf.dir.path().join("music"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("unknown option for preview: --no-tag"),
+        "{error}"
     );
 }
 
