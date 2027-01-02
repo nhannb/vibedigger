@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The cover route also uses online covers from Deezer, iTunes and Discogs, and keeps a copy of each.
+  A service that fails or cannot be reached is left alone for a while.
 - Show an album's `folder.jpg`, `cover.png` or `folder.png`, and the cover inside its song files,
   when it has no online cover.
 - `vibedigger preview` ends with a summary of counts that show whether albums and songs are

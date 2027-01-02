@@ -188,8 +188,13 @@ pub trait Clips: Provider {
 /// Fetches the pictures that other providers point to.
 pub trait Pictures: Provider {
     fn picture<'a>(&'a self, url: &'a str) -> Answer<'a, Outcome<Vec<u8>>>;
-    /// Whether a picture's host is so slow that a copy is worth keeping.
-    fn is_slow(&self, url: &str) -> bool;
+    /// Whether the address is on a picture host of a provider. Nothing else
+    /// is fetched.
+    fn serves(&self, url: &str) -> bool;
+    /// The address of the service's small picture, for cards and rows.
+    fn small(&self, url: &str) -> String {
+        url.to_owned()
+    }
 }
 
 /// Finds torrents.

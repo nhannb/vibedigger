@@ -128,9 +128,13 @@ Where one folder holds songs of several albums, the cover inside the song files 
 folder's picture. If the song files have no cover, vibedigger does not read them again for an hour,
 unless one of them changes.
 
-Some covers come from the Cover Art Archive, which answers slowly. vibedigger keeps a copy of each of
-these in the `covers` folder in the data folder and does not fetch it again. The folder uses at most
-200 MB; the oldest covers are removed first. You can delete the folder at any time. To see a cover that
+A service that fails is not asked for the same picture again for five minutes. One that cannot be
+reached at all is not asked for one minute.
+
+Some covers come from the Cover Art Archive, which answers slowly. vibedigger keeps a copy of each
+online cover that it fetches in the `covers` folder in the data folder and does not fetch it again.
+The folder uses at most 200 MB; the oldest covers are removed first. You can delete the folder
+at any time. To see a cover that
 changed at the Cover Art Archive, delete the folder and clear your browser's cache.
 
 ## Backups

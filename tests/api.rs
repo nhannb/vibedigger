@@ -21,7 +21,7 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::Tag;
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
-use tokio::time::{advance, pause, timeout};
+use tokio::time::{advance, pause, resume, timeout};
 use tower::ServiceExt;
 use vibedigger::contracts::{Answer, Outcome, Pictures, Provider, ProviderError};
 use vibedigger::db::Db;
@@ -613,8 +613,12 @@ impl Pictures for Gallery {
         })
     }
 
-    fn is_slow(&self, url: &str) -> bool {
-        url.starts_with("https://slow.test/")
+    fn serves(&self, url: &str) -> bool {
+        url.starts_with("https://slow.test/") || url.starts_with("https://other.test/")
+    }
+
+    fn small(&self, url: &str) -> String {
+        url.replace("/big", "/small")
     }
 }
 
@@ -1256,4 +1260,140 @@ async fn track_results_carry_a_file_id_and_can_be_asked_for_by_id() {
         (&json!(9), &json!(22), &json!(3))
     );
     assert_eq!(json(&router, "/api/tracks?id=999").await["total"], 0);
+}
+
+#[tokio::test]
+async fn a_request_that_failed_is_not_repeated_for_five_minutes() {
+    let wall = Wall::new(&[("https://slow.test/a", None)]).await;
+    wall.online(3, "https://slow.test/a").await;
+    wall.shows_nothing(3).await;
+    wall.shows_nothing(3).await;
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
+    pause();
+    advance(Duration::from_secs(5 * 60 + 1)).await;
+    resume();
+    wall.shows_nothing(3).await;
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_service_that_cannot_be_reached_is_left_alone_for_a_minute() {
+    let wall = Wall::new(&[
+        ("https://slow.test/4", Some(jpeg("four"))),
+        ("https://other.test/5", Some(jpeg("five"))),
+    ])
+    .await;
+    wall.more_albums().await;
+    wall.online(3, "https://slow.test/3").await;
+    wall.online(4, "https://slow.test/4").await;
+    wall.online(5, "https://other.test/5").await;
+    wall.gallery.blocked.store(true, Ordering::Relaxed);
+    wall.shows_nothing(3).await;
+    wall.shows_nothing(4).await;
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
+    wall.gallery.blocked.store(false, Ordering::Relaxed);
+    // Another service is still asked.
+    wall.shows(5, "image/jpeg", &jpeg("five")).await;
+    pause();
+    advance(Duration::from_secs(61)).await;
+    resume();
+    wall.shows(4, "image/jpeg", &jpeg("four")).await;
+}
+
+#[tokio::test]
+async fn requests_that_waited_do_not_ask_a_service_that_has_just_failed() {
+    let wall = Wall::new(&[]).await;
+    wall.more_albums().await;
+    for album in [3, 4, 5, 6] {
+        let url = format!("https://slow.test/{album}");
+        let sql = "UPDATE album SET cover_url = ?2 WHERE id = ?1";
+        let row = (album, url);
+        wall.db
+            .write(move |tx| tx.execute(sql, rusqlite::params![row.0, row.1]))
+            .await
+            .unwrap();
+    }
+    wall.gallery.blocked.store(true, Ordering::Relaxed);
+    wall.gallery.stuck.store(true, Ordering::Relaxed);
+    let mut asking: Vec<_> = [3, 4, 5, 6].map(|album| wall.crowd(album, 1)).into();
+    while wall.gallery.asked.lock().unwrap().len() < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    wall.gallery.stuck.store(false, Ordering::Relaxed);
+    for asking in &mut asking {
+        let answer = Wall::answers(asking, 1).await;
+        assert_eq!(answer[0].status(), StatusCode::NOT_FOUND);
+    }
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_kept_picture_is_served_while_its_service_fails() {
+    let wall = Wall::new(&[("https://slow.test/a", Some(jpeg("kept")))]).await;
+    wall.online(3, "https://slow.test/a").await;
+    wall.shows(3, "image/jpeg", &jpeg("kept")).await;
+    wall.gallery.blocked.store(true, Ordering::Relaxed);
+    wall.shows(3, "image/jpeg", &jpeg("kept")).await;
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_card_asks_for_the_small_picture() {
+    let wall = Wall::new(&[
+        ("https://slow.test/big", Some(jpeg("big"))),
+        ("https://slow.test/small", Some(jpeg("small"))),
+    ])
+    .await;
+    wall.online(3, "https://slow.test/big").await;
+    let request = Request::get("/api/albums/3/cover?size=small");
+    let request = request.body(Body::empty()).unwrap();
+    let answer = wall.router.clone().oneshot(request).await.unwrap();
+    let body = to_bytes(answer.into_body(), 100).await.unwrap();
+    assert_eq!(&body[..], &jpeg("small")[..]);
+    wall.shows(3, "image/jpeg", &jpeg("big")).await;
+    // A local picture is what it is.
+    wall.song(1, "a/01.mp3").await;
+    wall.write("a/cover.jpg", &jpeg("local"));
+    let small = Request::get("/api/albums/1/cover?size=small");
+    let answer = wall
+        .router
+        .clone()
+        .oneshot(small.body(Body::empty()).unwrap());
+    let body = to_bytes(answer.await.unwrap().into_body(), 100)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], &jpeg("local")[..]);
+}
+
+#[tokio::test]
+async fn a_long_address_is_kept_too() {
+    let long: &'static str = format!("https://slow.test/{}", "a".repeat(400)).leak();
+    let wall = Wall::new(&[(long, Some(jpeg("long")))]).await;
+    wall.online(3, long).await;
+    wall.shows(3, "image/jpeg", &jpeg("long")).await;
+    wall.shows(3, "image/jpeg", &jpeg("long")).await;
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_reader_that_waits_for_two_slots_leaves_the_free_one_to_a_fetch() {
+    let wall = Wall::new(&[("https://slow.test/a", Some(jpeg("online")))]).await;
+    wall.online(3, "https://slow.test/a").await;
+    wall.embedded(
+        1,
+        "a/01.mp3",
+        &[(PictureType::CoverFront, large(1024 * 1024))],
+    )
+    .await;
+    // Three pictures wait to be sent, and a fourth file waits to be read.
+    let mut asking = wall.crowd(1, 4);
+    let _held = Wall::answers(&mut asking, 3).await;
+    let fourth = timeout(Duration::from_millis(500), asking.join_next()).await;
+    assert!(fourth.is_err());
+    // Less than the 30 seconds after which a stalled picture is given up.
+    let picture = jpeg("online");
+    let online = wall.shows(3, "image/jpeg", &picture);
+    let online = timeout(Duration::from_secs(10), online).await;
+    online.expect("the fetch waited behind the reader");
 }

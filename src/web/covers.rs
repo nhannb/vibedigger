@@ -1,12 +1,12 @@
 //! Album covers: the pictures beside and inside the music files, and the ones
-//! online. A copy of each picture from a slow host is kept, so that it is
+//! online. A copy of each picture from a service is kept, so that it is
 //! fetched once and not again on every visit.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,7 +24,7 @@ use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use rusqlite::Connection;
 use serde::Deserialize;
-use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedSemaphorePermit, Semaphore, TryAcquireError};
 use tokio::time::{Instant, sleep_until};
 use tower_http::services::ServeFile;
 
@@ -39,6 +39,12 @@ const LARGEST_KEPT: usize = 1024 * 1024;
 /// A file takes a block of the disk, even an empty one.
 const BLOCK: u64 = 4096;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// A request that failed is not repeated for this long.
+const AFTER_A_FAILURE: Duration = Duration::from_secs(5 * 60);
+/// A service that cannot be reached is left alone for this long.
+const LEFT_ALONE: Duration = Duration::from_secs(60);
+/// A file name must be shorter than 256 bytes.
+const LONGEST_NAME: usize = 200;
 /// So many pictures are held in memory at once, from any source. One that is
 /// on the disk is sent piece by piece and counts for nothing.
 const BODIES: usize = 4;
@@ -76,17 +82,32 @@ pub struct Covers {
     /// Reading the pictures inside a file takes the memory for all of them, so
     /// one file is read at a time.
     reading: Arc<Semaphore>,
+    /// Tells the one reader that waits that places were given back.
+    freed: Arc<Notify>,
     /// So that two requests for one cover fetch it once.
     fetching: Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>,
     /// The sets of song files that hold no picture, and until when to believe it.
     bare: Mutex<HashMap<u64, Instant>>,
+    /// The addresses whose request failed, and until when not to repeat it.
+    failed: Mutex<HashMap<PathBuf, Instant>>,
+    /// The same for the hosts that could not be reached.
+    down: Mutex<HashMap<String, Instant>>,
     stored: AtomicUsize,
 }
 
 /// The places that a picture in memory takes, until it is dropped.
 struct Slot {
-    _body: OwnedSemaphorePermit,
+    body: Option<OwnedSemaphorePermit>,
     _fetch: Option<OwnedSemaphorePermit>,
+    freed: Arc<Notify>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // Free before the waiting reader is told.
+        self.body = None;
+        self.freed.notify_one();
+    }
 }
 
 /// A picture, with its type.
@@ -105,8 +126,11 @@ impl Covers {
             bodies: Arc::new(Semaphore::new(BODIES)),
             fetches: Arc::new(Semaphore::new(FETCHES)),
             reading: Arc::new(Semaphore::new(1)),
+            freed: Arc::default(),
             fetching: Mutex::default(),
             bare: Mutex::default(),
+            failed: Mutex::default(),
+            down: Mutex::default(),
             stored: AtomicUsize::new(0),
         })
     }
@@ -115,10 +139,28 @@ impl Covers {
     /// fetching one.
     async fn slot(&self, fetch: Option<OwnedSemaphorePermit>) -> Option<Slot> {
         let body = Arc::clone(&self.bodies).acquire_owned().await.ok()?;
-        Some(Slot {
-            _body: body,
+        Some(self.taken(body, fetch))
+    }
+
+    fn taken(&self, body: OwnedSemaphorePermit, fetch: Option<OwnedSemaphorePermit>) -> Slot {
+        Slot {
+            body: Some(body),
             _fetch: fetch,
-        })
+            freed: Arc::clone(&self.freed),
+        }
+    }
+
+    /// The places for reading a file. Only the holder of `reading` calls this.
+    /// It does not queue for them: a queued request for two would also hold
+    /// back a fetch that needs only the one that is free.
+    async fn reading_places(&self) -> Option<Slot> {
+        loop {
+            match Arc::clone(&self.bodies).try_acquire_many_owned(PER_READING) {
+                Ok(places) => return Some(self.taken(places, None)),
+                Err(TryAcquireError::NoPermits) => self.freed.notified().await,
+                Err(TryAcquireError::Closed) => return None,
+            }
+        }
     }
 
     /// The front cover inside the first of these files that has one.
@@ -132,13 +174,12 @@ impl Covers {
         if is_bare() {
             return None;
         }
-        let places = Arc::clone(&self.bodies).acquire_many_owned(PER_READING);
-        let mut places = places.await.ok()?;
         let one = Arc::clone(&self.reading).acquire_owned().await.ok()?;
         // Another request may have read them while this one waited.
         if is_bare() {
             return None;
         }
+        let mut places = self.reading_places().await?;
         let read = tokio::task::spawn_blocking(move || {
             // Held until the reading ends, also when nobody waits for it.
             let _one = one;
@@ -151,12 +192,15 @@ impl Covers {
             });
             // The picture keeps one place. The tags are gone.
             let found = found.and_then(|bytes| {
+                let body = places.body.as_mut()?.split(1)?;
                 let slot = Slot {
-                    _body: places.split(1)?,
+                    body: Some(body),
                     _fetch: None,
+                    freed: Arc::clone(&places.freed),
                 };
                 Some(Picture::Held(bytes.into(), slot))
             });
+            drop(places);
             (found, all_read)
         });
         let (found, all_read) = read.await.ok()?;
@@ -183,7 +227,7 @@ impl Covers {
             Some((kept, true)) => return Ok(kept),
             old => old.map(|(kept, _)| kept),
         };
-        let (bytes, slot) = match self.fetch(url).await {
+        let (bytes, slot) = match self.fetch(url, &file).await {
             Ok(Some(fetched)) => fetched,
             Ok(None) => (Bytes::new(), None),
             // An old copy is better than none.
@@ -197,23 +241,43 @@ impl Covers {
         })
     }
 
-    /// Asks the service, once there is a place for its answer.
-    async fn fetch(&self, url: &str) -> Result<Option<(Bytes, Option<Slot>)>, ProviderError> {
+    /// Asks the service, once there is a place for its answer, unless that
+    /// failed a short while ago. `file` stands for the address.
+    async fn fetch(
+        &self,
+        url: &str,
+        file: &Path,
+    ) -> Result<Option<(Bytes, Option<Slot>)>, ProviderError> {
+        let host = host(url);
+        let left_alone = || {
+            let just_failed =
+                is_waiting(&locked(&self.down), host) || is_waiting(&locked(&self.failed), file);
+            let error = || ProviderError::Unreachable("failed a short while ago".into());
+            if just_failed { Err(error()) } else { Ok(()) }
+        };
+        left_alone()?;
         let closed = || ProviderError::Unreachable("shutting down".into());
         let fetch = Arc::clone(&self.fetches).acquire_owned().await;
         let slot = self.slot(Some(fetch.map_err(|_| closed())?)).await;
         let slot = slot.ok_or_else(closed)?;
-        match self.pictures.picture(url).await {
-            Outcome::Results(bytes) if bytes.len() > LARGEST_FETCHED => Err(
-                ProviderError::BadResponse("the picture is too large".into()),
-            ),
-            Outcome::Results(bytes) if kind(&bytes).is_some() => {
-                Ok(Some((bytes.into(), Some(slot))))
+        // The service may have failed while this request waited.
+        left_alone()?;
+        let error = match self.pictures.picture(url).await {
+            Outcome::Results(bytes) if bytes.len() > LARGEST_FETCHED => {
+                ProviderError::BadResponse("the picture is too large".into())
             }
-            Outcome::Results(_) => Err(ProviderError::BadResponse("not a picture".into())),
-            Outcome::Empty => Ok(None),
-            Outcome::AccessError(error) => Err(error),
+            Outcome::Results(bytes) if kind(&bytes).is_some() => {
+                return Ok(Some((bytes.into(), Some(slot))));
+            }
+            Outcome::Results(_) => ProviderError::BadResponse("not a picture".into()),
+            Outcome::Empty => return Ok(None),
+            Outcome::AccessError(error) => error,
+        };
+        if matches!(error, ProviderError::Unreachable(_)) {
+            remember(&mut locked(&self.down), host.to_owned(), LEFT_ALONE);
         }
+        remember(&mut locked(&self.failed), file.to_owned(), AFTER_A_FAILURE);
+        Err(error)
     }
 
     /// Whether the picture is on the disk now.
@@ -297,6 +361,12 @@ fn holds_other_albums(c: &Connection, album: i64, folder: &str) -> rusqlite::Res
     Ok(false)
 }
 
+/// The service that an address belongs to.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
 /// The kept answer, which is `None` where the host has no picture, and whether
 /// it can be used without asking again.
 async fn kept(file: &Path) -> Option<(Option<Picture>, bool)> {
@@ -358,7 +428,17 @@ fn name(url: &str) -> String {
             '_'
         }
     };
-    from_path.chars().map(safe).collect()
+    let mut name: String = from_path.chars().map(safe).collect();
+    if name.len() > LONGEST_NAME {
+        // The start, and an FNV-1a sum of all of it. Only letters, digits,
+        // `-` and `_` are left, so any place is a character boundary.
+        let sum = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+            (sum ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        name.truncate(LONGEST_NAME - 17);
+        name.push_str(&format!("_{sum:016x}"));
+    }
+    name
 }
 
 fn kind(bytes: &[u8]) -> Option<&'static str> {
@@ -370,11 +450,18 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+#[derive(Deserialize)]
+pub struct Size {
+    /// `small` for cards and rows.
+    size: Option<String>,
+}
+
 /// The album's picture files, its songs' pictures, then its online cover and
 /// those of its other editions. A source that fails is skipped.
 pub async fn album_cover(
     State(app): State<App>,
     Id(id): Id<i64>,
+    Query(size): Query<Size>,
     request: Request,
 ) -> Result<Response, Failure> {
     let (songs, addresses) = app
@@ -438,9 +525,13 @@ pub async fn album_cover(
             }
         }
     }
-    for address in addresses {
+    let is_small = size.size.as_deref() == Some("small");
+    for mut address in addresses {
+        if is_small {
+            address = app.covers.pictures.small(&address);
+        }
         // Only a host that a provider names. A page is not a picture.
-        if app.covers.pictures.is_slow(&address)
+        if app.covers.pictures.serves(&address)
             && let Ok(Some(found)) = app.covers.online(&address).await
             && let Some(answer) = send(found, &parts, AN_HOUR).await
         {
@@ -504,7 +595,17 @@ fn picture_file(folder: &Path) -> Option<(PathBuf, &'static str)> {
 }
 
 fn front_cover(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    let opened = fs::File::open(file)?;
+    front_cover_in(fs::File::open(file)?)
+}
+
+fn front_cover_in(opened: impl Read + Seek) -> io::Result<Option<Vec<u8>>> {
+    // The tag reader's own errors do not tell a damaged file from a disk or a
+    // share that failed, so the reads are watched.
+    let mut failed = false;
+    let opened = Watched {
+        file: opened,
+        failed: &mut failed,
+    };
     // A damaged file must not stop the app.
     let found = catch_unwind(AssertUnwindSafe(|| {
         let options = ParseOptions::new().read_properties(false);
@@ -529,7 +630,35 @@ fn front_cover(file: &Path) -> io::Result<Option<Vec<u8>>> {
         data.shrink_to_fit();
         Some(data)
     }));
-    Ok(found.ok().flatten())
+    match found.ok().flatten() {
+        None if failed => Err(io::Error::other("the file could not be read")),
+        found => Ok(found),
+    }
+}
+
+/// Notes a read that failed.
+struct Watched<'a, R> {
+    file: R,
+    failed: &'a mut bool,
+}
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let read = self.file.read(into);
+        if read
+            .as_ref()
+            .is_err_and(|error| error.kind() != io::ErrorKind::Interrupted)
+        {
+            *self.failed = true;
+        }
+        read
+    }
+}
+
+impl<R: Seek> Seek for Watched<'_, R> {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
 }
 
 /// `None` if it is a file that can no longer be read.
@@ -636,7 +765,7 @@ pub async fn cover(
 ) -> Result<Response, Failure> {
     // Only addresses that the provider knows, or anyone could make the server
     // fetch anything.
-    if !app.covers.pictures.is_slow(&wanted.url) {
+    if !app.covers.pictures.serves(&wanted.url) {
         return Err(Failure::NotFound);
     }
     let (parts, _) = request.into_parts();
@@ -657,6 +786,58 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// Gives its bytes up to a place, and then cannot be read.
+    struct Breaks(io::Cursor<Vec<u8>>, u64);
+
+    impl Read for Breaks {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let left = self.1.saturating_sub(self.0.position());
+            if left == 0 {
+                return Err(io::Error::other("the disk failed"));
+            }
+            let most = into.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+            self.0.read(&mut into[..most])
+        }
+    }
+
+    impl Seek for Breaks {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    /// An MP3 file with a front cover of 100 000 bytes.
+    fn song_with_a_cover() -> Vec<u8> {
+        let mut frame = b"\x00image/jpeg\x00\x03\x00\xff\xd8\xff".to_vec();
+        frame.resize(100_000, 7);
+        let mut tag = b"APIC".to_vec();
+        tag.extend(u32::try_from(frame.len()).unwrap().to_be_bytes());
+        tag.extend([0, 0]);
+        tag.extend(&frame);
+        let mut file = b"ID3\x03\x00\x00".to_vec();
+        file.extend([21, 14, 7, 0].map(|shift| u8::try_from((tag.len() >> shift) & 0x7f).unwrap()));
+        file.extend(&tag);
+        for _ in 0..4 {
+            file.extend(b"\xff\xfb\x90\x64");
+            file.extend([0; 413]);
+        }
+        file
+    }
+
+    #[test]
+    fn a_read_that_fails_partway_is_an_error_and_not_a_file_without_a_picture() {
+        let song = song_with_a_cover();
+        let whole = front_cover_in(io::Cursor::new(song.clone())).unwrap();
+        assert!(whole.is_some());
+        for place in [0, 5, 1000] {
+            let broken = Breaks(io::Cursor::new(song.clone()), place);
+            assert!(front_cover_in(broken).is_err(), "broke at {place}");
+        }
+        // A file that ends too soon is damaged, and stays so until it changes.
+        let short = io::Cursor::new(song[..1000].to_vec());
+        assert!(front_cover_in(short).unwrap().is_none());
+    }
 
     #[test]
     fn pruning_deletes_the_oldest_first() {
