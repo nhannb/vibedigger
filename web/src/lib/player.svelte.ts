@@ -59,5 +59,6 @@ function edit(run: () => void) {
 }
 
 export const removeSong = (i: number) => edit(() => session.removeSong(player, i));
+export const toggleShuffle = () => edit(() => session.toggleShuffle(player));
 export const moveSong = (i: number, by: number) => edit(() => session.moveSong(player, i, by));
 export const forget = (file: number) => edit(() => session.forget(player, file));

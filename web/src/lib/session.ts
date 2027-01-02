@@ -8,6 +8,8 @@ import {
   MAX,
   move,
   remove,
+  shuffled,
+  unshuffled,
   type Queue,
   type Song,
 } from "./queue.ts";
@@ -231,6 +233,11 @@ export function moveSong(session: Session, i: number, by: number) {
   session.queue = move(session.queue, i, by);
 }
 
+export function toggleShuffle(session: Session) {
+  const { queue } = session;
+  session.queue = queue.order ? unshuffled(queue) : shuffled(queue);
+}
+
 /** Ends a preview, or else clears the queue. */
 export function stop(session: Session) {
   if (session.preview) session.preview = undefined;
@@ -245,7 +252,7 @@ export function stop(session: Session) {
 
 /** What the browser keeps. A preview is not part of it. */
 export const write = ({ queue, time, volume }: Session) =>
-  JSON.stringify({ songs: queue.songs, at: queue.at, time, volume });
+  JSON.stringify({ ...queue, time, volume });
 
 const id = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
 const text = (value: unknown) => typeof value === "string";
@@ -265,26 +272,23 @@ function isSong(song: Song) {
 /** The session of stored text, paused. Data that cannot be read is dropped. */
 export function read(stored: string | null): Session {
   try {
-    const { songs, at, time, volume } = JSON.parse(stored!);
+    const { songs, at, order, time, volume } = JSON.parse(stored!);
     const valid =
       Array.isArray(songs) &&
       songs.length <= MAX &&
       songs.every(isSong) &&
       (songs.length ? id(at) && at < songs.length : at === -1) &&
+      (order === undefined || (Array.isArray(order) && order.length <= MAX && order.every(id))) &&
       Number.isFinite(time) &&
       time >= 0 &&
       Number.isFinite(volume) &&
       volume >= 0 &&
       volume <= 1;
-    const unchecked = valid ? songs.filter((s: Song) => s.file !== undefined) : [];
-    if (valid)
-      return {
-        ...fresh(),
-        queue: { songs, at },
-        time,
-        volume,
-        unchecked: unchecked.map((s: Song) => s.track),
-      };
+    const queue = order === undefined ? { songs, at } : { songs, at, order };
+    if (valid) {
+      const unchecked = songs.filter((s: Song) => s.file !== undefined).map((s: Song) => s.track);
+      return { ...fresh(), queue, time, volume, unchecked };
+    }
   } catch {
     // Not JSON, or not an object.
   }

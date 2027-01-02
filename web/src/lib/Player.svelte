@@ -4,7 +4,17 @@
   import Cover from "./Cover.svelte";
   import { length } from "./format.ts";
   import Icon from "./Icon.svelte";
-  import { ended, failed, jumpTo, keep, player, previous, stop, toggle } from "./player.svelte.ts";
+  import {
+    ended,
+    failed,
+    jumpTo,
+    keep,
+    player,
+    previous,
+    stop,
+    toggle,
+    toggleShuffle,
+  } from "./player.svelte.ts";
   import Queue from "./Queue.svelte";
   import { picker } from "./playlists.svelte.ts";
   import { fileFor } from "./queue.ts";
@@ -46,8 +56,6 @@
   }
 
   function playPause() {
-    // An element that failed to load is loaded again.
-    if (!player.playing && audio?.error) player.turn++;
     toggle();
   }
 
@@ -203,6 +211,17 @@
 
       <div class="transport">
         <div class="buttons">
+          <button
+            type="button"
+            class={["icon-action", player.queue.order && "on"]}
+            title="Shuffle"
+            aria-label="Shuffle"
+            aria-pressed={player.queue.order !== undefined}
+            disabled={!song}
+            onclick={toggleShuffle}
+          >
+            <Icon name="shuffle" />
+          </button>
           <button
             type="button"
             class="icon-action"
@@ -369,6 +388,9 @@
   }
   .extra {
     justify-content: flex-end;
+  }
+  .buttons :global(.on) {
+    color: var(--accent-text);
   }
   .main {
     display: grid;
