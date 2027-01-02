@@ -492,7 +492,7 @@ mod tests {
         names
     }
 
-    const LATEST: i64 = 21;
+    const LATEST: i64 = 22;
 
     #[test]
     fn older_databases_are_copied_and_then_migrated() {
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn nothing_is_migrated_without_a_copy() {
         // The folder cannot be made, and then the copy cannot get its name.
-        for blocked in ["backups", "backups/before-schema-18-to-21.db/in-the-way"] {
+        for blocked in ["backups", "backups/before-schema-18-to-22.db/in-the-way"] {
             let folder = tempfile::tempdir().unwrap();
             let file = old_database(folder.path(), 18);
             let blocked = folder.path().join(blocked);
@@ -594,7 +594,7 @@ mod tests {
             let file = old_database(folder.path(), 18);
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
             drop(Db::open(&file).unwrap());
-            let copy = folder.path().join("backups/before-schema-18-to-21.db");
+            let copy = folder.path().join("backups/before-schema-18-to-22.db");
             let found = std::fs::metadata(copy).unwrap().permissions().mode();
             assert_eq!(found & 0o777, mode);
         }
@@ -664,7 +664,7 @@ mod tests {
         .unwrap();
         assert!(Db::open(&file).is_err());
         assert_eq!(version(&file), 20);
-        let copy = folder.path().join("backups/before-schema-20-to-21.db");
+        let copy = folder.path().join("backups/before-schema-20-to-22.db");
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 1);
 
         c.execute_batch(
@@ -676,7 +676,7 @@ mod tests {
         std::fs::write(
             folder
                 .path()
-                .join("backups/before-schema-20-to-21.db.unfinished"),
+                .join("backups/before-schema-20-to-22.db.unfinished"),
             "half",
         )
         .unwrap();
@@ -692,7 +692,7 @@ mod tests {
         drop(c);
         drop(Db::open(&file).unwrap());
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 3);
-        assert_eq!(copies(folder.path()), ["before-schema-20-to-21.db"]);
+        assert_eq!(copies(folder.path()), ["before-schema-20-to-22.db"]);
     }
 
     #[test]
@@ -706,8 +706,8 @@ mod tests {
                     one.join().unwrap().unwrap();
                 }
             });
-            assert_eq!(copies(folder.path()), ["before-schema-18-to-21.db"]);
-            let copy = folder.path().join("backups/before-schema-18-to-21.db");
+            assert_eq!(copies(folder.path()), ["before-schema-18-to-22.db"]);
+            let copy = folder.path().join("backups/before-schema-18-to-22.db");
             assert_eq!(version(&copy), 18);
         }
     }
