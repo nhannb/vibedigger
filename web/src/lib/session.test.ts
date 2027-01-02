@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { fill, type Listed } from "./queue.ts";
 import {
   action,
+  clear,
   ended,
   failed,
   fresh,
@@ -10,6 +11,7 @@ import {
   keeper,
   moveSong,
   needsFile,
+  next,
   play,
   played,
   preview,
@@ -343,4 +345,30 @@ test("the controls after a stop on an error take back what was said (M4-R7)", ()
     control(session);
     assert.equal(session.message, "");
   }
+});
+
+test("Next leaves a paused player paused, as Previous does (M4-R1)", () => {
+  const session = many(0);
+  toggle(session);
+  next(session);
+  assert.deepEqual([session.queue.at, session.playing], [1, false]);
+  toggle(session);
+  next(session);
+  assert.deepEqual([session.queue.at, session.playing], [2, true]);
+});
+
+test("Next on the last song stays there (M4-R1)", () => {
+  const session = many(6);
+  next(session);
+  session.time = 9;
+  next(session);
+  assert.deepEqual([session.queue.at, session.time, session.playing], [7, 9, true]);
+});
+
+test("Clear empties the queue and leaves a preview playing (M4-R4)", () => {
+  const session = many(3);
+  preview(session, { key: "k", title: "Clip", url: "/clip", own: false });
+  clear(session);
+  assert.equal(session.queue.songs.length, 0);
+  assert.deepEqual([session.preview?.key, session.playing], ["k", true]);
 });
