@@ -160,10 +160,12 @@ unit with its input and stack the fields on phones.
 - One player stays fixed at the viewport bottom across pages until the listener clears the queue.
   From left to right: cover, title, artist and album links; shuffle, previous, play or pause and next above
   the seek bar with elapsed and total time; the queue button with the number of songs to come, and
-  volume. Previous starts a song again after its first 3 seconds. Shuffle mixes the songs to come,
+  volume, whose slider a narrow screen leaves out. Previous starts a song again after its first 3 seconds.
+  Next and Previous leave a paused player paused. Shuffle mixes the songs to come,
   and turning it off restores their order. It is colored while on, also after Shuffle on a playlist. A message of the player stands above it.
 - The queue panel opens above the player, marks the playing song, and jumps, moves, removes or
-  clears. Escape closes it and returns focus to its button. Song changes are announced politely.
+  clears. Tab goes from its button into it. Escape closes it and returns focus to its button,
+  unless a field or a dialog has the focus. When the last song goes, the page takes the focus. Song changes are announced politely.
 - Play on an album, a playlist or a track list queues that list from the clicked song, and it plays on
   across pages. Missing songs are left out. The browser keeps the queue and the position, and after a
   reload the player is paused.

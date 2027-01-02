@@ -50,6 +50,8 @@ export const toggle = () => {
 };
 export const previous = () => change(() => session.previous(player));
 
+export const next = () => change(() => session.next(player));
+export const clear = () => change(() => session.clear(player));
 export const jumpTo = (at: number) => change(() => session.jumpTo(player, at));
 
 /** Removing or moving the current song loads another only if the song changed. */

@@ -1,14 +1,15 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { get } from "./api.ts";
+  import { keepsEscape, place } from "./controls.ts";
   import Cover from "./Cover.svelte";
   import { initials, length } from "./format.ts";
   import Icon from "./Icon.svelte";
   import {
     ended,
     failed,
-    jumpTo,
     keep,
+    next,
     player,
     previous,
     resolve,
@@ -45,7 +46,10 @@
     if (!player.queue.songs.length) open = false;
   });
   function escape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !open) return;
+    if (event.key !== "Escape" || !open || event.defaultPrevented) return;
+    const at = event.target as HTMLElement;
+    const inDialog = at.closest?.("dialog") != null;
+    if (keepsEscape({ tag: at.tagName, type: (at as HTMLInputElement).type, inDialog })) return;
     open = false;
     queueButton?.focus();
   }
@@ -137,8 +141,13 @@
   function loaded() {
     ready = true;
     if (!audio) return;
-    total = Number.isFinite(audio.duration) ? audio.duration : 0;
+    measure();
     if (!player.preview && player.time > 0) audio.currentTime = player.time;
+  }
+
+  /** Also later: a browser may correct the length while the file comes in. */
+  function measure() {
+    total = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
   }
 
   function progress() {
@@ -166,6 +175,7 @@
   bind:this={audio}
   preload="metadata"
   onloadedmetadata={loaded}
+  ondurationchange={measure}
   ontimeupdate={progress}
   onplay={() => (player.playing = true)}
   onpause={() => {
@@ -189,7 +199,6 @@
 
 <div style:height={height + "px"}></div>
 <div class="player" bind:offsetHeight={height}>
-  {#if open}<div class="panel"><Queue /></div>{/if}
   <div role="status">
     {#if player.message}<p class="message">
         {player.message}
@@ -252,7 +261,7 @@
             title="Next"
             aria-label="Next"
             disabled={!song || !coming}
-            onclick={() => jumpTo(player.queue.at + 1)}
+            onclick={next}
           >
             <Icon name="next" />
           </button>
@@ -280,9 +289,8 @@
           <input
             type="range"
             min="0"
-            max={total || 1}
             step="1"
-            value={now}
+            {@attach (input) => place(input, total || 1, now)}
             disabled={!total}
             aria-label="Seek"
             aria-valuetext="{length(now * 1000)} of {length(total * 1000)}"
@@ -300,7 +308,9 @@
             onclick={() => (open = !open)}
           >
             <Icon name="queue" /> Queue · {coming}<span class="hidden"> songs to come</span>
-          </button>{/if}
+          </button>
+          <!-- Right after its button, so that Tab goes into it. -->
+          {#if open}<div class="panel"><Queue /></div>{/if}{/if}
         <button
           type="button"
           class="icon-action"
@@ -447,6 +457,15 @@
     .transport {
       grid-column: 1 / -1;
       grid-row: 2;
+    }
+  }
+  /* A phone has its own volume keys, and no room for a slider. */
+  @media (max-width: 47.5rem) {
+    .bar {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .volume {
+      display: none;
     }
   }
 </style>

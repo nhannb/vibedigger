@@ -2,13 +2,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
-  import { jumpTo, moveSong, player, removeSong, stop } from "./player.svelte.ts";
+  import { clear, jumpTo, moveSong, player, removeSong } from "./player.svelte.ts";
 
   let list = $state<HTMLOListElement>();
 
   /** A row that moves or goes takes the focus with it, so it is given back. */
   async function focus(row: number, button: string) {
     await tick();
+    if (!player.queue.songs.length) return leave();
     const rows = list?.children;
     if (!rows?.length) return;
     const item = rows[Math.min(row, rows.length - 1)];
@@ -16,6 +17,15 @@
       item.querySelector<HTMLButtonElement>(`.${button}:not(:disabled)`) ??
       item.querySelector<HTMLButtonElement>(".jump")
     )?.focus();
+  }
+
+  /** The queue is gone and its button with it, so the page takes the focus. */
+  const leave = () => document.getElementById("main")?.focus({ preventScroll: true });
+
+  async function empty() {
+    clear();
+    await tick();
+    leave();
   }
 
   function shift(i: number, by: number) {
@@ -31,7 +41,7 @@
 <section aria-label="Queue">
   <header>
     <h2>Queue</h2>
-    <button type="button" onclick={stop}>Clear</button>
+    <button type="button" onclick={empty}>Clear</button>
   </header>
   <ol bind:this={list}>
     {#each player.queue.songs as song, i (song.track)}

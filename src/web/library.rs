@@ -274,9 +274,12 @@ pub struct TrackHit {
 }
 
 /// The tracks that match a query. `by_id` says that one track is asked for.
-fn tracks_from(_by_id: bool) -> String {
+fn tracks_from(by_id: bool) -> String {
+    // `?6` is bound either way. An `OR` over both cases would scan every track.
+    let one = if by_id { "t.id = ?6" } else { "?6 = 0" };
     // Match literal substrings. A second copy of a track must not add a row.
-    "FROM track t JOIN album a ON a.id = t.album_id
+    format!(
+        "FROM track t JOIN album a ON a.id = t.album_id
     JOIN artist r ON r.id = a.artist_id
     WHERE (instr(lower(t.title), lower(?1)) > 0 OR (?5 AND (
         instr(lower(t.artist_credit), lower(?1)) > 0
@@ -289,9 +292,9 @@ fn tracks_from(_by_id: bool) -> String {
       WHEN ?4 GLOB '<[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4)<substr(?4,2)
       WHEN ?4 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' THEN substr(a.release_date,1,4) BETWEEN substr(?4,1,4) AND substr(?4,6)
       ELSE substr(a.release_date,1,4)=?4 END))
-      AND (?6 = 0 OR t.id = ?6)
+      AND {one}
       AND EXISTS (SELECT 1 FROM file f WHERE f.track_id = t.id AND f.missing_since IS NULL)"
-    .into()
+    )
 }
 
 pub async fn tracks(

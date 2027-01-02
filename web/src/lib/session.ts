@@ -223,6 +223,15 @@ export function previous(session: Session) {
   session.message = "";
 }
 
+/** Starts the song after, if there is one. A paused player stays paused, as with Previous. */
+export function next(session: Session) {
+  const queue = forward(session.queue);
+  if (!queue) return;
+  start(session, queue);
+  forgetFailures(session);
+  session.message = "";
+}
+
 /** Takes songs out. If the current one goes, the one after it takes its place. */
 function without(session: Session, queue: Queue) {
   const current = song(session);
@@ -255,15 +264,19 @@ export function toggleShuffle(session: Session) {
   session.queue = queue.order ? unshuffled(queue) : shuffled(queue);
 }
 
+/** Empties the queue. A preview that plays goes on. */
+export function clear(session: Session) {
+  start(session, empty);
+  forgetFailures(session);
+  session.unchecked = [];
+  session.message = "";
+  if (!session.preview) session.playing = false;
+}
+
 /** Ends a preview, or else clears the queue. */
 export function stop(session: Session) {
-  if (session.preview) session.preview = undefined;
-  else {
-    start(session, empty);
-    forgetFailures(session);
-    session.unchecked = [];
-    session.message = "";
-  }
+  if (!session.preview) return clear(session);
+  session.preview = undefined;
   session.playing = false;
 }
 
