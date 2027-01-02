@@ -119,4 +119,17 @@ mod tests {
         assert!(kept.exists());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), KEEP + 1);
     }
+
+    #[tokio::test]
+    async fn the_days_copy_is_as_private_as_the_database() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("test.db");
+        let db = Db::open(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let folder = root.path().join("backups");
+        back_up(&db, &folder).await.unwrap();
+        let copy = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
 }

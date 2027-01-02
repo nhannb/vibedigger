@@ -406,10 +406,11 @@ mod tests {
         // Version 20 is what a local experiment left: 19 and tables of its own.
         migrations().to_version(&mut c, version.min(19)).unwrap();
         c.execute_batch(
-            "INSERT INTO artist (id, name, name_key) VALUES (1, 'Air', 'air');
+            "INSERT INTO artist (id, name, name_key) VALUES (1, 'Nadia Quill', 'nadia quill');
              INSERT INTO album (id, artist_id, title, title_key, kind)
-             VALUES (1, 1, 'A', 'a', 'album');
-             INSERT INTO track (id, album_id, artist_credit, title) VALUES (1, 1, 'Air', 'T');
+             VALUES (1, 1, 'Harbour Lights', 'harbour lights', 'album');
+             INSERT INTO track (id, album_id, artist_credit, title)
+             VALUES (1, 1, 'Nadia Quill', 'Pier');
              INSERT INTO file (id, track_id, path, size, mtime_ns, added_at)
              VALUES (1, 1, 't.flac', 10, 0, 0);
              INSERT INTO playlist (id, name) VALUES (1, 'Mine');
@@ -500,7 +501,108 @@ mod tests {
             std::fs::write(&blocked, "a file").unwrap();
             assert!(Db::open(&file).is_err(), "{}", blocked.display());
             assert_eq!(version(&file), 18, "{}", blocked.display());
+            assert_eq!(leftovers(folder.path()), [""; 0], "{}", blocked.display());
         }
+    }
+
+    fn leftovers(folder: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(folder.join("backups")) else {
+            return Vec::new();
+        };
+        entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.contains("unfinished"))
+            .collect()
+    }
+
+    #[test]
+    fn a_copy_that_stops_halfway_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = old_database(folder.path(), 18);
+        // Enough rows for pages of their own, and then one of these is damaged.
+        let c = Connection::open(&file).unwrap();
+        c.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+             INSERT INTO setting (key, value) SELECT 'k' || i, hex(zeroblob(100)) FROM n;",
+        )
+        .unwrap();
+        let page: usize = c
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .unwrap();
+        drop(c);
+        let mut bytes = std::fs::read(&file).unwrap();
+        let last = bytes.len() - page;
+        bytes[last..].fill(0xff);
+        std::fs::write(&file, bytes).unwrap();
+
+        assert!(Db::open(&file).is_err());
+        assert_eq!(version(&file), 18);
+        assert_eq!(leftovers(folder.path()), [""; 0]);
+        assert!(copies(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn the_copy_is_as_private_as_the_database() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o600, 0o640] {
+            let folder = tempfile::tempdir().unwrap();
+            let file = old_database(folder.path(), 18);
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            drop(Db::open(&file).unwrap());
+            let copy = folder.path().join("backups/before-schema-18-to-21.db");
+            let found = std::fs::metadata(copy).unwrap().permissions().mode();
+            assert_eq!(found & 0o777, mode);
+        }
+    }
+
+    #[test]
+    fn a_row_that_points_nowhere_is_explained() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = old_database(folder.path(), 19);
+        let c = Connection::open(&file).unwrap();
+        c.pragma_update(None, "foreign_keys", false).unwrap();
+        c.execute(
+            "INSERT INTO playlist_song (playlist_id, track_id, position) VALUES (9, 9, 0)",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        let said = Db::open(&file).err().unwrap().to_string();
+        for part in [
+            "the database was not changed",
+            "PRAGMA foreign_key_check",
+            "playlist_song",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+    }
+
+    #[test]
+    fn stopping_a_large_half_applied_plan_does_not_take_long() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = old_database(folder.path(), 19);
+        let c = Connection::open(&file).unwrap();
+        c.execute_batch(
+            "BEGIN;
+             INSERT INTO plan (id, task, state, created_at) VALUES (1, 'rename', 'applying', 0);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000)
+             INSERT INTO plan_change (plan_id, file_id, path, size, mtime_ns, is_chosen)
+             SELECT 1, i, i || '.flac', 1, 1, 1 FROM n;
+             INSERT INTO file_op (batch, kind, from_path, to_path, state, file_id, created_at)
+             SELECT 1, 'rename', 'music/' || path, 'music/new ' || path, 'done', file_id, 0
+             FROM plan_change WHERE file_id <= 15000;
+             COMMIT;",
+        )
+        .unwrap();
+        drop(c);
+        let started = std::time::Instant::now();
+        drop(Db::open(&file).unwrap());
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "{took:?}");
+        let done = "SELECT count(*) FROM plan_change WHERE state = 'done'";
+        assert_eq!(one(&file, done), 15_000);
+        let skipped = "SELECT count(*) FROM plan_change WHERE state = 'skipped'";
+        assert_eq!(one(&file, skipped), 15_000);
     }
 
     #[test]
@@ -522,7 +624,7 @@ mod tests {
 
         c.execute_batch(
             "DELETE FROM playlist_song WHERE playlist_id = 9;
-             INSERT INTO artist (name, name_key) VALUES ('Beak', 'beak');",
+             INSERT INTO artist (name, name_key) VALUES ('Orla Fenn', 'orla fenn');",
         )
         .unwrap();
         // What a crash in the middle of copying leaves.
@@ -539,7 +641,7 @@ mod tests {
         assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 2);
 
         // The same names once more, as after a restore.
-        c.execute_batch("INSERT INTO artist (name, name_key) VALUES ('Can', 'can')")
+        c.execute_batch("INSERT INTO artist (name, name_key) VALUES ('Tam Roe', 'tam roe')")
             .unwrap();
         c.pragma_update(None, "user_version", 20).unwrap();
         drop(c);
