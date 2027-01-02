@@ -18,6 +18,7 @@
 - Use a Now playing view on a phone, and the lock screen and media keys.
 - Settings has four groups: Downloads, Library, Automation and Connections. A Save bar shows your
   unsaved changes, leaving with changes asks first, and each automatic task says what it changes.
+- Pick the download quality as Best, Balanced or Small, or set it yourself under Custom.
 
 ## [0.4.2]
 

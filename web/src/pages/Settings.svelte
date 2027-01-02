@@ -5,6 +5,7 @@
   import { changes } from "../lib/changes.ts";
   import Connections from "../lib/Connections.svelte";
   import { unsaved } from "../lib/leaving.svelte.ts";
+  import { apply, recognise, stays } from "../lib/presets.ts";
   import { leaveText, tasks, unusable } from "../lib/settings.ts";
 
   let { library }: { library: Library | undefined } = $props();
@@ -19,6 +20,28 @@
   let refused = $state("");
   let busy = $state(false);
   const count = $derived(saved && preferences ? changes(saved, preferences).length : 0);
+
+  /** The list and the limits stay open until a preset is picked, whatever the values become. */
+  let custom = $state(false);
+  const quality = $derived(
+    !preferences ? undefined : custom ? "Custom" : recognise($state.snapshot(preferences)),
+  );
+  $effect(() => {
+    if (preferences) custom = stays(custom, $state.snapshot(preferences));
+  });
+  const cards = [
+    [
+      "Best",
+      "24-bit FLAC first, then CD quality. Up to 500 MB a file, 50 MB a minute lossless and 3 MB lossy.",
+    ],
+    ["Balanced", "24-bit FLAC first, then CD quality, then MP3. Any 16-bit FLAC is good enough."],
+    ["Small", "MP3 320, then MP3 256."],
+    ["Custom", "Set the order and size limits yourself."],
+  ] as const;
+  function pick(name: (typeof cards)[number][0]) {
+    custom = name === "Custom";
+    if (preferences && name !== "Custom") apply(preferences, name);
+  }
 
   /** The connections are read once they are looked at, and then keep what is typed. */
   let seen = $state(false);
@@ -80,6 +103,7 @@
 
   function discard() {
     preferences = structuredClone(saved);
+    custom = false;
     refused = "";
     message = "Changes discarded.";
     void refocus();
@@ -141,6 +165,123 @@
       {#if preferences}
         <form bind:this={form} onsubmit={save} onfocusin={remember} oninput={() => (refused = "")}>
           {#if group === "Downloads"}
+            <fieldset class="presets">
+              <legend><h2>Quality</h2></legend>
+              <p class="quiet">
+                What to look for, best first. A file that is good enough is never replaced.
+              </p>
+              <div class="cards">
+                {#each cards as [name, about] (name)}
+                  <label class={["card", quality === name && "picked"]}>
+                    <input
+                      type="radio"
+                      name="quality"
+                      checked={quality === name}
+                      onchange={() => pick(name)}
+                    />
+                    <strong>{name}</strong>
+                    <span class="quiet">{about}</span>
+                  </label>
+                {/each}
+              </div>
+            </fieldset>
+
+            {#if quality === "Custom"}
+              <h2>Size limits</h2>
+              <section class="checks" aria-label="Size limits">
+                <div class="limits">
+                  <label>
+                    Track limit<span>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        name="max_mb"
+                        bind:value={preferences.max_mb}
+                      />MB
+                    </span>
+                  </label>
+                  <label>
+                    Lossless<span>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        name="lossless_mb_min"
+                        bind:value={preferences.lossless_mb_min}
+                      />MB/min
+                    </span>
+                  </label>
+                  <label>
+                    Lossy<span>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        name="lossy_mb_min"
+                        bind:value={preferences.lossy_mb_min}
+                      />MB/min
+                    </span>
+                  </label>
+                </div>
+                <p class="quiet">
+                  Automatic downloads use the lower limit. Only the track limit applies when
+                  duration is unknown.
+                </p>
+              </section>
+              <h2>Quality order</h2>
+              <p class="quiet">
+                The best comes first. Formats that are not on the list are not downloaded. Files
+                that are at least “good enough” are never replaced.
+              </p>
+              <div class="scroll">
+                <table>
+                  <thead><tr><th>Quality</th><th>Good enough</th><th></th></tr></thead>
+                  <tbody>
+                    {#each preferences.targets as target, place (target.label)}
+                      <tr>
+                        <td>{target.label}</td>
+                        <td>
+                          <input
+                            type="radio"
+                            name="good-enough"
+                            aria-label="{target.label} is good enough"
+                            value={place}
+                            bind:group={preferences.good_enough}
+                          />
+                        </td>
+                        <td class="actions">
+                          <button
+                            type="button"
+                            aria-label="Move {target.label} up"
+                            disabled={place === 0}
+                            onclick={() => move(place, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Move {target.label} down"
+                            disabled={place === preferences.targets.length - 1}
+                            onclick={() => move(place, 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            disabled={preferences.targets.length === 1}
+                            onclick={() => remove(place)}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+
             <h2>Download checks</h2>
             <section class="checks" aria-label="Download checks">
               <div class="verify">
@@ -166,98 +307,8 @@
                     : "New downloads will wait in Quarantine."}
                 </p>
               {/if}
-
-              <div class="limits">
-                <label>
-                  Track limit<span>
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      name="max_mb"
-                      bind:value={preferences.max_mb}
-                    />MB
-                  </span>
-                </label>
-                <label>
-                  Lossless<span>
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      name="lossless_mb_min"
-                      bind:value={preferences.lossless_mb_min}
-                    />MB/min
-                  </span>
-                </label>
-                <label>
-                  Lossy<span>
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      name="lossy_mb_min"
-                      bind:value={preferences.lossy_mb_min}
-                    />MB/min
-                  </span>
-                </label>
-              </div>
-              <p class="quiet">
-                Automatic downloads use the lower limit. Only the track limit applies when duration
-                is unknown.
-              </p>
             </section>
-            <h2>Quality order</h2>
-            <p class="quiet">
-              The best comes first. Formats that are not on the list are not downloaded. Files that
-              are at least “good enough” are never replaced.
-            </p>
-            <div class="scroll">
-              <table>
-                <thead><tr><th>Quality</th><th>Good enough</th><th></th></tr></thead>
-                <tbody>
-                  {#each preferences.targets as target, place (target.label)}
-                    <tr>
-                      <td>{target.label}</td>
-                      <td>
-                        <input
-                          type="radio"
-                          name="good-enough"
-                          aria-label="{target.label} is good enough"
-                          value={place}
-                          bind:group={preferences.good_enough}
-                        />
-                      </td>
-                      <td class="actions">
-                        <button
-                          type="button"
-                          aria-label="Move {target.label} up"
-                          disabled={place === 0}
-                          onclick={() => move(place, -1)}
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Move {target.label} down"
-                          disabled={place === preferences.targets.length - 1}
-                          onclick={() => move(place, 1)}
-                        >
-                          ↓
-                        </button>
-                        <button
-                          type="button"
-                          disabled={preferences.targets.length === 1}
-                          onclick={() => remove(place)}
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
+
             <h2>Torrents</h2>
             <p>
               <label>
@@ -496,6 +547,39 @@
       flex-direction: row;
       flex-wrap: wrap;
     }
+  }
+  .presets {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    max-width: 52rem;
+  }
+  .presets h2 {
+    margin-top: 0;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.7rem;
+  }
+  .card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 0.3rem 0.5rem;
+    padding: 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .card.picked {
+    border-color: var(--accent);
+  }
+  .card span {
+    grid-column: 1 / -1;
+    font-size: 0.85rem;
   }
   .checks {
     max-width: 40rem;
