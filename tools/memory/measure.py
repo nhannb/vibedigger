@@ -24,7 +24,19 @@ APP = Path(__file__).parents[2] / "target/release/vibedigger"
 ARTISTS, ALBUMS, SONGS = 1000, 10, 10
 SHARED_FILES = 10_000
 PORT = 18077
+# Albums with a cover: a picture file in the folder of each odd one, and a
+# picture inside a song of each even one.
+COVERED = 40
 LIMITS = {"idle": 30, "24 clients on lists": 50, "scan, search, import and preview": 100}
+
+
+def song_with_cover(picture: bytes) -> bytes:
+    """An MP3 file with an ID3v2.3 front cover."""
+    frame = b"\x00image/jpeg\x00\x03\x00" + picture
+    tag = b"APIC" + len(frame).to_bytes(4, "big") + bytes(2) + frame
+    size = bytes(len(tag) >> shift & 0x7F for shift in (21, 14, 7, 0))
+    sound = (b"\xff\xfb\x90\x64" + bytes(413)) * 4
+    return b"ID3\x03\x00\x00" + size + tag + sound
 
 
 def make_library(root: Path) -> None:
@@ -45,10 +57,18 @@ def make_library(root: Path) -> None:
                 track = (album - 1) * SONGS + n
                 name = f"Song {n} of a quite usual length"
                 file = folder / f"{n:02} {name}.mp3"
-                file.write_bytes(b"x")
+                if n == 1 and album <= COVERED and album % 2 == 0:
+                    # Large, as the worst that the app holds in memory.
+                    picture = b"\xff\xd8\xff" + bytes(4 * 1024 * 1024)
+                    file.write_bytes(song_with_cover(picture))
+                else:
+                    file.write_bytes(b"x")
                 tracks.append((track, album, f"Artist number {a}", name, n, 200_000 + n * 1000))
                 path = file.relative_to(root / "music").as_posix()
-                files.append((track, path, 1, file.stat().st_mtime_ns, 200_000 + n * 1000))
+                stat = file.stat()
+                files.append((track, path, stat.st_size, stat.st_mtime_ns, 200_000 + n * 1000))
+            if album <= COVERED and album % 2 == 1:
+                (folder / "folder.jpg").write_bytes(b"\xff\xd8\xff" + bytes(300 * 1024))
     db.executemany("INSERT INTO artist (id, name, name_key) VALUES (?, ?, ?)", artists)
     db.executemany(
         "INSERT INTO album (id, artist_id, title, title_key, kind, release_date)"
@@ -172,10 +192,20 @@ def memory(pid: int, field: str) -> float:
     return int(line.split()[1]) / 1024
 
 
+def see_cover(album: int) -> None:
+    """Reads it slowly, as over a slow network, so that the app has to hold it."""
+    url = f"http://127.0.0.1:{PORT}/api/albums/{album}/cover"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=120) as answer:
+        while answer.read(64 * 1024):
+            time.sleep(0.002)
+
+
 def browse(client: int) -> None:
     for step in range(20):
         page = (client * 7 + step) % 10
         ask(["artists", "albums", "tidy", "library"][step % 4] + f"?page={page}")
+        see_cover((client + step) % COVERED + 1)
 
 
 def main() -> None:

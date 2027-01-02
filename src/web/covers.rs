@@ -8,11 +8,12 @@ use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path as Id, Query, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lofty::config::ParseOptions;
@@ -20,7 +21,8 @@ use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use serde::Deserialize;
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::time::{Instant, sleep_until};
 use tower_http::services::ServeFile;
 
 use super::{App, Failure};
@@ -34,8 +36,18 @@ const LARGEST_KEPT: usize = 1024 * 1024;
 /// A file takes a block of the disk, even an empty one.
 const BLOCK: u64 = 4096;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// As many as a browser asks one host at once.
-const AT_ONCE: usize = 6;
+/// So many pictures are held in memory at once, from any source. One that is
+/// on the disk is sent piece by piece and counts for nothing.
+const BODIES: usize = 4;
+/// How many of them may wait for a service, so that a slow one does not hold up
+/// the pictures inside the files.
+const FETCHES: usize = 2;
+/// A larger picture from a service is dropped.
+const LARGEST_FETCHED: usize = 5 * 1024 * 1024;
+/// A picture that nobody has taken a piece of for this long is given up.
+const STALLED: Duration = Duration::from_secs(30);
+/// Of a picture in memory, sent at once.
+const PIECE: usize = 16 * 1024;
 /// The folder is measured again after this many new files.
 const PRUNE_EVERY: usize = 100;
 /// A larger picture inside a song file is not a cover that a page needs.
@@ -44,11 +56,14 @@ const LARGEST_EMBEDDED: usize = 5 * 1024 * 1024;
 const PICTURE_FILES: [&str; 4] = ["cover.jpg", "cover.png", "folder.jpg", "folder.png"];
 /// For an album's own cover, which can change.
 const AN_HOUR: &str = "private, max-age=3600";
+/// For the picture behind one address.
+const FOR_GOOD: &str = "private, max-age=31536000, immutable";
 
 pub struct Covers {
     folder: PathBuf,
     pictures: Arc<dyn Pictures>,
-    slots: Semaphore,
+    bodies: Arc<Semaphore>,
+    fetches: Arc<Semaphore>,
     /// Reading the pictures inside a file takes the memory for all of them, so
     /// one file is read at a time.
     reading: Arc<Semaphore>,
@@ -57,70 +72,116 @@ pub struct Covers {
     stored: AtomicUsize,
 }
 
+/// The places that a picture in memory takes, until it is dropped.
+struct Slot {
+    _body: OwnedSemaphorePermit,
+    _fetch: Option<OwnedSemaphorePermit>,
+}
+
+/// A picture, with its type.
+enum Picture {
+    /// Sent from the disk.
+    File(PathBuf, &'static str),
+    /// Sent from memory.
+    Held(Bytes, Slot),
+}
+
 impl Covers {
     pub fn new(folder: PathBuf, pictures: Arc<dyn Pictures>) -> Arc<Self> {
         Arc::new(Self {
             folder,
             pictures,
-            slots: Semaphore::new(AT_ONCE),
+            bodies: Arc::new(Semaphore::new(BODIES)),
+            fetches: Arc::new(Semaphore::new(FETCHES)),
             reading: Arc::new(Semaphore::new(1)),
             fetching: Mutex::default(),
             stored: AtomicUsize::new(0),
         })
     }
 
+    /// Waits for room for one more picture in memory. Take it before reading or
+    /// fetching one.
+    async fn slot(&self, fetch: Option<OwnedSemaphorePermit>) -> Option<Slot> {
+        let body = Arc::clone(&self.bodies).acquire_owned().await.ok()?;
+        Some(Slot {
+            _body: body,
+            _fetch: fetch,
+        })
+    }
+
     /// The front cover inside the first of these files that has one.
-    async fn embedded(&self, files: Vec<PathBuf>) -> Option<Vec<u8>> {
+    async fn embedded(&self, files: Vec<PathBuf>) -> Option<Picture> {
+        if files.is_empty() {
+            return None;
+        }
+        let slot = self.slot(None).await?;
         let one = Arc::clone(&self.reading).acquire_owned().await.ok()?;
         let read = tokio::task::spawn_blocking(move || {
             // Held until the reading ends, also when nobody waits for it.
             let _one = one;
-            files.iter().find_map(|file| front_cover(file))
+            let found = files.iter().find_map(|file| front_cover(file));
+            found.map(|bytes| Picture::Held(bytes.into(), slot))
         });
         read.await.ok()?
     }
 
-    /// The picture, or `None` if its host has none. Both answers are kept.
-    async fn get(&self, url: &str) -> Result<Option<Vec<u8>>, ProviderError> {
+    /// The picture behind an address, or `None` if its host has none. Both
+    /// answers are kept.
+    async fn online(&self, url: &str) -> Result<Option<Picture>, ProviderError> {
         let file = self.folder.join(name(url));
-        if let Some((bytes, true)) = kept(&file).await {
-            return Ok(found(bytes));
+        if let Some((kept, true)) = kept(&file).await {
+            return Ok(kept);
         }
         let lock = {
-            let mut fetching = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut fetching = locked(&self.fetching);
             fetching.retain(|_, lock| Arc::strong_count(lock) > 1);
             Arc::clone(fetching.entry(file.clone()).or_default())
         };
         let _one = lock.lock().await;
-        let old = kept(&file).await;
-        if let Some((bytes, true)) = &old {
-            return Ok(found(bytes.clone()));
-        }
-        let _slot = self.slots.acquire().await;
-        let bytes = match self.pictures.picture(url).await {
-            Outcome::Results(bytes) if kind(&bytes).is_some() => bytes,
-            Outcome::Empty => Vec::new(),
-            // An old copy is better than none.
-            other => {
-                return match (old, other) {
-                    (Some((bytes, _)), _) => Ok(found(bytes)),
-                    (None, Outcome::AccessError(error)) => Err(error),
-                    (None, _) => Err(ProviderError::BadResponse("not a picture".into())),
-                };
-            }
+        let old = match kept(&file).await {
+            Some((kept, true)) => return Ok(kept),
+            old => old.map(|(kept, _)| kept),
         };
-        if bytes.len() <= LARGEST_KEPT {
-            self.keep(&file, &bytes).await;
-        }
-        Ok(found(bytes))
+        let (bytes, slot) = match self.fetch(url).await {
+            Ok(Some(fetched)) => fetched,
+            Ok(None) => (Bytes::new(), None),
+            // An old copy is better than none.
+            Err(error) => return old.ok_or(error),
+        };
+        let is_kept = bytes.len() <= LARGEST_KEPT && self.keep(&file, bytes.clone()).await;
+        Ok(match (kind(&bytes), slot) {
+            (Some(kind), _) if is_kept => Some(Picture::File(file, kind)),
+            (Some(_), Some(slot)) => Some(Picture::Held(bytes, slot)),
+            _ => None,
+        })
     }
 
-    async fn keep(&self, file: &Path, bytes: &[u8]) {
+    /// Asks the service, once there is a place for its answer.
+    async fn fetch(&self, url: &str) -> Result<Option<(Bytes, Option<Slot>)>, ProviderError> {
+        let closed = || ProviderError::Unreachable("shutting down".into());
+        let fetch = Arc::clone(&self.fetches).acquire_owned().await;
+        let slot = self.slot(Some(fetch.map_err(|_| closed())?)).await;
+        let slot = slot.ok_or_else(closed)?;
+        match self.pictures.picture(url).await {
+            Outcome::Results(bytes) if bytes.len() > LARGEST_FETCHED => Err(
+                ProviderError::BadResponse("the picture is too large".into()),
+            ),
+            Outcome::Results(bytes) if kind(&bytes).is_some() => {
+                Ok(Some((bytes.into(), Some(slot))))
+            }
+            Outcome::Results(_) => Err(ProviderError::BadResponse("not a picture".into())),
+            Outcome::Empty => Ok(None),
+            Outcome::AccessError(error) => Err(error),
+        }
+    }
+
+    /// Whether the picture is on the disk now.
+    async fn keep(&self, file: &Path, bytes: Bytes) -> bool {
         let prune_now = self
             .stored
             .fetch_add(1, Ordering::Relaxed)
             .is_multiple_of(PRUNE_EVERY);
-        let (folder, file, bytes) = (self.folder.clone(), file.to_owned(), bytes.to_vec());
+        let (folder, file) = (self.folder.clone(), file.to_owned());
         let written = tokio::task::spawn_blocking(move || {
             fs::create_dir_all(&folder)?;
             // Never half a file under the final name.
@@ -132,31 +193,46 @@ impl Covers {
             }
             io::Result::Ok(())
         });
-        if let Ok(Err(error)) = written.await {
-            tracing::warn!(%error, "could not keep a cover");
+        match written.await {
+            Ok(Ok(())) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not keep a cover");
+                false
+            }
+            Err(_) => false,
         }
     }
 }
 
-/// An empty file stands for "there is no picture".
-fn found(bytes: Vec<u8>) -> Option<Vec<u8>> {
-    Some(bytes).filter(|bytes| !bytes.is_empty())
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The kept answer, and whether it can be used without asking again.
-async fn kept(file: &Path) -> Option<(Vec<u8>, bool)> {
+/// The kept answer, which is `None` where the host has no picture, and whether
+/// it can be used without asking again.
+async fn kept(file: &Path) -> Option<(Option<Picture>, bool)> {
     let file = file.to_owned();
     let read = tokio::task::spawn_blocking(move || {
-        let age = fs::metadata(&file)?
-            .modified()?
-            .elapsed()
-            .unwrap_or_default();
-        let bytes = fs::read(&file)?;
-        // A picture is never fetched again. Anyone may add a missing one later.
-        let fresh = !bytes.is_empty() || age < DAY;
-        io::Result::Ok((bytes, fresh))
+        let meta = fs::metadata(&file)?;
+        // An empty file stands for "there is no picture".
+        if meta.len() == 0 {
+            // Anyone may add a missing one later.
+            let age = meta.modified()?.elapsed().unwrap_or_default();
+            return Ok((None, age < DAY));
+        }
+        let kind = kind_of(&file).ok_or(io::ErrorKind::InvalidData)?;
+        // A picture is never fetched again.
+        io::Result::Ok((Some(Picture::File(file, kind)), true))
     });
     read.await.ok()?.ok()
+}
+
+/// The same, from the start of a file.
+fn kind_of(file: &Path) -> Option<&'static str> {
+    let mut start = Vec::new();
+    let opened = fs::File::open(file).ok()?;
+    opened.take(4).read_to_end(&mut start).ok()?;
+    kind(&start)
 }
 
 /// Deletes the oldest files until the folder is within `most` bytes.
@@ -235,26 +311,30 @@ pub async fn album_cover(
         })
         .await?;
 
+    let (parts, _) = request.into_parts();
     // Without the music folder there may still be a cover online.
     if let Ok(root) = tokio::fs::canonicalize(&app.downloads.folders().music).await {
         let found = tokio::task::spawn_blocking(move || local(&root, &songs)).await;
         if let Ok((picture_file, songs)) = found {
             if let Some((file, kind)) = picture_file
-                && let Some(answer) = send_file(file, kind, request).await
+                && let Some(answer) = send(Picture::File(file, kind), &parts, AN_HOUR).await
             {
                 return Ok(answer);
             }
-            if let Some(bytes) = app.covers.embedded(songs).await {
-                return Ok(picture(bytes, AN_HOUR));
+            if let Some(found) = app.covers.embedded(songs).await
+                && let Some(answer) = send(found, &parts, AN_HOUR).await
+            {
+                return Ok(answer);
             }
         }
     }
     for address in addresses {
         // Only a host that a provider names. A page is not a picture.
         if app.covers.pictures.is_slow(&address)
-            && let Ok(Some(bytes)) = app.covers.get(&address).await
+            && let Ok(Some(found)) = app.covers.online(&address).await
+            && let Some(answer) = send(found, &parts, AN_HOUR).await
         {
-            return Ok(picture(bytes, AN_HOUR));
+            return Ok(answer);
         }
     }
     Err(Failure::NotFound)
@@ -308,10 +388,8 @@ fn picture_file(folder: &Path) -> Option<(PathBuf, &'static str)> {
             return None;
         }
         // The content decides the type, not the name.
-        let mut start = Vec::new();
-        let opened = fs::File::open(&file).ok()?;
-        opened.take(4).read_to_end(&mut start).ok()?;
-        Some((file, kind(&start)?))
+        let kind = kind_of(&file)?;
+        Some((file, kind))
     })
 }
 
@@ -338,16 +416,27 @@ fn front_cover(file: &Path) -> Option<Vec<u8>> {
     .flatten()
 }
 
-/// Streams a picture file. `None` if it can no longer be read.
-async fn send_file(file: PathBuf, kind: &'static str, request: Request) -> Option<Response> {
-    let answer = ServeFile::new(file).try_call(request).await.ok()?;
-    let mut answer = answer.map(Body::new);
-    if !answer.status().is_success() && answer.status() != StatusCode::NOT_MODIFIED {
-        return None;
-    }
+/// `None` if it is a file that can no longer be read.
+async fn send(found: Picture, request: &Parts, caching: &'static str) -> Option<Response> {
+    let (mut answer, kind) = match found {
+        Picture::File(file, kind) => {
+            let request = Request::from_parts(request.clone(), Body::empty());
+            let answer = ServeFile::new(file).try_call(request).await.ok()?;
+            let answer = answer.map(Body::new);
+            if !answer.status().is_success() && answer.status() != StatusCode::NOT_MODIFIED {
+                return None;
+            }
+            (answer, kind)
+        }
+        Picture::Held(bytes, slot) => {
+            let kind = kind(&bytes)?;
+            let length = [(header::CONTENT_LENGTH, bytes.len())];
+            ((length, in_pieces(bytes, slot)).into_response(), kind)
+        }
+    };
     let headers = answer.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(AN_HOUR));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(caching));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -355,14 +444,64 @@ async fn send_file(file: PathBuf, kind: &'static str, request: Request) -> Optio
     Some(answer)
 }
 
-/// Every picture that is sent from memory goes out through here.
-fn picture(bytes: Vec<u8>, caching: &'static str) -> Response {
-    let headers = [
-        (header::CONTENT_TYPE, kind(&bytes).unwrap_or("image/jpeg")),
-        (header::CACHE_CONTROL, caching),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ];
-    (headers, bytes).into_response()
+/// A picture that is being sent, and when a piece was last taken.
+struct Sending {
+    /// `None` once it is all taken, or given up.
+    held: Mutex<Option<(Bytes, Slot)>>,
+    moved: Mutex<Instant>,
+}
+
+/// The picture goes out in copies of small pieces, so that the picture and its
+/// place can be dropped even while the connection still waits for the other
+/// side. The next piece that it asks for then ends it.
+fn in_pieces(bytes: Bytes, slot: Slot) -> Body {
+    let length = bytes.len();
+    let sending = Arc::new(Sending {
+        held: Mutex::new(Some((bytes, slot))),
+        moved: Mutex::new(Instant::now()),
+    });
+    tokio::spawn(give_up_when_stalled(Arc::downgrade(&sending)));
+    let pieces = futures_util::stream::unfold((sending, 0), move |(sending, at)| async move {
+        if at >= length {
+            return None;
+        }
+        let end = length.min(at + PIECE);
+        let piece = {
+            let mut held = locked(&sending.held);
+            let piece = held
+                .as_ref()
+                .map(|(bytes, _)| Bytes::copy_from_slice(&bytes[at..end]));
+            if end == length {
+                *held = None;
+            }
+            piece
+        };
+        *locked(&sending.moved) = Instant::now();
+        Some(match piece {
+            Some(piece) => (Ok(piece), (sending, end)),
+            None => {
+                let stalled = io::Error::new(io::ErrorKind::TimedOut, "the send stalled");
+                (Err(stalled), (sending, length))
+            }
+        })
+    });
+    Body::from_stream(pieces)
+}
+
+async fn give_up_when_stalled(sending: Weak<Sending>) {
+    // Gone once the answer is sent or the other side has left.
+    while let Some(sending) = sending.upgrade() {
+        let due = *locked(&sending.moved) + STALLED;
+        {
+            let mut held = locked(&sending.held);
+            if held.is_none() || Instant::now() >= due {
+                *held = None;
+                return;
+            }
+        }
+        drop(sending);
+        sleep_until(due).await;
+    }
 }
 
 #[derive(Deserialize)]
@@ -373,15 +512,19 @@ pub struct Wanted {
 pub async fn cover(
     State(app): State<App>,
     Query(wanted): Query<Wanted>,
+    request: Request,
 ) -> Result<Response, Failure> {
     // Only addresses that the provider knows, or anyone could make the server
     // fetch anything.
     if !app.covers.pictures.is_slow(&wanted.url) {
         return Err(Failure::NotFound);
     }
-    let found = app.covers.get(&wanted.url).await;
+    let (parts, _) = request.into_parts();
+    let found = app.covers.online(&wanted.url).await;
     Ok(match found.map_err(Failure::Provider)? {
-        Some(bytes) => picture(bytes, "private, max-age=31536000, immutable"),
+        Some(found) => send(found, &parts, FOR_GOOD)
+            .await
+            .ok_or(Failure::NotFound)?,
         None => {
             let caching = [(header::CACHE_CONTROL, "private, max-age=86400")];
             (StatusCode::NOT_FOUND, caching).into_response()
