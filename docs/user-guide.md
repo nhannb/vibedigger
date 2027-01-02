@@ -124,6 +124,10 @@ For an album without a known online cover, vibedigger looks in this order:
 2. The front cover inside one of the song files, up to 5 MB.
 3. The online cover of another edition.
 
+Where one folder holds songs of several albums, the cover inside the song files comes before the
+folder's picture. If the song files have no cover, vibedigger does not read them again for an hour,
+unless one of them changes.
+
 Some covers come from the Cover Art Archive, which answers slowly. vibedigger keeps a copy of each of
 these in the `covers` folder in the data folder and does not fetch it again. The folder uses at most
 200 MB; the oldest covers are removed first. You can delete the folder at any time. To see a cover that

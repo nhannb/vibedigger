@@ -2,8 +2,10 @@
 //! online. A copy of each picture from a slow host is kept, so that it is
 //! fetched once and not again on every visit.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ use lofty::config::ParseOptions;
 use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
+use rusqlite::Connection;
 use serde::Deserialize;
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, sleep_until};
@@ -52,6 +55,9 @@ const PIECE: usize = 16 * 1024;
 const PRUNE_EVERY: usize = 100;
 /// A larger picture inside a song file is not a cover that a page needs.
 const LARGEST_EMBEDDED: usize = 5 * 1024 * 1024;
+/// Song files without a picture are not read again for this long, unless one
+/// of them changes.
+const NO_PICTURE_FOR: Duration = Duration::from_secs(60 * 60);
 /// The picture files of an album folder, the preferred first.
 const PICTURE_FILES: [&str; 4] = ["cover.jpg", "cover.png", "folder.jpg", "folder.png"];
 /// For an album's own cover, which can change.
@@ -69,6 +75,8 @@ pub struct Covers {
     reading: Arc<Semaphore>,
     /// So that two requests for one cover fetch it once.
     fetching: Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>,
+    /// The sets of song files that hold no picture, and until when to believe it.
+    bare: Mutex<HashMap<u64, Instant>>,
     stored: AtomicUsize,
 }
 
@@ -95,6 +103,7 @@ impl Covers {
             fetches: Arc::new(Semaphore::new(FETCHES)),
             reading: Arc::new(Semaphore::new(1)),
             fetching: Mutex::default(),
+            bare: Mutex::default(),
             stored: AtomicUsize::new(0),
         })
     }
@@ -114,15 +123,36 @@ impl Covers {
         if files.is_empty() {
             return None;
         }
+        let stamped = tokio::task::spawn_blocking(move || (stamp(&files), files));
+        let (stamp, files) = stamped.await.ok()?;
+        let is_bare = || is_waiting(&locked(&self.bare), &stamp);
+        if is_bare() {
+            return None;
+        }
         let slot = self.slot(None).await?;
         let one = Arc::clone(&self.reading).acquire_owned().await.ok()?;
+        // Another request may have read them while this one waited.
+        if is_bare() {
+            return None;
+        }
         let read = tokio::task::spawn_blocking(move || {
             // Held until the reading ends, also when nobody waits for it.
             let _one = one;
-            let found = files.iter().find_map(|file| front_cover(file));
-            found.map(|bytes| Picture::Held(bytes.into(), slot))
+            let mut all_read = true;
+            let found = files.iter().find_map(|file| {
+                front_cover(file).unwrap_or_else(|_| {
+                    all_read = false;
+                    None
+                })
+            });
+            let found = found.map(|bytes| Picture::Held(bytes.into(), slot));
+            (found, all_read)
         });
-        read.await.ok()?
+        let (found, all_read) = read.await.ok()?;
+        if found.is_none() && all_read {
+            remember(&mut locked(&self.bare), stamp, NO_PICTURE_FOR);
+        }
+        found
     }
 
     /// The picture behind an address, or `None` if its host has none. Both
@@ -206,6 +236,54 @@ impl Covers {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Notes something for a while, and forgets what is old enough.
+fn remember<K: Eq + Hash>(notes: &mut HashMap<K, Instant>, key: K, how_long: Duration) {
+    let now = Instant::now();
+    notes.retain(|_, until| now < *until);
+    notes.insert(key, now + how_long);
+}
+
+fn is_waiting<K, Q>(notes: &HashMap<K, Instant>, key: &Q) -> bool
+where
+    K: Borrow<Q> + Eq + Hash,
+    Q: Eq + Hash + ?Sized,
+{
+    notes.get(key).is_some_and(|until| Instant::now() < *until)
+}
+
+/// Changes when a file of the list is added, removed or written.
+fn stamp(files: &[PathBuf]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for file in files {
+        let meta = fs::metadata(file).ok();
+        let changed = meta.as_ref().and_then(|meta| meta.modified().ok());
+        (file, changed, meta.map(|meta| meta.len())).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Whether the folder holds songs of another album too, also in disc folders.
+fn holds_other_albums(c: &Connection, album: i64, folder: &str) -> rusqlite::Result<bool> {
+    // All paths from "folder/" up to the next character after "/".
+    let (from, to) = (format!("{folder}/"), format!("{folder}0"));
+    let mut others = c.prepare_cached(
+        "SELECT path FROM file JOIN track ON track.id = file.track_id
+         WHERE album_id != ?1 AND missing_since IS NULL AND path >= ?2 AND path < ?3",
+    )?;
+    let mut rows = others.query(rusqlite::params![album, from, to])?;
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(0)?;
+        let is_here = match path.get(from.len()..).and_then(|rest| rest.split_once('/')) {
+            None => true,
+            Some((disc, name)) => disc_folder(disc).is_some() && !name.contains('/'),
+        };
+        if is_here {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The kept answer, which is `None` where the host has no picture, and whether
@@ -314,15 +392,36 @@ pub async fn album_cover(
     let (parts, _) = request.into_parts();
     // Without the music folder there may still be a cover online.
     if let Ok(root) = tokio::fs::canonicalize(&app.downloads.folders().music).await {
-        let found = tokio::task::spawn_blocking(move || local(&root, &songs)).await;
-        if let Ok((picture_file, songs)) = found {
-            if let Some((file, kind)) = picture_file
+        let searched = root.clone();
+        let found = tokio::task::spawn_blocking(move || local(&searched, &songs)).await;
+        if let Ok((mut picture_file, songs)) = found {
+            // A folder of several albums has at most one picture file for all
+            // of them, so the picture inside the song goes first there.
+            let folder = picture_file.as_ref().and_then(|(file, _)| {
+                let folder = file.parent()?.strip_prefix(&root).ok()?;
+                folder.to_str().map(str::to_owned)
+            });
+            let is_shared = match folder {
+                Some(folder) => {
+                    app.db
+                        .read(move |c| holds_other_albums(c, id, &folder))
+                        .await?
+                }
+                None => false,
+            };
+            if !is_shared
+                && let Some((file, kind)) = picture_file.take()
                 && let Some(answer) = send(Picture::File(file, kind), &parts, AN_HOUR).await
             {
                 return Ok(answer);
             }
             if let Some(found) = app.covers.embedded(songs).await
                 && let Some(answer) = send(found, &parts, AN_HOUR).await
+            {
+                return Ok(answer);
+            }
+            if let Some((file, kind)) = picture_file
+                && let Some(answer) = send(Picture::File(file, kind), &parts, AN_HOUR).await
             {
                 return Ok(answer);
             }
@@ -393,27 +492,33 @@ fn picture_file(folder: &Path) -> Option<(PathBuf, &'static str)> {
     })
 }
 
-fn front_cover(file: &Path) -> Option<Vec<u8>> {
+fn front_cover(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    let opened = fs::File::open(file)?;
     // A damaged file must not stop the app.
-    catch_unwind(AssertUnwindSafe(|| {
+    let found = catch_unwind(AssertUnwindSafe(|| {
         let options = ParseOptions::new().read_properties(false);
-        let probe = Probe::open(file).ok()?.options(options);
-        let audio = probe.guess_file_type().ok()?.read().ok()?;
+        let probe = Probe::new(io::BufReader::new(opened)).options(options);
+        let mut audio = probe.guess_file_type().ok()?.read().ok()?;
         let usable = |wanted: PictureType| {
-            audio
-                .tags()
-                .iter()
-                .flat_map(|tag| tag.pictures())
-                .filter(|picture| picture.pic_type() == wanted)
-                .map(|picture| picture.data())
-                .find(|data| data.len() <= LARGEST_EMBEDDED && kind(data).is_some())
+            audio.tags().iter().find_map(|tag| {
+                let place = tag.pictures().iter().position(|picture| {
+                    let data = picture.data();
+                    picture.pic_type() == wanted
+                        && data.len() <= LARGEST_EMBEDDED
+                        && kind(data).is_some()
+                })?;
+                Some((tag.tag_type(), place))
+            })
         };
         // MP4 files do not say which side of the sleeve a picture shows.
-        let found = usable(PictureType::CoverFront).or_else(|| usable(PictureType::Other));
-        found.map(<[u8]>::to_vec)
-    }))
-    .ok()
-    .flatten()
+        let (tag, place) =
+            usable(PictureType::CoverFront).or_else(|| usable(PictureType::Other))?;
+        // Taken out, not copied: the memory holds it once.
+        let mut data = audio.tag_mut(tag)?.remove_picture(place).into_data();
+        data.shrink_to_fit();
+        Some(data)
+    }));
+    Ok(found.ok().flatten())
 }
 
 /// `None` if it is a file that can no longer be read.
@@ -423,6 +528,10 @@ async fn send(found: Picture, request: &Parts, caching: &'static str) -> Option<
             let request = Request::from_parts(request.clone(), Body::empty());
             let answer = ServeFile::new(file).try_call(request).await.ok()?;
             let answer = answer.map(Body::new);
+            // The browser asked for a part that the picture does not have.
+            if answer.status() == StatusCode::RANGE_NOT_SATISFIABLE {
+                return Some(answer);
+            }
             if !answer.status().is_success() && answer.status() != StatusCode::NOT_MODIFIED {
                 return None;
             }
