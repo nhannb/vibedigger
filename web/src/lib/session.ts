@@ -90,6 +90,7 @@ export function jumpTo(session: Session, at: number) {
   start(session, jump(session.queue, at));
   session.playing = true;
   forgetFailures(session);
+  session.message = "";
 }
 
 export function toggle(session: Session) {
@@ -219,6 +220,7 @@ const song = ({ queue }: Session): Song | undefined => queue.songs[queue.at];
 export function previous(session: Session) {
   start(session, back(session.queue, session.time) ?? session.queue);
   forgetFailures(session);
+  session.message = "";
 }
 
 /** Takes songs out. If the current one goes, the one after it takes its place. */
