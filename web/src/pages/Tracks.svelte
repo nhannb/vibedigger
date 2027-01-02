@@ -4,14 +4,32 @@
   import Icon from "../lib/Icon.svelte";
   import type { LibraryResults } from "../lib/libraryResults.ts";
   import List from "../lib/List.svelte";
+  import { play } from "../lib/player.svelte.ts";
   import { picker } from "../lib/playlists.svelte.ts";
+  import { fill } from "../lib/queue.ts";
 
   let { results }: { results: LibraryResults<TrackHit> } = $props();
+
+  /** The queue is the songs that are shown, from the one that was clicked. */
+  function playFrom(hit: TrackHit) {
+    const shown = results.page?.items.slice(0, results.preview) ?? [];
+    const listed = shown.map((t) => ({
+      track: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      albumId: t.album_id,
+      artistId: t.artist_id,
+      // With it the song starts within the click, as Safari wants it.
+      file: t.file_id ?? undefined,
+    }));
+    play(fill(listed, shown.indexOf(hit)));
+  }
 </script>
 
 <List source="tracks" empty="No matching tracks." {results}>
   {#snippet head()}<th>Track</th><th>Album</th><th class="number">
-      <span class="hidden">Playlist</span>
+      <span class="hidden">Actions</span>
     </th>{/snippet}
   {#snippet row(hit: TrackHit)}
     <td>
@@ -25,7 +43,15 @@
         · <span class="data">
           {hit.year}
         </span>{/if}
-    </td><td class="number">
+    </td><td class="number actions">
+      <button
+        class="icon-action"
+        aria-label="Play {hit.title}"
+        title="Play"
+        onclick={() => playFrom(hit)}
+      >
+        <Icon name="play" />
+      </button>
       <button
         class="icon-action"
         aria-label="Add {hit.title} to playlist"
@@ -39,6 +65,9 @@
 </List>
 
 <style>
+  .actions {
+    white-space: nowrap;
+  }
   .song {
     display: grid;
     grid-template-columns: 2.85rem minmax(0, 1fr);

@@ -33,6 +33,16 @@ export function sound(quality: Quality) {
 
 export const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
+/** The first letters of the first two words, by character, so that no letter is cut in half. */
+export const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0])
+    .join("")
+    .toUpperCase();
+
 /** The name at the end of a path from any system. */
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 

@@ -153,9 +153,30 @@ unit with its input and stack the fields on phones.
 - Leave half a rem between adjacent tabs, including wrapped rows.
 - Keep filters, buttons, and links usable by keyboard, with a visible focus outline.
 - Library care places expandable History above the task preview.
+- After an upgrade turns automatic tasks off, Library care says so above the tabs, with a link to
+  Settings, until the user closes the note.
 - Show errors on the page, never only behind a closed section.
 - Show the ten newest undoable runs. Only the newest offers Undo.
 - Show a progress bar only when the total size is known. Give its value in words as well.
 - A song that is here has **Replace** and **Delete**, as labeled icons beside Add to playlist. **Delete** does not
   ask first: the file goes to the recycle bin and the page offers **Undo**.
-- One compact player stays fixed at the viewport bottom across pages until playback ends or the listener stops it. Playlist playback shows Next and continues across pages.
+- One player stays fixed at the viewport bottom across pages until the listener clears the queue.
+  From left to right: cover, title, artist and album links; shuffle, previous, play or pause and next above
+  the seek bar with elapsed and total time; the queue button with the number of songs to come, and
+  volume. Previous starts a song again after its first 3 seconds.
+  Next and Previous leave a paused player paused. Shuffle mixes the songs to come,
+  and turning it off restores their order. It is colored while on, also after Shuffle on a playlist. A message of the player stands above it.
+- The queue panel opens above the player, marks the playing song, and jumps, moves, removes or
+  clears. Tab goes from its button into it. Escape closes it and returns focus to its button,
+  unless a field or a dialog has the focus. When the last song goes, the page takes the focus. Song changes are announced politely.
+- Below 760 px the player is a slim bar with the cover, title, artist, play or pause and next. The
+  cover and names open Now playing, which fills the screen with every control and the queue. Escape
+  or Close leaves it and returns focus to the bar.
+- The lock screen and media keys show the title, artist, album and cover, and play, pause, go back
+  and on, and seek, where the browser can.
+- Play on an album, a playlist or a track list queues that list from the clicked song, and it plays on
+  across pages. Missing songs are left out. The browser keeps the queue and the position, and after a
+  reload the player is paused.
+- A song that cannot play is skipped with a message that names it. Playback stops where it was when the
+  server cannot be reached or three songs in a row fail. A clip or a file in quarantine
+  plays alone and leaves the queue as it was.

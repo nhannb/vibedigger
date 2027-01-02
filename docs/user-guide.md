@@ -138,6 +138,13 @@ changed at the Cover Art Archive, delete the folder and clear your browser's cac
 vibedigger copies its database to the `backups` folder in the data folder once a day and keeps the last
 seven copies. These copies do not include your music.
 
+Before a new release changes the database, vibedigger also copies it to
+`backups/before-schema-<from>-to-<to>.db`. These copies are not removed. If the copy fails, for
+example because the disk is full, vibedigger does not start and the database stays as it was.
+
+To go back to the older release, first use **Undo** in **Library care** for the files that the new
+release moved. Then restore the copy as below and start the older release.
+
 To restore a copy:
 
 1. Stop vibedigger.
@@ -164,9 +171,11 @@ Open an artist page to see each release and how many of its songs you have. If t
 artist's albums, open **Wrong artist or missing albums?** at the end of the page and select the correct
 artist.
 
-On an album page, the arrow next to a song plays your file. If you do not have the song, it plays a
-preview of about 30 seconds from Deezer, which your browser loads directly from Deezer. Your files are
-sent without conversion. All browsers play MP3, FLAC, and AAC. ALAC plays mainly in Safari.
+On an album page, the arrow next to a song plays your file, and the songs after it follow. The player
+at the bottom has a queue that you can reorder, and it remembers where you were. If you do not have the
+song, the arrow plays a preview of about 30 seconds from Deezer, which your browser loads directly from
+Deezer. Your files are sent without conversion. All browsers play MP3, FLAC, and AAC. ALAC plays mainly
+in Safari.
 
 ## Add music
 
@@ -394,6 +403,9 @@ list for 30 days.
 
 In **Settings**, you can run each task automatically after every scan. Files older than 30 days are
 deleted from the quarantine and the recycle bin.
+
+An upgrade can turn automatic tasks off, when it changes what they would do. **Library care** then
+says so until you close the note. A list made before such an upgrade cannot be applied any more.
 
 To find damaged files, use **Manage → Library care → Damaged files → Check all files**. vibedigger decodes each file and
 lists the files that are damaged or incomplete, with the reason. It changes nothing. A file stays on the

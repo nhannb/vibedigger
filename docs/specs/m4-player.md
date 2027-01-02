@@ -17,17 +17,21 @@ An album plays from start to end, with covers, a queue and the controls of a pho
 - **M4-R1** Own controls over one `<audio>` element: cover, title, artist and album as links, previous,
   play/pause, next, seek with elapsed and total time, volume. Previous restarts a song after its first 3 s.
 - **M4-R2** Only additive API fields: `album_id` and `artist_id` on playlist songs (`web/playlists.rs`), and
-  `artist_id` on track results (`web/library.rs`). Covers come from `/api/albums/{id}/cover`.
+  `artist_id` and `file_id` on track results, with an `id` filter for one track (`web/library.rs`). Covers
+  come from `/api/albums/{id}/cover`.
 - **M4-R3** Play on an album, a playlist or a track list fills the queue from that point, in order. Shuffle
   fills it in random order. Missing songs are left out of the queue.
 - **M4-R4** A queue panel lists the songs, marks the playing one, jumps on click, removes and reorders with
-  buttons usable by keyboard, and clears.
+  buttons usable by keyboard, and clears. Escape closes it, except from a text field or a dialog, which
+  keep the key for themselves.
 - **M4-R5** Queue, position in it, time and volume survive a reload, kept in the browser. After a reload it
   is paused. Unreadable stored data is dropped.
 - **M4-R6** Media Session gives title, artist, album and cover to the lock screen, and handles play, pause,
   previous, next and seek. Without the API the player works as before.
-- **M4-R7** A file that the browser cannot play, or that is gone, is skipped with a message naming it. If
-  every song in the queue fails, playback stops. No conversion on the server and no audio library.
+- **M4-R7** A file that the browser cannot play, or that is gone, is skipped with a message naming it.
+  Playback stops when the server cannot be reached, after three failures in a row, or when every song in
+  the queue fails, and stays at the first song that failed. No conversion on the server and no audio
+  library.
 - **M4-R8** Under 760 px the player is a slim bar that opens a Now playing view. The view closes with
   Escape and returns focus. Controls are at least 44 px high. The bar does not cover page content.
 - **M4-R9** A clip or quarantine preview plays as a single item and does not overwrite the stored queue.

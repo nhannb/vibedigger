@@ -1201,3 +1201,59 @@ async fn an_album_without_a_picture_is_not_read_again_until_a_file_changes() {
     wall.paint("b/01.mp3", &[(PictureType::CoverFront, jpeg("new"))]);
     wall.shows(3, "image/jpeg", &jpeg("new")).await;
 }
+
+/// The player links a song to its album and to that album's artist.
+#[tokio::test]
+async fn playlist_songs_and_track_results_carry_album_and_artist_ids() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    // The ids differ from each other, and the song is credited to more than the album's artist.
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO artist (id, name, name_key) VALUES (7, 'The Lanterns', 'the lanterns');
+             INSERT INTO album (id, artist_id, title, title_key, kind)
+                 VALUES (8, 7, 'Harbour Lights', 'harbour lights', 'album');
+             INSERT INTO track (id, album_id, artist_credit, title, number)
+                 VALUES (9, 8, 'The Lanterns & Mira Vale', 'Tideline', 1);
+             INSERT INTO file (track_id, path, size, mtime_ns, format, added_at)
+                 VALUES (9, 'tideline.flac', 1, 1, 'flac', 1);
+             INSERT INTO playlist (id, name) VALUES (1, 'Evening');
+             INSERT INTO playlist_song (playlist_id, track_id, position) VALUES (1, 9, 1);",
+        )
+    })
+    .await
+    .unwrap();
+    for path in ["/api/playlists/1", "/api/tracks?search=tideline"] {
+        let song = &json(&router, path).await["items"][0];
+        assert_eq!(
+            (&song["id"], &song["album_id"], &song["artist_id"]),
+            (&json!(9), &json!(8), &json!(7)),
+            "{path}"
+        );
+    }
+}
+
+/// The player starts a track result within the click, and finds a kept song that has moved.
+#[tokio::test]
+async fn track_results_carry_a_file_id_and_can_be_asked_for_by_id() {
+    let (_folder, db, router) = app(LIBRARY).await;
+    db.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO track (id, album_id, artist_credit, title, number)
+                 VALUES (9, 3, 'Air', 'Tideline', 1);
+             INSERT INTO file (id, track_id, path, size, mtime_ns, format, added_at, missing_since, read_error)
+                 VALUES (20, 9, 'gone.flac', 1, 1, 'flac', 1, 5, NULL),
+                        (21, 9, 'broken.flac', 1, 1, 'flac', 1, NULL, 'broken'),
+                        (22, 9, 'good.flac', 1, 1, 'flac', 1, NULL, NULL);",
+        )
+    })
+    .await
+    .unwrap();
+    let found = json(&router, "/api/tracks?id=9").await;
+    assert_eq!(found["total"], 1);
+    let song = &found["items"][0];
+    assert_eq!(
+        (&song["id"], &song["file_id"], &song["album_id"]),
+        (&json!(9), &json!(22), &json!(3))
+    );
+    assert_eq!(json(&router, "/api/tracks?id=999").await["total"], 0);
+}

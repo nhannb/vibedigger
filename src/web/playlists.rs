@@ -90,13 +90,15 @@ pub struct Song {
     ms: Option<i64>,
     file: Option<i64>,
     path: Option<String>,
+    album_id: i64,
+    artist_id: i64,
 }
 pub async fn songs(
     State(app): State<App>,
     Path(id): Path<i64>,
     Query(query): Query<PageQuery>,
 ) -> Result<Json<Page<Song>>, Failure> {
-    const SONGS:&str="SELECT t.id,t.title,t.artist_credit,a.title,coalesce(t.duration_ms,f.duration_ms),f.id,f.path
+    const SONGS:&str="SELECT t.id,t.title,t.artist_credit,a.title,coalesce(t.duration_ms,f.duration_ms),f.id,f.path,a.id,a.artist_id
         FROM playlist_song s JOIN track t ON t.id=s.track_id JOIN album a ON a.id=t.album_id
         LEFT JOIN file f ON f.id=(SELECT min(id) FROM file WHERE track_id=t.id
             AND missing_since IS NULL AND read_error IS NULL)
@@ -119,6 +121,8 @@ pub async fn songs(
                         ms: r.get(4)?,
                         file: r.get(5)?,
                         path: r.get(6)?,
+                        album_id: r.get(7)?,
+                        artist_id: r.get(8)?,
                     })
                 },
             )

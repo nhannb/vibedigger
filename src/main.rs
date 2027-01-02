@@ -26,7 +26,7 @@ const HELP: &str = "\
 Usage: vibedigger [COMMAND]
 
   serve      Run the app (default)
-  preview    Report proposed recording and album matches without changing the library\n  scan       Compare the music folder with the library once (--verify checks indexed audio)
+  preview    Report album and song matches and consistency without changing anything\n  scan       Compare the music folder with the library once (--verify checks indexed audio)
   check      Check the settings, folders, database and outside services
              (--offline leaves out the services)
   version    Print the version
@@ -106,6 +106,7 @@ fn run_preview() -> anyhow::Result<ExitCode> {
     let music = config.library.music_dir.canonicalize()?;
     vibedigger::library::preview::report(
         &config.database_file(),
+        &music,
         |_, path| {
             let path = vibedigger::contracts::LibraryPath::new(path).ok()?;
             let file = music.join(path.as_str()).canonicalize().ok()?;
@@ -116,7 +117,7 @@ fn run_preview() -> anyhow::Result<ExitCode> {
                 .ok()
                 .map(|(_, tags)| tags)
         },
-        std::io::stdout().lock(),
+        std::io::BufWriter::new(std::io::stdout().lock()),
     )?;
     Ok(ExitCode::SUCCESS)
 }
