@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- `vibedigger preview` ends with a summary of counts that show whether albums and songs are
+  consistent, such as albums in several folders and songs owned twice.
+
 ## [0.4.2]
 
 - Browse artists, albums and tracks from one Library search, with aligned artwork,

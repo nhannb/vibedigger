@@ -38,6 +38,7 @@ fn reports_guest_conflict_and_common_release_without_writing() {
     let mut result = vec![];
     preview::report(
         &path,
+        dir.path(),
         |_, _| {
             Some(SongTags {
                 release_mbid: Some("12345678-1234-1234-1234-123456789abc".into()),
@@ -48,7 +49,9 @@ fn reports_guest_conflict_and_common_release_without_writing() {
         &mut result,
     )
     .unwrap();
-    let artist: Value = serde_json::from_slice(&result).unwrap();
+    // The summary is a line of its own after the artist's.
+    let text = String::from_utf8(result).unwrap();
+    let artist: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
     assert_eq!(artist["covered_elsewhere_before"], 1);
     assert_eq!(artist["covered_elsewhere_after"], 0);
     assert_eq!(artist["changes"][0]["after"], "review");
@@ -75,7 +78,8 @@ fn cli_never_migrates_or_creates_a_database_and_reports_missing_tags() {
     };
     let output = run();
     assert!(output.status.success(), "{:?}", output.stderr);
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let json: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
     assert_eq!(json["local"][0]["unreadable"], 1);
     assert_eq!(json["local"][0]["release_id"], Value::Null);
     let path = dir.path().join("vibedigger.db");

@@ -8,16 +8,20 @@ use rusqlite::{Connection, OpenFlags, Transaction, params};
 use serde_json::{Value, json};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+mod summary;
+
 use super::{
     catalogue, home,
     tags::{SongTags, release_year},
 };
 use crate::rules::{discography::name_key, editions::family_key, songs::song_key};
 
-/// Output is one JSON object per artist. The callback only reads local-only
-/// releases and can also supply metadata from an offline inventory.
+/// Output is one JSON object per artist, and then one with the summary. The
+/// callback only reads local-only releases and can also supply metadata from an
+/// offline inventory. Only the names in `music` are looked at.
 pub fn report(
     database: &Path,
+    music: &Path,
     tags: impl Fn(i64, &str) -> Option<SongTags>,
     mut output: impl Write,
 ) -> anyhow::Result<()> {
@@ -89,6 +93,8 @@ pub fn report(
         });
         writeln!(output, "{report}")?;
     }
+    summary::write(&tx, music, &mut output)?;
+    output.flush()?;
     Ok(())
 }
 
