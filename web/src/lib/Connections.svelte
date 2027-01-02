@@ -4,8 +4,8 @@
   import { call, get, send, type Connections, type ConnectionId } from "./api.ts";
   import { changes } from "./changes.ts";
 
-  /** Whether a form holds something that its own Save has not sent. */
-  let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
+  /** The services whose form holds something that its own Save has not sent. */
+  let { typed = $bindable([]) }: { typed?: string[] } = $props();
 
   interface Field {
     name: string;
@@ -56,9 +56,12 @@
   let failure = $state("");
 
   $effect(() => {
-    dirty = (connections?.services ?? []).some(
-      (service) => changes(service.values, forms[service.id] ?? {}).length > 0,
-    );
+    typed = services
+      .filter(({ id }) => {
+        const service = connections?.services.find((one) => one.id === id);
+        return service && changes(service.values, forms[id] ?? {}).length > 0;
+      })
+      .map(({ title }) => title);
   });
 
   /** Fills the forms with what is in use. Only the named one, if any. */
