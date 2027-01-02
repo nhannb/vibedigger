@@ -1,6 +1,7 @@
 //! Preview must work on an older, unchanged database, including stale links.
 #![allow(clippy::unwrap_used)]
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -615,6 +616,74 @@ fn a_file_that_cannot_be_read_is_named_and_not_counted_as_without_tags() {
         json!({"count": 1, "files": ["Paper/Harbour Lights/02.flac"]})
     );
     assert_eq!(summary["folders_with_different_tags"]["count"], 0);
+}
+
+#[test]
+fn each_file_is_read_once() {
+    let shelf = Shelf::new();
+    // No provider lists this album, so its files are read for the artist's line too.
+    shelf.album(1, 1, "Harbour Lights", None);
+    shelf.track(1, 1, "The Paper Lanterns", "Tide");
+    shelf.file("Paper/Harbour Lights/01.flac", Some(1), 200);
+    shelf.file("Paper/Harbour Lights/02.flac", Some(1), 200);
+    shelf.file("loose.flac", None, 200);
+    let reads = RefCell::new(Vec::new());
+    let mut out = vec![];
+    preview::report(
+        &shelf.dir.path().join("vibedigger.db"),
+        &shelf.dir.path().join("music"),
+        |_, path| {
+            reads.borrow_mut().push(path.to_owned());
+            path.ends_with("01.flac")
+                .then(|| tagged("Harbour Lights", "The Paper Lanterns", "2001", None))
+        },
+        &mut out,
+    )
+    .unwrap();
+    let mut reads = reads.into_inner();
+    reads.sort();
+    assert_eq!(
+        reads,
+        [
+            "Paper/Harbour Lights/01.flac",
+            "Paper/Harbour Lights/02.flac",
+            "loose.flac"
+        ]
+    );
+    // What was read for the artist's line is what the summary says.
+    let text = String::from_utf8(out).unwrap();
+    let artist: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(artist["local"][0]["unreadable"], 1);
+    let summary: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        summary["summary"]["unreadable_files"]["files"],
+        json!(["Paper/Harbour Lights/02.flac", "loose.flac"])
+    );
+}
+
+#[test]
+fn without_tags_the_entries_about_them_are_left_out() {
+    let shelf = Shelf::new();
+    shelf.file("loose.flac", None, 200);
+    let output = Command::new(env!("CARGO_BIN_EXE_vibedigger"))
+        .args(["preview", "--no-tags"])
+        .env("VIBEDIGGER_DATA_DIR", shelf.dir.path())
+        .env("VIBEDIGGER_MUSIC_DIR", shelf.dir.path().join("music"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    let summary = &line["summary"];
+    assert_eq!(summary["audio_files"]["count"], 1);
+    assert_eq!(summary["albums_without_cover"]["count"], 0);
+    for name in [
+        "unreadable_files",
+        "folders_with_different_tags",
+        "release_ids_in_several_folders",
+    ] {
+        assert!(summary.get(name).is_none(), "{name}");
+    }
 }
 
 #[test]
