@@ -197,7 +197,8 @@ To use Soulseek, [connect slskd](#connect-the-download-services).
 
 vibedigger [checks each file](#how-vibedigger-checks-a-file) before importing it.
 
-In **Settings**, you can set the order of preferred qualities under **Downloads** and turn on upgrades
+In **Settings**, you can set the order of preferred qualities under **Downloads** (pick Best, Balanced or Small, or
+Custom) and turn on upgrades
 under **Automation**. An upgrade replaces
 a file only if the new file is measurably better and AcoustID confirms that it is the same song.
 

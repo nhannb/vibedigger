@@ -138,8 +138,10 @@ pending changes, last success or error, and a retry button. Disabling sync prese
 
 ## Settings
 
-Group the verification mode and its description above three aligned size limits. Keep each
-unit with its input and stack the fields on phones.
+Quality is a choice of cards: **Best**, **Balanced**, **Small** and **Custom**, each saying what it
+gets. The picked card has an accent border beside its radio button. Values that match no preset show as
+Custom. The ordered list and three aligned size limits show only under Custom. Keep each unit with its
+input and stack the fields on phones. The verification mode and its description follow.
 
 - Settings has four groups: **Downloads** (quality, verification, limits, torrents), **Library** (names,
   tags, lyrics, imports), **Automation** (tasks that run on their own, better files) and
