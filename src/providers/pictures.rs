@@ -84,13 +84,14 @@ mod tests {
         for url in [
             "https://coverartarchive.org/release-group/1b022e01-4da6-387b-8658-8678046e4cef/front-250",
             "https://cdn-images.dzcdn.net/images/cover/ab/500x500-000000-80-0-0.jpg",
-            "https://is1-ssl.mzstatic.com/image/thumb/Music/ab/600x600bb.jpg",
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/ab/300x300bb.jpg",
             "https://i.discogs.com/abc/R-1.jpeg",
-            "https://r2.theaudiodb.com/images/media/artist/thumb/ab.jpg",
         ] {
             assert!(web().serves(url), "{url}");
         }
         for url in [
+            // No provider gives pictures from here.
+            "https://r2.theaudiodb.com/images/media/artist/thumb/ab.jpg",
             "http://i.discogs.com/abc.jpg",
             "https://i.discogs.com.evil.test/abc.jpg",
             "https://i.discogs.com@evil.test/abc.jpg",
@@ -112,11 +113,14 @@ mod tests {
             small("https://cdn-images.dzcdn.net/images/cover/ab/500x500-000000-80-0-0.jpg"),
             "https://cdn-images.dzcdn.net/images/cover/ab/250x250-000000-80-0-0.jpg"
         );
-        assert_eq!(
-            small("https://is1-ssl.mzstatic.com/image/thumb/Music/ab/600x600bb.jpg"),
-            "https://is1-ssl.mzstatic.com/image/thumb/Music/ab/250x250bb.jpg"
-        );
-        let same = "https://i.discogs.com/abc/R-1.jpeg";
-        assert_eq!(small(same), same);
+        // Any other address is asked for as it is: iTunes pictures are small
+        // already, and a Discogs address is signed.
+        for same in [
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd.jpg/300x300bb.jpg",
+            "https://i.discogs.com/abc/R-1.jpeg",
+            "https://cdn-images.dzcdn.net/images/cover/ab/56x56.jpg",
+        ] {
+            assert_eq!(small(same), same);
+        }
     }
 }
