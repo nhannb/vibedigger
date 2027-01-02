@@ -42,6 +42,9 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// So many pictures are held in memory at once, from any source. One that is
 /// on the disk is sent piece by piece and counts for nothing.
 const BODIES: usize = 4;
+/// Reading a file takes this many, because its tags are in memory beside the
+/// picture.
+const PER_READING: u32 = 2;
 /// How many of them may wait for a service, so that a slow one does not hold up
 /// the pictures inside the files.
 const FETCHES: usize = 2;
@@ -129,7 +132,8 @@ impl Covers {
         if is_bare() {
             return None;
         }
-        let slot = self.slot(None).await?;
+        let places = Arc::clone(&self.bodies).acquire_many_owned(PER_READING);
+        let mut places = places.await.ok()?;
         let one = Arc::clone(&self.reading).acquire_owned().await.ok()?;
         // Another request may have read them while this one waited.
         if is_bare() {
@@ -145,7 +149,14 @@ impl Covers {
                     None
                 })
             });
-            let found = found.map(|bytes| Picture::Held(bytes.into(), slot));
+            // The picture keeps one place. The tags are gone.
+            let found = found.and_then(|bytes| {
+                let slot = Slot {
+                    _body: places.split(1)?,
+                    _fetch: None,
+                };
+                Some(Picture::Held(bytes.into(), slot))
+            });
             (found, all_read)
         });
         let (found, all_read) = read.await.ok()?;
