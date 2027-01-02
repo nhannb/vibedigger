@@ -102,4 +102,21 @@ mod tests {
             .unwrap();
         assert_eq!(value, "b");
     }
+
+    #[test]
+    fn copies_made_before_an_upgrade_are_never_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let kept = root.path().join("before-schema-19-to-21.db");
+        fs::write(&kept, "").unwrap();
+        for day in 1..=KEEP + 2 {
+            fs::write(
+                root.path().join(format!("{START}2020-01-{day:02}{ENDING}")),
+                "",
+            )
+            .unwrap();
+        }
+        remove_old(root.path()).unwrap();
+        assert!(kept.exists());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), KEEP + 1);
+    }
 }

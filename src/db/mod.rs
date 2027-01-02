@@ -317,4 +317,171 @@ mod tests {
             .await;
         assert!(result.is_err());
     }
+
+    /// A database as an older program left it, with something in it.
+    fn old_database(folder: &Path, version: usize) -> std::path::PathBuf {
+        let file = folder.join("vibedigger.db");
+        let mut c = Connection::open(&file).unwrap();
+        c.pragma_update(None, "journal_mode", "WAL").unwrap();
+        // Version 20 is what a local experiment left: 19 and tables of its own.
+        migrations().to_version(&mut c, version.min(19)).unwrap();
+        c.execute_batch(
+            "INSERT INTO artist (id, name, name_key) VALUES (1, 'Air', 'air');
+             INSERT INTO album (id, artist_id, title, title_key, kind)
+             VALUES (1, 1, 'A', 'a', 'album');
+             INSERT INTO track (id, album_id, artist_credit, title) VALUES (1, 1, 'Air', 'T');
+             INSERT INTO file (id, track_id, path, size, mtime_ns, added_at)
+             VALUES (1, 1, 't.flac', 10, 0, 0);
+             INSERT INTO playlist (id, name) VALUES (1, 'Mine');
+             INSERT INTO playlist_song (playlist_id, track_id, position) VALUES (1, 1, 0);",
+        )
+        .unwrap();
+        if version == 20 {
+            c.execute_batch("CREATE TABLE recording_choice (id INTEGER PRIMARY KEY)")
+                .unwrap();
+            c.pragma_update(None, "user_version", 20).unwrap();
+        }
+        file
+    }
+
+    fn one(file: &Path, sql: &str) -> i64 {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let c = Connection::open_with_flags(file, flags).unwrap();
+        c.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    fn version(file: &Path) -> i64 {
+        one(file, "PRAGMA user_version")
+    }
+
+    fn copies(folder: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(folder.join("backups")) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".db"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    const LATEST: i64 = 21;
+
+    #[test]
+    fn older_databases_are_copied_and_then_migrated() {
+        for from in [18, 19, 20] {
+            let folder = tempfile::tempdir().unwrap();
+            let file = old_database(folder.path(), from);
+            Db::open(&file).unwrap();
+            assert_eq!(version(&file), LATEST, "from {from}");
+            let name = format!("before-schema-{from}-to-{LATEST}.db");
+            assert_eq!(copies(folder.path()), [name.clone()]);
+            let copy = folder.path().join("backups").join(name);
+            assert_eq!(version(&copy), from as i64);
+            let rows = "SELECT count(*) FROM artist JOIN album ON artist_id = artist.id
+                 JOIN track ON album_id = album.id JOIN file ON file.track_id = track.id
+                 JOIN playlist_song ON playlist_song.track_id = track.id";
+            assert_eq!(one(&copy, rows), 1, "from {from}");
+            assert_eq!(one(&file, rows), 1, "from {from}");
+        }
+    }
+
+    #[test]
+    fn new_and_current_databases_are_not_copied() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("vibedigger.db");
+        drop(Db::open(&file).unwrap());
+        drop(Db::open(&file).unwrap());
+        assert_eq!(version(&file), LATEST);
+        assert!(copies(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn a_newer_database_is_refused_and_left_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = old_database(folder.path(), 19);
+        let c = Connection::open(&file).unwrap();
+        c.pragma_update(None, "user_version", LATEST + 1).unwrap();
+        drop(c);
+        assert!(Db::open(&file).is_err());
+        assert_eq!(version(&file), LATEST + 1);
+        assert!(copies(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_migrated_without_a_copy() {
+        // The folder cannot be made, and then the copy cannot get its name.
+        for blocked in ["backups", "backups/before-schema-18-to-21.db/in-the-way"] {
+            let folder = tempfile::tempdir().unwrap();
+            let file = old_database(folder.path(), 18);
+            let blocked = folder.path().join(blocked);
+            std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+            std::fs::write(&blocked, "a file").unwrap();
+            assert!(Db::open(&file).is_err(), "{}", blocked.display());
+            assert_eq!(version(&file), 18, "{}", blocked.display());
+        }
+    }
+
+    #[test]
+    fn a_retry_and_a_later_upgrade_each_get_a_fresh_and_complete_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = old_database(folder.path(), 20);
+        // A change that points nowhere makes the upgrade fail its check.
+        let c = Connection::open(&file).unwrap();
+        c.pragma_update(None, "foreign_keys", false).unwrap();
+        c.execute(
+            "INSERT INTO playlist_song (playlist_id, track_id, position) VALUES (9, 9, 0)",
+            [],
+        )
+        .unwrap();
+        assert!(Db::open(&file).is_err());
+        assert_eq!(version(&file), 20);
+        let copy = folder.path().join("backups/before-schema-20-to-21.db");
+        assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 1);
+
+        c.execute_batch(
+            "DELETE FROM playlist_song WHERE playlist_id = 9;
+             INSERT INTO artist (name, name_key) VALUES ('Beak', 'beak');",
+        )
+        .unwrap();
+        // What a crash in the middle of copying leaves.
+        std::fs::write(
+            folder
+                .path()
+                .join("backups/before-schema-20-to-21.db.unfinished"),
+            "half",
+        )
+        .unwrap();
+        drop(Db::open(&file).unwrap());
+        assert_eq!(version(&file), LATEST);
+        assert_eq!(version(&copy), 20);
+        assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 2);
+
+        // The same names once more, as after a restore.
+        c.execute_batch("INSERT INTO artist (name, name_key) VALUES ('Can', 'can')")
+            .unwrap();
+        c.pragma_update(None, "user_version", 20).unwrap();
+        drop(c);
+        drop(Db::open(&file).unwrap());
+        assert_eq!(one(&copy, "SELECT count(*) FROM artist"), 3);
+        assert_eq!(copies(folder.path()), ["before-schema-20-to-21.db"]);
+    }
+
+    #[test]
+    fn programs_that_start_together_keep_the_copy_of_the_old_database() {
+        for _ in 0..5 {
+            let folder = tempfile::tempdir().unwrap();
+            let file = old_database(folder.path(), 18);
+            std::thread::scope(|scope| {
+                let opening: Vec<_> = (0..4).map(|_| scope.spawn(|| Db::open(&file))).collect();
+                for one in opening {
+                    one.join().unwrap().unwrap();
+                }
+            });
+            assert_eq!(copies(folder.path()), ["before-schema-18-to-21.db"]);
+            let copy = folder.path().join("backups/before-schema-18-to-21.db");
+            assert_eq!(version(&copy), 18);
+        }
+    }
 }
