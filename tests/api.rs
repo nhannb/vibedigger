@@ -6,6 +6,7 @@ mod common;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,11 +14,14 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use futures_util::StreamExt;
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::Tag;
 use serde_json::{Value, json};
+use tokio::task::JoinSet;
+use tokio::time::{advance, pause, timeout};
 use tower::ServiceExt;
 use vibedigger::contracts::{Answer, Outcome, Pictures, Provider, ProviderError};
 use vibedigger::db::Db;
@@ -572,6 +576,10 @@ async fn playlist_order_survives_renames_and_copies_are_independent() {
 struct Gallery {
     pictures: HashMap<&'static str, Option<Vec<u8>>>,
     asked: Mutex<Vec<String>>,
+    /// No service can be reached.
+    blocked: AtomicBool,
+    /// No service answers until this is false.
+    stuck: AtomicBool,
 }
 
 impl Provider for Gallery {
@@ -592,7 +600,17 @@ impl Pictures for Gallery {
             Some(None) => Outcome::AccessError(ProviderError::RateLimited),
             None => Outcome::Empty,
         };
-        Box::pin(async move { answer })
+        let answer = if self.blocked.load(Ordering::Relaxed) {
+            Outcome::AccessError(ProviderError::Unreachable("blocked".into()))
+        } else {
+            answer
+        };
+        Box::pin(async move {
+            while self.stuck.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            answer
+        })
     }
 
     fn is_slow(&self, url: &str) -> bool {
@@ -632,7 +650,7 @@ impl Wall {
         db.write(|tx| tx.execute_batch(EDITIONS)).await.unwrap();
         let gallery = Arc::new(Gallery {
             pictures: pictures.iter().cloned().collect(),
-            asked: Mutex::default(),
+            ..Gallery::default()
         });
         let mut providers = common::no_providers();
         providers.pictures = gallery.clone();
@@ -928,4 +946,183 @@ async fn an_address_that_no_provider_names_is_not_asked() {
     wall.online(1, "http://127.0.0.1/a.jpg").await;
     wall.shows_nothing(1).await;
     assert!(wall.gallery.asked.lock().unwrap().is_empty());
+}
+
+/// A picture too large to be sent in one piece.
+fn large(bytes: usize) -> Vec<u8> {
+    let mut picture = jpeg("large");
+    picture.resize(bytes, 7);
+    picture
+}
+
+impl Wall {
+    /// Asks for the album's cover many times at once.
+    fn crowd(&self, album: i64, clients: usize) -> JoinSet<Response> {
+        let mut asking = JoinSet::new();
+        for _ in 0..clients {
+            let router = self.router.clone();
+            asking.spawn(async move {
+                let request = Request::get(format!("/api/albums/{album}/cover"));
+                let request = request.body(Body::empty()).unwrap();
+                router.oneshot(request).await.unwrap()
+            });
+        }
+        asking
+    }
+
+    /// The first answers, whose pictures nobody has read yet.
+    async fn answers(asking: &mut JoinSet<Response>, count: usize) -> Vec<Response> {
+        let mut answers = Vec::new();
+        for _ in 0..count {
+            let answer = timeout(Duration::from_secs(20), asking.join_next()).await;
+            answers.push(answer.expect("an answer").unwrap().unwrap());
+        }
+        answers
+    }
+
+    /// Albums 4, 5 and 6, for tests that need more of them.
+    async fn more_albums(&self) {
+        let sql = "INSERT INTO album (id, artist_id, title, title_key, kind) VALUES
+            (4, 1, 'Four', 'four', 'album'), (5, 1, 'Five', 'five', 'album'),
+            (6, 1, 'Six', 'six', 'album')";
+        self.db.write(|tx| tx.execute(sql, [])).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn no_more_than_four_pictures_are_held_and_a_stalled_one_is_ended() {
+    let wall = Wall::new(&[]).await;
+    let picture = large(4 * 1024 * 1024);
+    wall.embedded(1, "a/01.mp3", &[(PictureType::CoverFront, picture.clone())])
+        .await;
+    let mut asking = wall.crowd(1, 24);
+    let mut held = Wall::answers(&mut asking, 4).await;
+    let fifth = timeout(Duration::from_millis(500), asking.join_next()).await;
+    assert!(fifth.is_err(), "a fifth picture is held");
+    // One that is sent makes room for one more.
+    let one = held.pop().unwrap();
+    assert_eq!(one.headers()["content-length"], "4194304");
+    let sent = to_bytes(one.into_body(), 20_000_000).await.unwrap();
+    assert_eq!(&sent[..], &picture[..]);
+    held.extend(Wall::answers(&mut asking, 1).await);
+    // Nobody reads the others. Each is given up after 30 seconds, and all are
+    // answered.
+    pause();
+    while let Some(answer) = asking.join_next().await {
+        held.push(answer.unwrap());
+    }
+    assert_eq!(held.len(), 23);
+    let mut whole = 0;
+    for answer in held {
+        if let Ok(body) = to_bytes(answer.into_body(), 20_000_000).await {
+            assert_eq!(body.len(), picture.len());
+            whole += 1;
+        }
+    }
+    assert!((1..=4).contains(&whole), "{whole} were still held");
+}
+
+#[tokio::test]
+async fn a_slow_reader_that_keeps_reading_gets_the_whole_picture() {
+    let wall = Wall::new(&[]).await;
+    let picture = large(1024 * 1024);
+    wall.embedded(1, "a/01.mp3", &[(PictureType::CoverFront, picture.clone())])
+        .await;
+    let mut body = wall.cover(1).await.into_body().into_data_stream();
+    pause();
+    let mut read = Vec::new();
+    for _ in 0..3 {
+        read.extend_from_slice(&body.next().await.unwrap().unwrap());
+        advance(Duration::from_secs(20)).await;
+    }
+    while let Some(part) = body.next().await {
+        read.extend_from_slice(&part.unwrap());
+    }
+    assert_eq!(read, picture);
+}
+
+#[tokio::test]
+async fn pictures_on_disk_need_no_slot() {
+    let wall = Wall::new(&[("https://slow.test/a", Some(jpeg("online")))]).await;
+    wall.online(3, "https://slow.test/a").await;
+    wall.shows(3, "image/jpeg", &jpeg("online")).await;
+    wall.embedded(
+        1,
+        "a/01.mp3",
+        &[(PictureType::CoverFront, large(1024 * 1024))],
+    )
+    .await;
+    wall.song(2, "b/01.mp3").await;
+    wall.write("b/folder.jpg", &jpeg("folder"));
+    let mut asking = wall.crowd(1, 4);
+    let _held = Wall::answers(&mut asking, 4).await;
+    // Every slot is taken.
+    let both = async {
+        wall.shows(2, "image/jpeg", &jpeg("folder")).await;
+        wall.shows(3, "image/jpeg", &jpeg("online")).await;
+    };
+    timeout(Duration::from_secs(10), both).await.unwrap();
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn services_are_asked_for_at_most_two_pictures_at_once() {
+    let wall = Wall::new(&[]).await;
+    wall.more_albums().await;
+    wall.online(3, "https://slow.test/3").await;
+    wall.online(4, "https://slow.test/4").await;
+    wall.online(5, "https://slow.test/5").await;
+    wall.embedded(6, "a/01.mp3", &[(PictureType::CoverFront, jpeg("inside"))])
+        .await;
+    wall.gallery.stuck.store(true, Ordering::Relaxed);
+    let mut asking = wall.crowd(3, 1);
+    let (mut four, mut five) = (wall.crowd(4, 1), wall.crowd(5, 1));
+    while wall.gallery.asked.lock().unwrap().len() < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(wall.gallery.asked.lock().unwrap().len(), 2);
+    // A picture inside a file still has a slot.
+    let picture = jpeg("inside");
+    let inside = wall.shows(6, "image/jpeg", &picture);
+    timeout(Duration::from_secs(10), inside).await.unwrap();
+    wall.gallery.stuck.store(false, Ordering::Relaxed);
+    for asking in [&mut asking, &mut four, &mut five] {
+        Wall::answers(asking, 1).await;
+    }
+}
+
+#[tokio::test]
+async fn a_fetched_picture_over_5_mb_is_dropped() {
+    let most = 5 * 1024 * 1024;
+    let wall = Wall::new(&[
+        ("https://slow.test/over", Some(large(most + 1))),
+        ("https://slow.test/most", Some(large(most))),
+    ])
+    .await;
+    wall.online(3, "https://slow.test/over").await;
+    wall.shows_nothing(3).await;
+    wall.online(3, "https://slow.test/most").await;
+    wall.shows(3, "image/jpeg", &large(most)).await;
+}
+
+/// M3-A9, as far as the server goes: the pages still use online addresses.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_every_image_service_blocked_local_covers_are_still_served() {
+    let wall = Wall::new(&[]).await;
+    wall.more_albums().await;
+    wall.gallery.blocked.store(true, Ordering::Relaxed);
+    wall.online(1, "https://slow.test/1").await;
+    wall.online(2, "https://slow.test/2").await;
+    wall.online(3, "https://slow.test/3").await;
+    wall.online(4, "https://slow.test/4").await;
+    wall.song(1, "a/01.mp3").await;
+    wall.write("a/cover.jpg", &jpeg("folder"));
+    wall.embedded(2, "b/01.mp3", &[(PictureType::CoverFront, jpeg("inside"))])
+        .await;
+    wall.shows(1, "image/jpeg", &jpeg("folder")).await;
+    wall.shows(2, "image/jpeg", &jpeg("inside")).await;
+    wall.shows_nothing(3).await;
+    wall.shows_nothing(4).await;
+    wall.shows_nothing(5).await;
 }
