@@ -17,7 +17,8 @@ An album plays from start to end, with covers, a queue and the controls of a pho
 - **M4-R1** Own controls over one `<audio>` element: cover, title, artist and album as links, previous,
   play/pause, next, seek with elapsed and total time, volume. Previous restarts a song after its first 3 s.
 - **M4-R2** Only additive API fields: `album_id` and `artist_id` on playlist songs (`web/playlists.rs`), and
-  `artist_id` on track results (`web/library.rs`). Covers come from `/api/albums/{id}/cover`.
+  `artist_id` and `file_id` on track results, with an `id` filter for one track (`web/library.rs`). Covers
+  come from `/api/albums/{id}/cover`.
 - **M4-R3** Play on an album, a playlist or a track list fills the queue from that point, in order. Shuffle
   fills it in random order. Missing songs are left out of the queue.
 - **M4-R4** A queue panel lists the songs, marks the playing one, jumps on click, removes and reorders with

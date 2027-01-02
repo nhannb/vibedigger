@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { get, type AlbumDetail } from "./api.ts";
+  import { get } from "./api.ts";
   import Cover from "./Cover.svelte";
   import { length } from "./format.ts";
   import Icon from "./Icon.svelte";
@@ -11,14 +11,15 @@
     keep,
     player,
     previous,
+    resolve,
     stop,
     toggle,
     toggleShuffle,
   } from "./player.svelte.ts";
   import Queue from "./Queue.svelte";
   import { picker } from "./playlists.svelte.ts";
-  import { fileFor } from "./queue.ts";
-  import { action, needsFile, played, resolved } from "./session.ts";
+  import { lookUp } from "./lookup.ts";
+  import { action, needsFile, played, sought } from "./session.ts";
 
   const song = $derived(player.preview ? undefined : player.queue.songs[player.queue.at]);
   const title = $derived(player.preview?.title ?? song?.title);
@@ -52,7 +53,10 @@
   function seek(to: number) {
     now = to;
     if (!player.preview) player.time = to;
-    if (audio && ready) audio.currentTime = to;
+    if (!audio) return;
+    // After an error the element takes no seek. It is loaded again, and starts there.
+    if (audio.error) player.turn++;
+    else if (ready) audio.currentTime = to;
   }
 
   function playPause() {
@@ -108,22 +112,23 @@
     else if (next === "reload") untrack(() => player.turn++);
   });
 
-  // A song from a track list has no file yet, and a restored one may have lost its file.
+  // A restored song may have lost its file, and some songs come without one.
+  const wanted = $derived(sought(player));
   $effect(() => {
-    const wanted = song;
+    const next = wanted;
     void player.turn;
-    if (!wanted || !needsFile(player)) return;
+    if (!next) return;
     let current = true;
-    get<AlbumDetail>(`albums/${wanted.albumId}`)
-      .then((album) => {
+    // A song ahead that cannot be found fails at its turn, not before.
+    const give = (network = false) => current && next === song && failed(network);
+    untrack(() => lookUp(next, get))
+      .then((found) => {
         if (!current) return;
-        const file = fileFor(album.songs, wanted.track, wanted.file);
-        if (file === undefined) return failed();
-        resolved(player, wanted.track, file);
-        keep();
+        if (found) resolve(next.track, found);
+        else give();
       })
       // `fetch` throws a TypeError when the server cannot be reached.
-      .catch((reason) => current && failed(reason instanceof TypeError));
+      .catch((reason) => give(reason instanceof TypeError));
     return () => {
       current = false;
     };

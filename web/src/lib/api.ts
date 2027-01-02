@@ -525,4 +525,5 @@ export interface TrackHit {
   album_id: number;
   year: string;
   artist_id: number;
+  file_id: number | null;
 }

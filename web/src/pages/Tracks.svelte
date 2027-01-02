@@ -20,6 +20,8 @@
       album: t.album,
       albumId: t.album_id,
       artistId: t.artist_id,
+      // With it the song starts within the click, as Safari wants it.
+      file: t.file_id ?? undefined,
     }));
     play(fill(listed, shown.indexOf(hit)));
   }

@@ -1,5 +1,6 @@
 /** The one session of this browser, kept from page to page and over a reload. */
 import { flushSync } from "svelte";
+import type { Found } from "./lookup.ts";
 import type { Queue } from "./queue.ts";
 import * as session from "./session.ts";
 
@@ -26,6 +27,8 @@ const save = session.keeper(restored, (text) => {
 export const player = $state({ ...restored, turn: 0 });
 
 export const keep = () => save(player);
+export const resolve = (track: number, found: Found) =>
+  save.quietly(player, () => session.resolved(player, track, found));
 
 function change(run: () => void) {
   const { queue, preview } = player;

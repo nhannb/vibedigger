@@ -1,4 +1,5 @@
 /** What the player does, without the page: the queue, the position, and a preview. */
+import type { Found } from "./lookup.ts";
 import {
   back,
   drop,
@@ -155,19 +156,26 @@ export function failed(session: Session, network = false) {
   );
 }
 
+const needs = (session: Session, song: Song | undefined) =>
+  song !== undefined && (song.file === undefined || session.unchecked.includes(song.track));
+
 /** The current song has no file that can be trusted yet. */
-export function needsFile(session: Session) {
-  const song: Song | undefined = session.queue.songs[session.queue.at];
-  return (
-    !session.preview &&
-    song !== undefined &&
-    (song.file === undefined || session.unchecked.includes(song.track))
-  );
+export const needsFile = (session: Session) =>
+  !session.preview && needs(session, session.queue.songs[session.queue.at]);
+
+/**
+ * The song whose file is to be looked up: the current one, or else the next, so that it
+ * starts without a wait, also on a locked phone.
+ */
+export function sought(session: Session) {
+  if (session.preview) return;
+  const { songs, at } = session.queue;
+  return [songs[at], songs[at + 1]].find((song) => needs(session, song));
 }
 
-export function resolved(session: Session, track: number, file: number) {
+export function resolved(session: Session, track: number, found: Found) {
   const song = session.queue.songs.find((s) => s.track === track);
-  if (song) song.file = file;
+  if (song) Object.assign(song, found);
   session.unchecked = session.unchecked.filter((other) => other !== track);
 }
 
@@ -186,16 +194,23 @@ export function action(element: {
 
 /**
  * Writes the session only when what is kept of it has changed here, so that an idle tab
- * leaves what another one wrote.
+ * leaves what another one wrote. What was only looked up goes in `quietly`: by itself it
+ * is not a change.
  */
 export function keeper(stored: Session, save: (text: string) => void) {
   let last = write(stored);
-  return (session: Session) => {
+  const keep = (session: Session) => {
     const text = write(session);
     if (text === last) return;
     save(text);
     last = text;
   };
+  keep.quietly = (session: Session, change: () => void) => {
+    const unchanged = write(session) === last;
+    change();
+    if (unchanged) last = write(session);
+  };
+  return keep;
 }
 
 const song = ({ queue }: Session): Song | undefined => queue.songs[queue.at];
