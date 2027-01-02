@@ -1,0 +1,91 @@
+/** The songs to play, in order. Nothing here changes a queue that it is given. */
+
+/** What is kept of a song: ids and short texts. */
+export type Song = {
+  track: number;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: number;
+  artistId: number;
+  /** Not known for a song from a track list, until it is its turn. */
+  file?: number;
+  /** The file is on another album, so the song cannot go on a playlist. */
+  elsewhere?: boolean;
+};
+/** A song of a list. A missing one has null for its file. */
+export type Listed = Omit<Song, "file"> & { file?: number | null };
+export type Queue = {
+  songs: Song[];
+  /** The place of the current song. -1 in an empty queue. */
+  at: number;
+};
+
+export const MAX = 1000;
+/** Previous starts a song again after this many seconds. */
+const RESTART = 3;
+
+export const empty: Queue = { songs: [], at: -1 };
+
+/**
+ * The queue of a list, from a click on the song at `start`. Shuffled, the click's place
+ * does not count.
+ */
+export function fill(list: Listed[], start: number, shuffle = false, random = Math.random): Queue {
+  const clicked = shuffle ? undefined : list[start];
+  const seen = new Set<number>();
+  const songs: Song[] = [];
+  let at = -1;
+  list.forEach((entry, i) => {
+    const { file, ...song } = entry;
+    if (file === null || seen.has(song.track)) return;
+    // One file for each song, and the clicked one if it is this song.
+    if (clicked && clicked.file !== null && clicked.track === song.track && i !== start) return;
+    seen.add(song.track);
+    if (at < 0 && i >= start) at = songs.length;
+    songs.push(file === undefined ? song : { ...song, file });
+  });
+  if (!songs.length) return empty;
+  if (shuffle) {
+    for (let i = songs.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [songs[i], songs[j]] = [songs[j], songs[i]];
+    }
+    at = 0;
+  }
+  if (at < 0) at = songs.length - 1;
+  const from = Math.max(0, Math.min(at, songs.length - MAX));
+  return { songs: songs.slice(from, from + MAX), at: at - from };
+}
+
+export const jump = (queue: Queue, at: number): Queue =>
+  at >= 0 && at < queue.songs.length ? { songs: queue.songs, at } : queue;
+
+/** The queue at the next song, or nothing after the last. */
+export const forward = (queue: Queue): Queue | undefined =>
+  queue.at + 1 < queue.songs.length ? jump(queue, queue.at + 1) : undefined;
+
+/** The queue at the song before, or nothing if this song is to start again. */
+export const back = (queue: Queue, time: number): Queue | undefined =>
+  time > RESTART || queue.at <= 0 ? undefined : jump(queue, queue.at - 1);
+
+export function remove(queue: Queue, i: number): Queue {
+  const songs = queue.songs.toSpliced(i, 1);
+  if (!songs.length) return empty;
+  return { songs, at: Math.min(i < queue.at ? queue.at - 1 : queue.at, songs.length - 1) };
+}
+
+export function move(queue: Queue, i: number, by: number): Queue {
+  const to = i + by;
+  if (to < 0 || to >= queue.songs.length) return queue;
+  const songs = queue.songs.toSpliced(i, 1);
+  songs.splice(to, 0, queue.songs[i]);
+  return { songs, at: songs.indexOf(queue.songs[queue.at]) };
+}
+
+/** Without the songs of a file that was deleted. */
+export function drop(queue: Queue, file: number): Queue {
+  for (let i = queue.songs.length - 1; i >= 0; i--)
+    if (queue.songs[i].file === file) queue = remove(queue, i);
+  return queue;
+}
